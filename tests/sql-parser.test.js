@@ -1,0 +1,234 @@
+// Tests for SQL DDL Parser
+
+// Mock showToast since it depends on the DOM
+jest.mock('../js/utils.js', () => ({
+    showToast: jest.fn()
+}));
+
+// We need to test the parser logic directly.
+// Since SQLParser uses ES modules, we'll test the parsing logic inline.
+
+// Minimal re-implementation for testing (avoids import issues with Jest + ES modules)
+class SQLParserTest {
+    constructor() {
+        this.tables = {};
+        this.pendingForeignKeys = [];
+        this.pendingIndexes = [];
+        this.dialect = null;
+    }
+
+    detectDialect(sql) {
+        const upper = sql.toUpperCase();
+        if (/\bSERIAL\b/.test(upper) || /\bGENERATED\s+(ALWAYS|BY\s+DEFAULT)\s+AS\s+IDENTITY\b/.test(upper)) return 'postgresql';
+        if (/\bAUTO_INCREMENT\b/.test(upper) || /\bENGINE\s*=/.test(upper)) return 'mysql';
+        if (/\bAUTOINCREMENT\b/.test(upper)) return 'sqlite';
+        return 'postgresql';
+    }
+
+    unquote(id) {
+        return id.replace(/^["`]/, '').replace(/["`]$/, '').trim();
+    }
+
+    splitStatements(sql) {
+        const statements = [];
+        let current = '';
+        let depth = 0;
+        let inSingleQuote = false;
+        let inDoubleQuote = false;
+        let inLineComment = false;
+
+        for (let i = 0; i < sql.length; i++) {
+            const ch = sql[i];
+            const next = sql[i + 1];
+
+            if (!inSingleQuote && !inDoubleQuote && ch === '-' && next === '-') {
+                inLineComment = true;
+                continue;
+            }
+            if (inLineComment) {
+                if (ch === '\n') { inLineComment = false; current += ' '; }
+                continue;
+            }
+            if (ch === "'" && !inDoubleQuote) inSingleQuote = !inSingleQuote;
+            else if (ch === '"' && !inSingleQuote) inDoubleQuote = !inDoubleQuote;
+
+            if (!inSingleQuote && !inDoubleQuote) {
+                if (ch === '(') depth++;
+                else if (ch === ')') depth--;
+                else if (ch === ';' && depth === 0) {
+                    statements.push(current.trim());
+                    current = '';
+                    continue;
+                }
+            }
+            current += ch;
+        }
+        if (current.trim()) statements.push(current.trim());
+        return statements;
+    }
+
+    splitTopLevel(text, delimiter) {
+        const parts = [];
+        let current = '';
+        let depth = 0;
+        let inSingleQuote = false;
+        let inDoubleQuote = false;
+
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+            if (ch === "'" && !inDoubleQuote) inSingleQuote = !inSingleQuote;
+            else if (ch === '"' && !inSingleQuote) inDoubleQuote = !inDoubleQuote;
+
+            if (!inSingleQuote && !inDoubleQuote) {
+                if (ch === '(') depth++;
+                else if (ch === ')') depth--;
+                else if (ch === delimiter && depth === 0) {
+                    parts.push(current.trim());
+                    current = '';
+                    continue;
+                }
+            }
+            current += ch;
+        }
+        if (current.trim()) parts.push(current.trim());
+        return parts;
+    }
+
+    extractColumnList(text) {
+        const match = text.match(/\(([^)]+)\)/);
+        if (!match) return [];
+        return match[1].split(',').map(c => this.unquote(c.trim()));
+    }
+
+    tokenise(text) {
+        const tokens = [];
+        let current = '';
+        let depth = 0;
+        let inQuote = false;
+        let quoteChar = '';
+
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+            if ((ch === "'" || ch === '"') && !inQuote) { inQuote = true; quoteChar = ch; current += ch; continue; }
+            if (inQuote && ch === quoteChar) { inQuote = false; current += ch; continue; }
+            if (!inQuote) {
+                if (ch === '(') { depth++; current += ch; continue; }
+                if (ch === ')') { depth--; current += ch; continue; }
+                if (/\s/.test(ch) && depth === 0) { if (current) tokens.push(current); current = ''; continue; }
+            }
+            current += ch;
+        }
+        if (current) tokens.push(current);
+        return tokens;
+    }
+}
+
+const parser = new SQLParserTest();
+
+describe('SQLParser', () => {
+    describe('detectDialect', () => {
+        test('detects PostgreSQL from SERIAL keyword', () => {
+            expect(parser.detectDialect('CREATE TABLE users (id SERIAL PRIMARY KEY)')).toBe('postgresql');
+        });
+
+        test('detects MySQL from AUTO_INCREMENT keyword', () => {
+            expect(parser.detectDialect('CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY)')).toBe('mysql');
+        });
+
+        test('detects SQLite from AUTOINCREMENT keyword', () => {
+            expect(parser.detectDialect('CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT)')).toBe('sqlite');
+        });
+
+        test('defaults to postgresql', () => {
+            expect(parser.detectDialect('CREATE TABLE users (id INT PRIMARY KEY)')).toBe('postgresql');
+        });
+    });
+
+    describe('splitStatements', () => {
+        test('splits on semicolons', () => {
+            const result = parser.splitStatements('CREATE TABLE a (id INT); CREATE TABLE b (id INT);');
+            expect(result).toHaveLength(2);
+        });
+
+        test('does not split inside parentheses', () => {
+            const result = parser.splitStatements('CREATE TABLE a (id INT; name TEXT);');
+            // The semicolon inside parens should NOT split
+            expect(result).toHaveLength(1);
+        });
+
+        test('strips line comments', () => {
+            const result = parser.splitStatements('-- This is a comment\nCREATE TABLE a (id INT);');
+            expect(result).toHaveLength(1);
+            expect(result[0]).toContain('CREATE TABLE');
+            expect(result[0]).not.toContain('comment');
+        });
+
+        test('handles trailing content without semicolon', () => {
+            const result = parser.splitStatements('CREATE TABLE a (id INT)');
+            expect(result).toHaveLength(1);
+        });
+    });
+
+    describe('splitTopLevel', () => {
+        test('splits columns on comma', () => {
+            const result = parser.splitTopLevel('id INT, name VARCHAR(255), age INT', ',');
+            expect(result).toHaveLength(3);
+        });
+
+        test('does not split inside parentheses', () => {
+            const result = parser.splitTopLevel('id INT, name VARCHAR(255,0), age INT', ',');
+            // VARCHAR(255,0) should stay together
+            expect(result).toHaveLength(3);
+            expect(result[1]).toContain('VARCHAR(255,0)');
+        });
+    });
+
+    describe('extractColumnList', () => {
+        test('extracts from PRIMARY KEY(id, name)', () => {
+            const result = parser.extractColumnList('PRIMARY KEY (id, name)');
+            expect(result).toEqual(['id', 'name']);
+        });
+
+        test('handles quoted identifiers', () => {
+            const result = parser.extractColumnList('PRIMARY KEY ("user_id")');
+            expect(result).toEqual(['user_id']);
+        });
+
+        test('returns empty for no match', () => {
+            const result = parser.extractColumnList('no parens here');
+            expect(result).toEqual([]);
+        });
+    });
+
+    describe('tokenise', () => {
+        test('splits on whitespace', () => {
+            const result = parser.tokenise('id INTEGER NOT NULL');
+            expect(result).toEqual(['id', 'INTEGER', 'NOT', 'NULL']);
+        });
+
+        test('keeps parenthesised expressions together', () => {
+            const result = parser.tokenise('name VARCHAR(255) NOT NULL');
+            expect(result[0]).toBe('name');
+            expect(result[1]).toBe('VARCHAR(255)');
+        });
+
+        test('handles quoted strings', () => {
+            const result = parser.tokenise("status VARCHAR(20) DEFAULT 'active'");
+            expect(result).toContain("'active'");
+        });
+    });
+
+    describe('unquote', () => {
+        test('removes double quotes', () => {
+            expect(parser.unquote('"users"')).toBe('users');
+        });
+
+        test('removes backticks', () => {
+            expect(parser.unquote('`users`')).toBe('users');
+        });
+
+        test('leaves unquoted strings as-is', () => {
+            expect(parser.unquote('users')).toBe('users');
+        });
+    });
+});

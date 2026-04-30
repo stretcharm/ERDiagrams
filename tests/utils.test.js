@@ -1,0 +1,331 @@
+// Test Suite for Utility Functions
+// Run with a test framework like Jest or Mocha
+
+import {
+    validateYAML,
+    debounce,
+    throttle,
+    deepClone,
+    rectanglesOverlap,
+    distance,
+    clamp,
+    escapeHtml
+} from '../js/utils.js';
+
+describe('Utility Functions', () => {
+
+    describe('validateYAML', () => {
+        test('should validate correct YAML structure', () => {
+            const validData = {
+                tables: {
+                    users: {
+                        columns: [
+                            { name: 'id', type: 'INTEGER', primary_key: true },
+                            { name: 'email', type: 'VARCHAR(255)' }
+                        ]
+                    }
+                }
+            };
+
+            const result = validateYAML(validData);
+            expect(result.valid).toBe(true);
+            expect(result.errors).toHaveLength(0);
+        });
+
+        test('should reject YAML without tables', () => {
+            const invalidData = { groups: {} };
+            const result = validateYAML(invalidData);
+
+            expect(result.valid).toBe(false);
+            expect(result.errors.length).toBeGreaterThan(0);
+        });
+
+        test('should reject tables without columns', () => {
+            const invalidData = {
+                tables: {
+                    users: {}
+                }
+            };
+
+            const result = validateYAML(invalidData);
+            expect(result.valid).toBe(false);
+        });
+
+        test('should detect invalid foreign key references', () => {
+            const invalidData = {
+                tables: {
+                    posts: {
+                        columns: [
+                            {
+                                name: 'user_id',
+                                type: 'INTEGER',
+                                foreign_key: {
+                                    table: 'nonexistent_table',
+                                    column: 'id'
+                                }
+                            }
+                        ]
+                    }
+                }
+            };
+
+            const result = validateYAML(invalidData);
+            expect(result.valid).toBe(false);
+            expect(result.errors.some(e => e.includes('non-existent'))).toBe(true);
+        });
+
+        test('should validate groups correctly', () => {
+            const dataWithGroups = {
+                tables: {
+                    users: {
+                        columns: [{ name: 'id', type: 'INTEGER' }]
+                    }
+                },
+                groups: {
+                    core: {
+                        name: 'Core Tables',
+                        tables: ['users']
+                    }
+                }
+            };
+
+            const result = validateYAML(dataWithGroups);
+            expect(result.valid).toBe(true);
+        });
+
+        test('should detect invalid group references', () => {
+            const invalidData = {
+                tables: {
+                    users: {
+                        columns: [{ name: 'id', type: 'INTEGER' }]
+                    }
+                },
+                groups: {
+                    core: {
+                        name: 'Core Tables',
+                        tables: ['nonexistent']
+                    }
+                }
+            };
+
+            const result = validateYAML(invalidData);
+            expect(result.valid).toBe(false);
+        });
+    });
+
+    describe('debounce', () => {
+        jest.useFakeTimers();
+
+        test('should delay function execution', () => {
+            const mockFn = jest.fn();
+            const debouncedFn = debounce(mockFn, 100);
+
+            debouncedFn();
+            expect(mockFn).not.toHaveBeenCalled();
+
+            jest.advanceTimersByTime(100);
+            expect(mockFn).toHaveBeenCalledTimes(1);
+        });
+
+        test('should cancel previous calls', () => {
+            const mockFn = jest.fn();
+            const debouncedFn = debounce(mockFn, 100);
+
+            debouncedFn();
+            debouncedFn();
+            debouncedFn();
+
+            jest.advanceTimersByTime(100);
+            expect(mockFn).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('throttle', () => {
+        jest.useFakeTimers();
+
+        test('should limit function calls', () => {
+            const mockFn = jest.fn();
+            const throttledFn = throttle(mockFn, 100);
+
+            throttledFn();
+            throttledFn();
+            throttledFn();
+
+            expect(mockFn).toHaveBeenCalledTimes(1);
+
+            jest.advanceTimersByTime(100);
+            throttledFn();
+            expect(mockFn).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    describe('deepClone', () => {
+        test('should clone simple objects', () => {
+            const obj = { a: 1, b: 'test' };
+            const cloned = deepClone(obj);
+
+            expect(cloned).toEqual(obj);
+            expect(cloned).not.toBe(obj);
+        });
+
+        test('should clone nested objects', () => {
+            const obj = {
+                a: 1,
+                b: { c: 2, d: { e: 3 } }
+            };
+            const cloned = deepClone(obj);
+
+            expect(cloned).toEqual(obj);
+            expect(cloned.b).not.toBe(obj.b);
+            expect(cloned.b.d).not.toBe(obj.b.d);
+        });
+
+        test('should clone arrays', () => {
+            const arr = [1, 2, { a: 3 }];
+            const cloned = deepClone(arr);
+
+            expect(cloned).toEqual(arr);
+            expect(cloned).not.toBe(arr);
+            expect(cloned[2]).not.toBe(arr[2]);
+        });
+
+        test('should handle null and undefined', () => {
+            expect(deepClone(null)).toBe(null);
+            expect(deepClone(undefined)).toBe(undefined);
+        });
+
+        test('should clone dates', () => {
+            const date = new Date('2024-01-01');
+            const cloned = deepClone(date);
+
+            expect(cloned).toEqual(date);
+            expect(cloned).not.toBe(date);
+        });
+    });
+
+    describe('rectanglesOverlap', () => {
+        test('should detect overlapping rectangles', () => {
+            const rect1 = { x: 0, y: 0, width: 100, height: 100 };
+            const rect2 = { x: 50, y: 50, width: 100, height: 100 };
+
+            expect(rectanglesOverlap(rect1, rect2)).toBe(true);
+        });
+
+        test('should detect non-overlapping rectangles', () => {
+            const rect1 = { x: 0, y: 0, width: 100, height: 100 };
+            const rect2 = { x: 200, y: 200, width: 100, height: 100 };
+
+            expect(rectanglesOverlap(rect1, rect2)).toBe(false);
+        });
+
+        test('should handle touching rectangles', () => {
+            const rect1 = { x: 0, y: 0, width: 100, height: 100 };
+            const rect2 = { x: 100, y: 0, width: 100, height: 100 };
+
+            expect(rectanglesOverlap(rect1, rect2)).toBe(false);
+        });
+    });
+
+    describe('distance', () => {
+        test('should calculate distance between points', () => {
+            const p1 = { x: 0, y: 0 };
+            const p2 = { x: 3, y: 4 };
+
+            expect(distance(p1, p2)).toBe(5);
+        });
+
+        test('should handle same point', () => {
+            const p = { x: 5, y: 5 };
+
+            expect(distance(p, p)).toBe(0);
+        });
+
+        test('should handle negative coordinates', () => {
+            const p1 = { x: -3, y: -4 };
+            const p2 = { x: 0, y: 0 };
+
+            expect(distance(p1, p2)).toBe(5);
+        });
+    });
+
+    describe('clamp', () => {
+        test('should clamp value to range', () => {
+            expect(clamp(5, 0, 10)).toBe(5);
+            expect(clamp(-5, 0, 10)).toBe(0);
+            expect(clamp(15, 0, 10)).toBe(10);
+        });
+
+        test('should handle edge cases', () => {
+            expect(clamp(0, 0, 10)).toBe(0);
+            expect(clamp(10, 0, 10)).toBe(10);
+        });
+    });
+
+    describe('escapeHtml', () => {
+        test('should escape HTML special characters', () => {
+            const input = '<script>alert("XSS")</script>';
+            const output = escapeHtml(input);
+
+            expect(output).not.toContain('<script>');
+            expect(output).toContain('&lt;');
+            expect(output).toContain('&gt;');
+        });
+
+        test('should handle quotes', () => {
+            const input = '"quoted" & \'single\'';
+            const output = escapeHtml(input);
+
+            expect(output).toContain('&quot;');
+            expect(output).toContain('&#x27;');
+        });
+
+        test('should handle plain text', () => {
+            const input = 'Plain text';
+            const output = escapeHtml(input);
+
+            expect(output).toBe(input);
+        });
+    });
+});
+
+describe('Integration Tests', () => {
+    test('should validate and process complete YAML', () => {
+        const yamlData = {
+            groups: {
+                core: {
+                    name: 'Core Tables',
+                    tables: ['users', 'posts']
+                }
+            },
+            tables: {
+                users: {
+                    description: 'User accounts',
+                    columns: [
+                        { name: 'id', type: 'INTEGER', primary_key: true },
+                        { name: 'email', type: 'VARCHAR(255)', unique: true }
+                    ]
+                },
+                posts: {
+                    description: 'Blog posts',
+                    columns: [
+                        { name: 'id', type: 'INTEGER', primary_key: true },
+                        {
+                            name: 'user_id',
+                            type: 'INTEGER',
+                            foreign_key: {
+                                table: 'users',
+                                column: 'id',
+                                cardinality: 'many-to-one'
+                            }
+                        },
+                        { name: 'title', type: 'VARCHAR(255)' }
+                    ]
+                }
+            }
+        };
+
+        const result = validateYAML(yamlData);
+        expect(result.valid).toBe(true);
+        expect(result.errors).toHaveLength(0);
+    });
+});

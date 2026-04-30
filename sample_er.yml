@@ -1,0 +1,379 @@
+groups:
+  core:
+    name: "Core Tables"
+    tables: ["factors", "factor_sub_types", "units"]
+    color: "#4a9eff"
+  
+  user_management:
+    name: "User Management"
+    tables: ["users", "sessions", "museum_user_bridge"]
+    color: "#ff6b6b"
+  
+  data_tracking:
+    name: "Data & Usage"
+    tables: ["usage", "museums"]
+    color: "#4caf50"
+
+tables:
+  factors:
+    description: "Main emission factors table containing calculation values"
+    columns:
+      - name: reporting_year
+        type: INTEGER
+        primary_key: false
+        description: "Year for which the factor applies"
+      - name: factor_unit_code
+        type: VARCHAR(10)
+        primary_key: true
+        description: "Unique identifier for the factor"
+      - name: factor_type_code
+        type: VARCHAR(10)
+        primary_key: false
+        foreign_key:
+          table: factor_sub_types
+          column: factor_type_code
+          cardinality: "many-to-one"
+        description: "Type classification of the factor"
+      - name: factor_sub_type_code
+        type: VARCHAR(10)
+        primary_key: false
+        description: "Sub-type classification"
+      - name: input_unit
+        type: VARCHAR(20)
+        primary_key: false
+        foreign_key:
+          table: units
+          column: input_unit
+          cardinality: "many-to-one"
+        description: "Unit of measurement for input"
+      - name: output_kgco2e
+        type: DECIMAL(10,4)
+        primary_key: false
+        description: "CO2 equivalent output in kg"
+      - name: transfer_kgco2e
+        type: DECIMAL(10,4)
+        primary_key: false
+        description: "Transfer CO2 equivalent in kg"
+      - name: value
+        type: DECIMAL(15,6)
+        primary_key: false
+        description: "Factor calculation value"
+      - name: name
+        type: VARCHAR(255)
+        primary_key: false
+        description: "Human readable name"
+      - name: source
+        type: TEXT
+        primary_key: false
+        description: "Data source information"
+      - name: source_url
+        type: TEXT
+        primary_key: false
+        description: "URL to source documentation"
+      - name: created_date
+        type: DATETIME
+        primary_key: false
+        description: "Record creation timestamp"
+      - name: modified_date
+        type: DATETIME
+        primary_key: false
+        description: "Last modification timestamp"
+      - name: notes
+        type: TEXT
+        primary_key: false
+        description: "Additional notes and comments"
+
+  factor_sub_types:
+    description: "Factor type and subtype definitions"
+    columns:
+      - name: factor_unit_code
+        type: VARCHAR(10)
+        primary_key: true
+        foreign_key:
+          table: factors
+          column: factor_unit_code
+          cardinality: "one-to-one"
+        description: "Reference to main factor"
+      - name: factor_type_code
+        type: VARCHAR(10)
+        primary_key: false
+        description: "Type code identifier"
+      - name: factor_type_name
+        type: VARCHAR(100)
+        primary_key: false
+        description: "Human readable type name"
+      - name: factor_sub_type_code
+        type: VARCHAR(10)
+        primary_key: false
+        description: "Sub-type code identifier"
+      - name: factor_sub_type_name
+        type: VARCHAR(100)
+        primary_key: false
+        description: "Human readable sub-type name"
+      - name: input_unit
+        type: VARCHAR(20)
+        primary_key: false
+        description: "Associated input unit"
+      - name: sub_type_category
+        type: VARCHAR(50)
+        primary_key: false
+        description: "Category classification"
+      - name: created_date
+        type: DATETIME
+        primary_key: false
+        description: "Record creation timestamp"
+      - name: modified_date
+        type: DATETIME
+        primary_key: false
+        description: "Last modification timestamp"
+
+  usage:
+    description: "Usage tracking and reporting data"
+    columns:
+      - name: usage_id
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+        description: "Unique usage record identifier"
+      - name: reporting_year
+        type: INTEGER
+        primary_key: false
+        description: "Reporting year for usage"
+      - name: factor_sub_type_code
+        type: VARCHAR(10)
+        primary_key: false
+        description: "Factor sub-type being used"
+      - name: input_unit
+        type: VARCHAR(20)
+        primary_key: false
+        description: "Unit of measurement"
+      - name: factor_unit_code
+        type: VARCHAR(10)
+        primary_key: false
+        foreign_key:
+          table: factors
+          column: factor_unit_code
+          cardinality: "many-to-one"
+        description: "Reference to emission factor"
+      - name: input_value
+        type: DECIMAL(15,4)
+        primary_key: false
+        description: "Input value for calculation"
+      - name: start_date
+        type: DATE
+        primary_key: false
+        description: "Usage period start date"
+      - name: end_date
+        type: DATE
+        primary_key: false
+        description: "Usage period end date"
+      - name: museum_code
+        type: VARCHAR(10)
+        primary_key: false
+        foreign_key:
+          table: museums
+          column: museum_code
+          cardinality: "many-to-one"
+        description: "Associated museum"
+      - name: username
+        type: VARCHAR(50)
+        primary_key: false
+        foreign_key:
+          table: users
+          column: username
+          cardinality: "many-to-one"
+        description: "User who created the record"
+      - name: reference
+        type: VARCHAR(255)
+        primary_key: false
+        description: "Reference or ticket number"
+      - name: status
+        type: VARCHAR(20)
+        primary_key: false
+        description: "Record status"
+      - name: created_date
+        type: DATETIME
+        primary_key: false
+        description: "Record creation timestamp"
+      - name: modified_date
+        type: DATETIME
+        primary_key: false
+        description: "Last modification timestamp"
+
+  museums:
+    description: "Museum information and properties"
+    columns:
+      - name: museum_id
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+        description: "Unique museum identifier"
+      - name: museum_code
+        type: VARCHAR(10)
+        primary_key: false
+        description: "Short museum code"
+      - name: name
+        type: VARCHAR(255)
+        primary_key: false
+        description: "Museum name"
+      - name: address
+        type: TEXT
+        primary_key: false
+        description: "Physical address"
+      - name: area_square_metres
+        type: DECIMAL(10,2)
+        primary_key: false
+        description: "Total floor area in square metres"
+      - name: local_authority
+        type: VARCHAR(100)
+        primary_key: false
+        description: "Local government authority"
+      - name: museum_type
+        type: VARCHAR(50)
+        primary_key: false
+        description: "Type/category of museum"
+      - name: number_of_buildings
+        type: INTEGER
+        primary_key: false
+        description: "Number of buildings"
+      - name: created_date
+        type: DATETIME
+        primary_key: false
+        description: "Record creation timestamp"
+      - name: modified_date
+        type: DATETIME
+        primary_key: false
+        description: "Last modification timestamp"
+
+  users:
+    description: "System user accounts and profiles"
+    columns:
+      - name: username
+        type: VARCHAR(50)
+        primary_key: true
+        description: "Unique username"
+      - name: full_name
+        type: VARCHAR(100)
+        primary_key: false
+        description: "Full display name"
+      - name: job_role
+        type: VARCHAR(100)
+        primary_key: false
+        description: "Job title or role"
+      - name: department
+        type: VARCHAR(100)
+        primary_key: false
+        description: "Department or division"
+      - name: email
+        type: VARCHAR(255)
+        primary_key: false
+        description: "Email address"
+      - name: password_hash
+        type: VARCHAR(255)
+        primary_key: false
+        description: "Hashed password"
+      - name: status
+        type: VARCHAR(20)
+        primary_key: false
+        description: "Account status"
+      - name: role
+        type: VARCHAR(20)
+        primary_key: false
+        description: "System role/permissions"
+      - name: created_date
+        type: DATETIME
+        primary_key: false
+        description: "Account creation date"
+      - name: modified_date
+        type: DATETIME
+        primary_key: false
+        description: "Last profile update"
+
+  sessions:
+    description: "User session management"
+    columns:
+      - name: session_id
+        type: VARCHAR(128)
+        primary_key: true
+        description: "Unique session identifier"
+      - name: created_at
+        type: DATETIME
+        primary_key: false
+        description: "Session creation time"
+      - name: last_active_at
+        type: DATETIME
+        primary_key: false
+        description: "Last activity timestamp"
+      - name: expires_at
+        type: DATETIME
+        primary_key: false
+        description: "Session expiration time"
+      - name: ip_address
+        type: VARCHAR(45)
+        primary_key: false
+        description: "Client IP address"
+      - name: user_agent
+        type: TEXT
+        primary_key: false
+        description: "Browser user agent string"
+      - name: is_active
+        type: BOOLEAN
+        primary_key: false
+        description: "Active session flag"
+      - name: username
+        type: VARCHAR(50)
+        primary_key: false
+        foreign_key:
+          table: users
+          column: username
+          cardinality: "many-to-one"
+        description: "Associated user account"
+
+  units:
+    description: "Measurement units reference table"
+    columns:
+      - name: input_unit
+        type: VARCHAR(20)
+        primary_key: true
+        description: "Unit code identifier"
+      - name: name
+        type: VARCHAR(100)
+        primary_key: false
+        description: "Full unit name"
+      - name: created_date
+        type: DATETIME
+        primary_key: false
+        description: "Record creation timestamp"
+      - name: modified_date
+        type: DATETIME
+        primary_key: false
+        description: "Last modification timestamp"
+
+  museum_user_bridge:
+    description: "Many-to-many relationship between museums and users"
+    columns:
+      - name: mu_bridge_id
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+        description: "Bridge table primary key"
+      - name: museum_code
+        type: VARCHAR(10)
+        primary_key: false
+        foreign_key:
+          table: museums
+          column: museum_code
+          cardinality: "many-to-one"
+        description: "Museum reference"
+      - name: username
+        type: VARCHAR(50)
+        primary_key: false
+        foreign_key:
+          table: users
+          column: username
+          cardinality: "many-to-one"
+        description: "User reference"
+      - name: created_date
+        type: DATETIME
+        primary_key: false
+        description: "Relationship creation date"

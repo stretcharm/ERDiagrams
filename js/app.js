@@ -1,0 +1,1073 @@
+// Main Application for ER Diagram Viewer
+
+import { CONFIG, SAMPLE_DATA, THEMES, DEFAULT_SETTINGS } from './config.js';
+import {
+    showToast,
+    validateYAML,
+    debounce,
+    saveToStorage,
+    loadFromStorage,
+    prefersDarkMode,
+    copyToClipboard
+} from './utils.js';
+import { stateManager } from './state.js';
+import { layoutEngine } from './layout-engine.js';
+import { diagramRenderer } from './diagram-renderer.js';
+import { exportManager } from './export.js';
+import { sqlParser } from './sql-parser.js';
+
+/**
+ * Main Application Class
+ */
+class ERDiagramApp {
+    constructor() {
+        this.yamlData = null;
+        this.isDragging = false;
+        this.dragElement = null;
+        this.dragOffset = { x: 0, y: 0 };
+        this.isPanning = false;
+        this.panStart = { x: 0, y: 0 };
+        this.currentTransform = { x: 0, y: 0 };
+
+        // Editor state
+        this.editorOpen = false;
+        this.editorSyncPaused = false;
+        this._editorDebounceTimer = null;
+
+        // Resize state
+        this._isResizing = false;
+    }
+
+    /**
+     * Initialize the application
+     */
+    init() {
+        console.log('Initializing ER Diagram Viewer...');
+
+        // Initialize DOM references
+        this.initDOMReferences();
+
+        // Initialize modules
+        this.initModules();
+
+        // Set up event listeners
+        this.setupEventListeners();
+
+        // Apply saved settings
+        this.applySavedSettings();
+
+        // Check for URL data
+        this.checkURLData();
+
+        // Load sample data on first load
+        if (!this.yamlData) {
+            this.loadSampleData();
+        }
+
+        console.log('ER Diagram Viewer initialized successfully');
+    }
+
+    /**
+     * Initialize DOM references
+     */
+    initDOMReferences() {
+        this.elements = {
+            canvas: document.getElementById('diagramCanvas'),
+            viewport: document.querySelector('.viewport'),
+            yamlInput: document.getElementById('yamlInput'),
+            themeSelect: document.getElementById('themeSelect'),
+            lineStyleSelect: document.getElementById('lineStyleSelect'),
+            layoutSelect: document.getElementById('layoutSelect'),
+            spacingSelect: document.getElementById('spacingSelect'),
+            yamlModal: document.getElementById('yamlModal'),
+            sampleModal: document.getElementById('sampleModal'),
+            sqlModal: document.getElementById('sqlModal'),
+            keyboardHelp: document.getElementById('keyboardHelp'),
+            sampleYamlDisplay: document.getElementById('sampleYamlDisplay'),
+            toastContainer: document.getElementById('toastContainer'),
+            // Editor panel
+            editorPanel: document.getElementById('yamlEditorPanel'),
+            editorTextarea: document.getElementById('yamlEditorTextarea'),
+            editorStatus: document.getElementById('editorStatus'),
+            editorStatusText: document.getElementById('editorStatusText'),
+            editorResizeHandle: document.getElementById('editorResizeHandle'),
+            // SQL
+            sqlInput: document.getElementById('sqlInput'),
+            sqlDialectBadge: document.getElementById('sqlDialectDetected'),
+            sqlParseErrors: document.getElementById('sqlParseErrors'),
+            // Drop overlay
+            dropOverlay: document.getElementById('dropOverlay')
+        };
+    }
+
+    /**
+     * Initialize modules
+     */
+    initModules() {
+        // Initialize diagram renderer
+        diagramRenderer.init(this.elements.canvas);
+
+        // Initialize export manager
+        const svgElement = document.getElementById('connections');
+        exportManager.init(this.elements.canvas, svgElement);
+
+        // Subscribe to state changes
+        stateManager.subscribe((state, updates) => {
+            this.handleStateChange(state, updates);
+        });
+    }
+
+    /**
+     * Set up event listeners
+     */
+    setupEventListeners() {
+        // Button events
+        document.getElementById('loadYamlBtn').addEventListener('click', () => this.showYamlModal());
+        document.getElementById('loadDiagramBtn').addEventListener('click', () => this.loadFromYaml());
+        document.getElementById('cancelYamlBtn').addEventListener('click', () => this.hideYamlModal());
+        document.getElementById('sampleBtn').addEventListener('click', () => this.showSampleModal());
+        document.getElementById('loadSampleBtn').addEventListener('click', () => this.loadSampleData());
+        document.getElementById('closeSampleBtn').addEventListener('click', () => this.hideSampleModal());
+        document.getElementById('viewBtn').addEventListener('click', () => this.toggleView());
+        document.getElementById('resetBtn').addEventListener('click', () => this.resetView());
+        document.getElementById('optimizeBtn').addEventListener('click', () => this.optimizeLayout());
+        document.getElementById('exportPNGBtn').addEventListener('click', () => this.exportAsPNG());
+        document.getElementById('exportSVGBtn').addEventListener('click', () => this.exportAsSVG());
+        document.getElementById('exportSQLBtn').addEventListener('click', () => this.exportAsSQL());
+
+        // SQL Import
+        document.getElementById('importSQLBtn').addEventListener('click', () => this.showSQLModal());
+        document.getElementById('loadSQLBtn').addEventListener('click', () => this.importSQL());
+        document.getElementById('cancelSQLBtn').addEventListener('click', () => this.hideSQLModal());
+
+        // SQL input dialect auto-detect
+        this.elements.sqlInput.addEventListener('input', debounce(() => {
+            const text = this.elements.sqlInput.value.trim();
+            if (text) {
+                const dialect = sqlParser.detectDialect(text);
+                this.elements.sqlDialectBadge.textContent = `Dialect: ${dialect}`;
+                this.elements.sqlDialectBadge.classList.add('detected');
+            } else {
+                this.elements.sqlDialectBadge.textContent = 'Dialect: auto-detect';
+                this.elements.sqlDialectBadge.classList.remove('detected');
+            }
+        }, 300));
+
+        // Editor panel
+        document.getElementById('toggleEditorBtn').addEventListener('click', () => this.toggleEditor());
+        document.getElementById('closeEditorBtn').addEventListener('click', () => this.toggleEditor(false));
+        document.getElementById('copyYamlBtn').addEventListener('click', () => this.copyYamlToClipboard());
+
+        // Editor two-way sync: YAML textarea → diagram (debounced)
+        this.elements.editorTextarea.addEventListener('input', () => {
+            this.onEditorInput();
+        });
+
+        // Editor resize handle
+        this.setupEditorResize();
+
+        // File drag and drop
+        this.setupFileDragDrop();
+
+        // Zoom controls
+        document.getElementById('zoomInBtn').addEventListener('click', () => this.zoomIn());
+        document.getElementById('zoomOutBtn').addEventListener('click', () => this.zoomOut());
+        document.getElementById('resetZoomBtn').addEventListener('click', () => this.resetZoom());
+        document.getElementById('fitScreenBtn').addEventListener('click', () => this.fitToScreen());
+
+        // Select changes
+        this.elements.themeSelect.addEventListener('change', (e) => this.changeTheme(e.target.value));
+        this.elements.lineStyleSelect.addEventListener('change', (e) => this.changeLineStyle(e.target.value));
+        this.elements.layoutSelect.addEventListener('change', (e) => this.changeLayout(e.target.value));
+        this.elements.spacingSelect.addEventListener('change', (e) => this.changeSpacing(e.target.value));
+
+        // Keyboard shortcuts
+        document.addEventListener('keydown', (e) => this.handleKeyboard(e));
+
+        // Mouse events for panning
+        this.elements.viewport.addEventListener('mousedown', (e) => this.startPan(e));
+        document.addEventListener('mousemove', (e) => this.handlePan(e));
+        document.addEventListener('mouseup', () => this.endPan());
+
+        // Window resize
+        window.addEventListener('resize', debounce(() => {
+            diagramRenderer.renderRelationships(
+                stateManager.get('settings.lineStyle'),
+                stateManager.get('settings.showCardinality')
+            );
+        }, CONFIG.PERFORMANCE.DEBOUNCE_DELAY));
+
+        // Close modals on escape
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                this.hideYamlModal();
+                this.hideSampleModal();
+                this.hideSQLModal();
+                this.elements.keyboardHelp.classList.remove('show');
+            }
+        });
+
+        // Close modal on background click
+        this.elements.yamlModal.addEventListener('click', (e) => {
+            if (e.target === this.elements.yamlModal) {
+                this.hideYamlModal();
+            }
+        });
+
+        this.elements.sampleModal.addEventListener('click', (e) => {
+            if (e.target === this.elements.sampleModal) {
+                this.hideSampleModal();
+            }
+        });
+
+        this.elements.sqlModal.addEventListener('click', (e) => {
+            if (e.target === this.elements.sqlModal) {
+                this.hideSQLModal();
+            }
+        });
+    }
+
+    /**
+     * Apply saved settings from storage
+     */
+    applySavedSettings() {
+        // Auto-detect theme if not saved
+        const savedSettings = stateManager.get('settings');
+
+        if (!savedSettings.theme && prefersDarkMode()) {
+            stateManager.setState({ settings: { theme: 'dark' } });
+        }
+
+        // Apply theme
+        this.changeTheme(savedSettings.theme);
+
+        // Apply other settings
+        this.elements.lineStyleSelect.value = savedSettings.lineStyle;
+        this.elements.layoutSelect.value = savedSettings.layout;
+        this.elements.spacingSelect.value = savedSettings.spacing;
+
+        layoutEngine.setSpacing(savedSettings.spacing);
+        layoutEngine.setLayoutType(savedSettings.layout);
+    }
+
+    /**
+     * Check for data in URL parameters
+     */
+    checkURLData() {
+        const urlData = exportManager.loadFromShareableURL();
+        if (urlData) {
+            this.elements.yamlInput.value = urlData;
+            this.loadFromYaml();
+            showToast('Loaded diagram from URL', 'success');
+        }
+    }
+
+    /**
+     * Handle state changes
+     */
+    handleStateChange(state, updates) {
+        console.log('State changed:', updates);
+
+        // Update zoom level display if it exists
+        const zoomDisplay = document.getElementById('zoomLevel');
+        if (zoomDisplay) {
+            zoomDisplay.textContent = Math.round(state.zoom * 100) + '%';
+        }
+
+        // Auto-save if enabled
+        if (state.settings.autoSave && updates.action !== 'undo' && updates.action !== 'redo') {
+            stateManager.scheduleAutoSave();
+        }
+    }
+
+    /**
+     * Show YAML input modal
+     */
+    showYamlModal() {
+        this.elements.yamlModal.classList.add('show');
+        this.elements.yamlModal.style.display = 'flex';
+        this.elements.yamlInput.focus();
+    }
+
+    /**
+     * Hide YAML input modal
+     */
+    hideYamlModal() {
+        this.elements.yamlModal.classList.remove('show');
+        this.elements.yamlModal.style.display = 'none';
+    }
+
+    /**
+     * Show sample modal
+     */
+    showSampleModal() {
+        this.elements.sampleYamlDisplay.textContent = SAMPLE_DATA;
+        this.elements.sampleModal.classList.add('show');
+        this.elements.sampleModal.style.display = 'flex';
+    }
+
+    /**
+     * Hide sample modal
+     */
+    hideSampleModal() {
+        this.elements.sampleModal.classList.remove('show');
+        this.elements.sampleModal.style.display = 'none';
+    }
+
+    /**
+     * Load sample data
+     */
+    loadSampleData() {
+        this.elements.yamlInput.value = SAMPLE_DATA;
+        this.loadFromYaml();
+        this.hideSampleModal();
+        showToast('Sample data loaded', 'success');
+    }
+
+    /**
+     * Load and render diagram from YAML
+     */
+    loadFromYaml() {
+        const yamlText = this.elements.yamlInput.value.trim();
+
+        if (!yamlText) {
+            showToast('Please enter YAML data', 'warning');
+            return;
+        }
+
+        this.loadYAMLText(yamlText);
+        this.hideYamlModal();
+    }
+
+    /**
+     * Load YAML text into the diagram (core method).
+     * Updates editor panel if open.
+     * @param {string} yamlText
+     * @param {boolean} updateEditor - Whether to sync to the editor textarea
+     */
+    loadYAMLText(yamlText, updateEditor = true) {
+        try {
+            // Parse YAML
+            const data = jsyaml.load(yamlText);
+
+            // Validate data
+            const validation = validateYAML(data);
+            if (!validation.valid) {
+                showToast('Invalid YAML: ' + validation.errors[0], 'error');
+                console.error('Validation errors:', validation.errors);
+                this.setEditorStatus('error', validation.errors[0]);
+                return;
+            }
+
+            // Store data
+            this.yamlData = data;
+            stateManager.setState({ yamlData: yamlText }, yamlText);
+
+            // Calculate positions
+            const positions = layoutEngine.calculatePositions(
+                Object.keys(data.tables),
+                data.tables,
+                data.groups
+            );
+
+            // Store positions
+            stateManager.setState({ tablePositions: positions });
+
+            // Render diagram
+            diagramRenderer.render(data, positions);
+
+            // Update state
+            stateManager.setState({
+                tables: Array.from(diagramRenderer.tables.values()),
+                relationships: diagramRenderer.relationships
+            });
+
+            // Make tables draggable
+            this.makeDraggable();
+
+            // Update editor panel if it's open
+            if (updateEditor && this.editorOpen) {
+                this.editorSyncPaused = true;
+                this.elements.editorTextarea.value = yamlText;
+                this.editorSyncPaused = false;
+            }
+
+            // Show success message
+            const tableCount = Object.keys(data.tables).length;
+            const relCount = diagramRenderer.relationships.length;
+            showToast(`Loaded ${tableCount} tables and ${relCount} relationships`, 'success');
+            this.setEditorStatus('success', `${tableCount} tables, ${relCount} relationships`);
+
+        } catch (error) {
+            console.error('Error loading YAML:', error);
+            showToast('Error parsing YAML: ' + error.message, 'error');
+            this.setEditorStatus('error', error.message);
+        }
+    }
+
+    // ──────────────────────────────────────────────
+    // SQL Import
+    // ──────────────────────────────────────────────
+
+    /**
+     * Show SQL import modal
+     */
+    showSQLModal() {
+        this.elements.sqlModal.classList.add('show');
+        this.elements.sqlModal.style.display = 'flex';
+        this.elements.sqlInput.focus();
+        this.elements.sqlParseErrors.style.display = 'none';
+    }
+
+    /**
+     * Hide SQL import modal
+     */
+    hideSQLModal() {
+        this.elements.sqlModal.classList.remove('show');
+        this.elements.sqlModal.style.display = 'none';
+    }
+
+    /**
+     * Import SQL DDL → parse → convert to YAML → render diagram
+     */
+    importSQL() {
+        const sqlText = this.elements.sqlInput.value.trim();
+        if (!sqlText) {
+            showToast('Please enter SQL DDL', 'warning');
+            return;
+        }
+
+        // Parse SQL
+        const result = sqlParser.parse(sqlText);
+
+        // Show parse errors if any
+        if (result.errors.length > 0) {
+            this.elements.sqlParseErrors.textContent = result.errors.join('\n');
+            this.elements.sqlParseErrors.style.display = 'block';
+        } else {
+            this.elements.sqlParseErrors.style.display = 'none';
+        }
+
+        // Check if we got any tables
+        const tableCount = Object.keys(result.tables).length;
+        if (tableCount === 0) {
+            showToast('No tables found in SQL. Check that your SQL contains CREATE TABLE statements.', 'error');
+            return;
+        }
+
+        // Convert to YAML text
+        const yamlText = sqlParser.toYAML(result);
+
+        // Load into the app
+        this.elements.yamlInput.value = yamlText;
+        this.loadYAMLText(yamlText);
+
+        // Close the SQL modal
+        this.hideSQLModal();
+
+        // Open the editor panel to show the generated YAML
+        if (!this.editorOpen) {
+            this.toggleEditor(true);
+        }
+
+        const relCount = Object.values(result.tables).reduce((sum, t) =>
+            sum + t.columns.filter(c => c.foreign_key).length, 0);
+        showToast(`Imported ${tableCount} tables and ${relCount} relationships from ${result.dialect} SQL`, 'success');
+    }
+
+    // ──────────────────────────────────────────────
+    // YAML Editor Panel (split view)
+    // ──────────────────────────────────────────────
+
+    /**
+     * Toggle the editor panel open/closed.
+     * @param {boolean} [forceState] - Force open (true) or closed (false)
+     */
+    toggleEditor(forceState) {
+        this.editorOpen = forceState !== undefined ? forceState : !this.editorOpen;
+
+        if (this.editorOpen) {
+            this.elements.editorPanel.classList.add('open');
+            // Populate with current YAML
+            const currentYaml = stateManager.get('yamlData');
+            if (currentYaml) {
+                this.editorSyncPaused = true;
+                this.elements.editorTextarea.value = currentYaml;
+                this.editorSyncPaused = false;
+            }
+            this.setEditorStatus('', 'Ready');
+        } else {
+            this.elements.editorPanel.classList.remove('open');
+        }
+
+        // Redraw relationships after layout shift
+        setTimeout(() => this.redrawRelationships(), 200);
+    }
+
+    /**
+     * Handle input in the YAML editor textarea (two-way sync: editor → diagram).
+     * Debounced to avoid re-rendering on every keystroke.
+     */
+    onEditorInput() {
+        if (this.editorSyncPaused) return;
+
+        clearTimeout(this._editorDebounceTimer);
+        this.setEditorStatus('', 'Typing...');
+
+        this._editorDebounceTimer = setTimeout(() => {
+            const yamlText = this.elements.editorTextarea.value.trim();
+            if (!yamlText) {
+                this.setEditorStatus('', 'Empty');
+                return;
+            }
+
+            try {
+                const data = jsyaml.load(yamlText);
+                const validation = validateYAML(data);
+                if (!validation.valid) {
+                    this.setEditorStatus('error', validation.errors[0]);
+                    return;
+                }
+
+                // Valid YAML — reload diagram without re-syncing back to editor
+                this.yamlData = data;
+                stateManager.setState({ yamlData: yamlText }, yamlText);
+                this.elements.yamlInput.value = yamlText;
+
+                const positions = layoutEngine.calculatePositions(
+                    Object.keys(data.tables),
+                    data.tables,
+                    data.groups
+                );
+                stateManager.setState({ tablePositions: positions });
+                diagramRenderer.render(data, positions);
+                stateManager.setState({
+                    tables: Array.from(diagramRenderer.tables.values()),
+                    relationships: diagramRenderer.relationships
+                });
+                this.makeDraggable();
+
+                const tableCount = Object.keys(data.tables).length;
+                const relCount = diagramRenderer.relationships.length;
+                this.setEditorStatus('success', `${tableCount} tables, ${relCount} relationships`);
+
+            } catch (e) {
+                this.setEditorStatus('error', e.message);
+            }
+        }, 600); // 600ms debounce for typing
+    }
+
+    /**
+     * Set the editor status bar text and style.
+     * @param {'error'|'success'|''} type
+     * @param {string} message
+     */
+    setEditorStatus(type, message) {
+        if (!this.elements.editorStatusText) return;
+        this.elements.editorStatusText.textContent = message;
+        this.elements.editorStatus.className = 'editor-status' + (type ? ' ' + type : '');
+    }
+
+    /**
+     * Copy the current YAML to clipboard.
+     */
+    async copyYamlToClipboard() {
+        const text = this.elements.editorTextarea.value || stateManager.get('yamlData') || '';
+        if (!text) {
+            showToast('No YAML to copy', 'warning');
+            return;
+        }
+        const ok = await copyToClipboard(text);
+        showToast(ok ? 'YAML copied to clipboard' : 'Failed to copy', ok ? 'success' : 'error');
+    }
+
+    // ──────────────────────────────────────────────
+    // Editor panel resize
+    // ──────────────────────────────────────────────
+
+    /**
+     * Set up drag-to-resize for the editor panel.
+     */
+    setupEditorResize() {
+        const handle = this.elements.editorResizeHandle;
+        if (!handle) return;
+
+        handle.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            this._isResizing = true;
+            handle.classList.add('dragging');
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none';
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!this._isResizing) return;
+            const panel = this.elements.editorPanel;
+            const containerRect = panel.parentElement.getBoundingClientRect();
+            const newWidth = e.clientX - containerRect.left;
+            const clamped = Math.max(250, Math.min(newWidth, containerRect.width * 0.6));
+            panel.style.width = clamped + 'px';
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (this._isResizing) {
+                this._isResizing = false;
+                const handle = this.elements.editorResizeHandle;
+                if (handle) handle.classList.remove('dragging');
+                document.body.style.cursor = '';
+                document.body.style.userSelect = '';
+                // Redraw relationships after resize
+                setTimeout(() => this.redrawRelationships(), 100);
+            }
+        });
+    }
+
+    // ──────────────────────────────────────────────
+    // File drag and drop
+    // ──────────────────────────────────────────────
+
+    /**
+     * Set up file drag-and-drop on the document.
+     */
+    setupFileDragDrop() {
+        let dragCounter = 0;
+        const overlay = this.elements.dropOverlay;
+
+        document.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            dragCounter++;
+            if (dragCounter === 1) {
+                overlay.style.display = 'flex';
+            }
+        });
+
+        document.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            dragCounter--;
+            if (dragCounter === 0) {
+                overlay.style.display = 'none';
+            }
+        });
+
+        document.addEventListener('dragover', (e) => {
+            e.preventDefault();
+        });
+
+        document.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dragCounter = 0;
+            overlay.style.display = 'none';
+
+            const files = e.dataTransfer?.files;
+            if (!files || files.length === 0) return;
+
+            const file = files[0];
+            const reader = new FileReader();
+
+            reader.onload = (evt) => {
+                const content = evt.target.result;
+                const ext = file.name.split('.').pop().toLowerCase();
+
+                if (ext === 'sql') {
+                    // Import as SQL
+                    this.elements.sqlInput.value = content;
+                    this.importSQL();
+                    showToast(`Imported SQL from ${file.name}`, 'success');
+                } else if (ext === 'yml' || ext === 'yaml') {
+                    // Load as YAML
+                    this.elements.yamlInput.value = content;
+                    this.loadYAMLText(content);
+                    showToast(`Loaded YAML from ${file.name}`, 'success');
+                } else {
+                    // Try to detect content type
+                    const trimmed = content.trim();
+                    if (/^\s*CREATE\s+TABLE/im.test(trimmed) || /^\s*ALTER\s+TABLE/im.test(trimmed)) {
+                        this.elements.sqlInput.value = content;
+                        this.importSQL();
+                    } else {
+                        this.elements.yamlInput.value = content;
+                        this.loadYAMLText(content);
+                    }
+                }
+            };
+
+            reader.readAsText(file);
+        });
+    }
+
+    /**
+     * Make tables draggable
+     */
+    makeDraggable() {
+        const tables = this.elements.canvas.querySelectorAll('.table');
+
+        tables.forEach(table => {
+            table.addEventListener('mousedown', (e) => {
+                if (e.target.classList.contains('table-view-toggle')) return;
+
+                this.isDragging = true;
+                this.dragElement = table;
+
+                const rect = table.getBoundingClientRect();
+                const canvasRect = this.elements.canvas.getBoundingClientRect();
+
+                this.dragOffset = {
+                    x: e.clientX - rect.left,
+                    y: e.clientY - rect.top
+                };
+
+                table.classList.add('dragging');
+                e.preventDefault();
+            });
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!this.isDragging || !this.dragElement) return;
+
+            const canvasRect = this.elements.canvas.getBoundingClientRect();
+            const zoom = stateManager.get('zoom');
+
+            const x = (e.clientX - canvasRect.left) / zoom - this.dragOffset.x;
+            const y = (e.clientY - canvasRect.top) / zoom - this.dragOffset.y;
+
+            this.dragElement.style.left = Math.max(0, x) + 'px';
+            this.dragElement.style.top = Math.max(0, y) + 'px';
+
+            // Redraw relationships
+            this.redrawRelationships();
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (this.isDragging && this.dragElement) {
+                this.dragElement.classList.remove('dragging');
+                this.isDragging = false;
+                this.dragElement = null;
+
+                // Save positions
+                this.saveTablePositions();
+            }
+        });
+    }
+
+    /**
+     * Save current table positions
+     */
+    saveTablePositions() {
+        const positions = {};
+        const tables = this.elements.canvas.querySelectorAll('.table');
+
+        tables.forEach(table => {
+            const tableName = table.getAttribute('data-table-name');
+            positions[tableName] = {
+                x: parseInt(table.style.left),
+                y: parseInt(table.style.top)
+            };
+        });
+
+        stateManager.setState({ tablePositions: positions });
+    }
+
+    /**
+     * Redraw relationships
+     */
+    redrawRelationships() {
+        const settings = stateManager.get('settings');
+        diagramRenderer.renderRelationships(settings.lineStyle, settings.showCardinality);
+    }
+
+    /**
+     * Change theme
+     */
+    changeTheme(theme) {
+        document.body.setAttribute('data-theme', theme);
+        stateManager.setState({ settings: { theme } });
+        showToast(`Theme changed to ${theme}`, 'info', 2000);
+    }
+
+    /**
+     * Toggle view mode
+     */
+    toggleView() {
+        const settings = stateManager.get('settings');
+        const isDetailed = !settings.isDetailedView;
+
+        stateManager.setState({ settings: { isDetailedView: isDetailed } });
+        diagramRenderer.setViewMode(isDetailed);
+
+        showToast(isDetailed ? 'Detailed view' : 'Simple view', 'info', 2000);
+    }
+
+    /**
+     * Change line style
+     */
+    changeLineStyle(style) {
+        stateManager.setState({ settings: { lineStyle: style } });
+        this.redrawRelationships();
+        showToast(`Line style: ${style}`, 'info', 2000);
+    }
+
+    /**
+     * Change layout
+     */
+    changeLayout(layout) {
+        stateManager.setState({ settings: { layout } });
+        layoutEngine.setLayoutType(layout);
+
+        if (this.yamlData) {
+            this.loadFromYaml();
+        }
+
+        showToast(`Layout: ${layout}`, 'info', 2000);
+    }
+
+    /**
+     * Change spacing
+     */
+    changeSpacing(spacing) {
+        stateManager.setState({ settings: { spacing } });
+        layoutEngine.setSpacing(spacing);
+
+        if (this.yamlData) {
+            this.loadFromYaml();
+        }
+
+        showToast(`Spacing: ${spacing}`, 'info', 2000);
+    }
+
+    /**
+     * Zoom in
+     */
+    zoomIn() {
+        const currentZoom = stateManager.get('zoom');
+        const newZoom = Math.min(currentZoom + CONFIG.CANVAS.ZOOM_STEP, CONFIG.CANVAS.MAX_ZOOM);
+        this.setZoom(newZoom);
+    }
+
+    /**
+     * Zoom out
+     */
+    zoomOut() {
+        const currentZoom = stateManager.get('zoom');
+        const newZoom = Math.max(currentZoom - CONFIG.CANVAS.ZOOM_STEP, CONFIG.CANVAS.MIN_ZOOM);
+        this.setZoom(newZoom);
+    }
+
+    /**
+     * Reset zoom to 100%
+     */
+    resetZoom() {
+        this.setZoom(CONFIG.CANVAS.DEFAULT_ZOOM);
+    }
+
+    /**
+     * Set zoom level
+     */
+    setZoom(zoom) {
+        stateManager.setState({ zoom });
+        const transform = stateManager.get('pan');
+        this.elements.canvas.style.transform = `scale(${zoom}) translate(${transform.x}px, ${transform.y}px)`;
+    }
+
+    /**
+     * Fit diagram to screen
+     */
+    fitToScreen() {
+        const tables = this.elements.canvas.querySelectorAll('.table');
+        if (tables.length === 0) return;
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+        tables.forEach(table => {
+            const x = parseInt(table.style.left);
+            const y = parseInt(table.style.top);
+            const width = table.offsetWidth;
+            const height = table.offsetHeight;
+
+            minX = Math.min(minX, x);
+            minY = Math.min(minY, y);
+            maxX = Math.max(maxX, x + width);
+            maxY = Math.max(maxY, y + height);
+        });
+
+        const contentWidth = maxX - minX;
+        const contentHeight = maxY - minY;
+        const viewportWidth = this.elements.viewport.offsetWidth;
+        const viewportHeight = this.elements.viewport.offsetHeight;
+
+        const zoomX = viewportWidth / contentWidth;
+        const zoomY = viewportHeight / contentHeight;
+        const newZoom = Math.min(zoomX, zoomY, 1) * 0.9;
+
+        this.setZoom(newZoom);
+        showToast('Fitted to screen', 'info', 2000);
+    }
+
+    /**
+     * Reset view
+     */
+    resetView() {
+        stateManager.setState({
+            zoom: CONFIG.CANVAS.DEFAULT_ZOOM,
+            pan: { x: 0, y: 0 }
+        });
+        this.elements.canvas.style.transform = 'scale(1) translate(0px, 0px)';
+        showToast('View reset', 'info', 2000);
+    }
+
+    /**
+     * Optimize layout
+     */
+    optimizeLayout() {
+        if (!this.yamlData) return;
+
+        const positions = stateManager.get('tablePositions');
+        const optimized = layoutEngine.optimizeLayout(
+            positions,
+            this.yamlData.tables,
+            diagramRenderer.relationships
+        );
+
+        // Apply optimized positions
+        Object.keys(optimized).forEach(tableName => {
+            const table = this.elements.canvas.querySelector(`[data-table-name="${tableName}"]`);
+            if (table) {
+                table.style.left = optimized[tableName].x + 'px';
+                table.style.top = optimized[tableName].y + 'px';
+            }
+        });
+
+        stateManager.setState({ tablePositions: optimized });
+        this.redrawRelationships();
+        showToast('Layout optimized', 'success');
+    }
+
+    /**
+     * Start panning
+     */
+    startPan(e) {
+        if (e.target === this.elements.viewport || e.target.id === 'connections') {
+            this.isPanning = true;
+            this.panStart = { x: e.clientX, y: e.clientY };
+            this.elements.viewport.classList.add('panning');
+        }
+    }
+
+    /**
+     * Handle panning
+     */
+    handlePan(e) {
+        if (!this.isPanning || this.isDragging) return;
+
+        const zoom = stateManager.get('zoom');
+        const deltaX = (e.clientX - this.panStart.x) / zoom;
+        const deltaY = (e.clientY - this.panStart.y) / zoom;
+
+        this.currentTransform.x += deltaX;
+        this.currentTransform.y += deltaY;
+
+        this.elements.canvas.style.transform =
+            `scale(${zoom}) translate(${this.currentTransform.x}px, ${this.currentTransform.y}px)`;
+
+        this.panStart = { x: e.clientX, y: e.clientY };
+    }
+
+    /**
+     * End panning
+     */
+    endPan() {
+        if (this.isPanning) {
+            this.isPanning = false;
+            this.elements.viewport.classList.remove('panning');
+            stateManager.setState({ pan: { ...this.currentTransform } });
+        }
+    }
+
+    /**
+     * Handle keyboard shortcuts
+     */
+    handleKeyboard(e) {
+        // Don't handle shortcuts when typing in input fields
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+
+        // Ctrl+S: Copy YAML to clipboard
+        if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+            e.preventDefault();
+            this.copyYamlToClipboard();
+            return;
+        }
+
+        switch(e.key) {
+            case '+':
+            case '=':
+                e.preventDefault();
+                this.zoomIn();
+                break;
+            case '-':
+                e.preventDefault();
+                this.zoomOut();
+                break;
+            case '0':
+                e.preventDefault();
+                this.resetZoom();
+                break;
+            case 'f':
+            case 'F':
+                e.preventDefault();
+                this.fitToScreen();
+                break;
+            case 'o':
+            case 'O':
+                e.preventDefault();
+                this.optimizeLayout();
+                break;
+            case 'v':
+            case 'V':
+                e.preventDefault();
+                this.toggleView();
+                break;
+            case 'e':
+            case 'E':
+                e.preventDefault();
+                this.toggleEditor();
+                break;
+            case '?':
+                e.preventDefault();
+                this.elements.keyboardHelp.classList.toggle('show');
+                break;
+        }
+    }
+
+    /**
+     * Export as PNG
+     */
+    exportAsPNG() {
+        exportManager.exportAsPNG('er-diagram.png');
+    }
+
+    /**
+     * Export as SVG
+     */
+    exportAsSVG() {
+        exportManager.exportAsSVG('er-diagram.svg');
+    }
+
+    /**
+     * Export as SQL
+     */
+    exportAsSQL() {
+        if (!this.yamlData) {
+            showToast('No diagram to export', 'warning');
+            return;
+        }
+        exportManager.exportAsSQL(this.yamlData, 'postgresql', 'schema.sql');
+    }
+}
+
+// Initialize app when DOM is ready
+document.addEventListener('DOMContentLoaded', () => {
+    const app = new ERDiagramApp();
+    app.init();
+
+    // Make app globally accessible for debugging
+    window.erDiagramApp = app;
+});

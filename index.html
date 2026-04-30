@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Interactive ER Diagram Viewer - Visualize database schemas from YAML">
+    <meta name="keywords" content="ER diagram, database, schema, YAML, visualization">
+    <meta name="author" content="ER Diagram Viewer">
+    <title>ER Diagram Viewer</title></title>
+
+    <!-- Favicon -->
+    <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAADnSURBVFhH7ZbBDYMwDEVNxQiswAiswAiMwAqswAiswAqswAqswAiMwAqsQKUrVOqT/5MQCRBCqXpSfpJl+9mxHZKmaZqmaZqmaZr2/9q27R3H8X0cx2/btm/DMHzNWfM8v4Zh+J6m6WsYhu/jOH7neZ7P87xgLcsyYx3H8bMsS57n+TzPC9ayLDPWtm0z1jRNM9ayLHme53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53meR3Uev/pjfNM0TdM0TdO0f7dte2+a5g9QiVDQD7wvAAAAAElFTkSuQmCC">
+
+    <!-- External Libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
+
+    <!-- Styles -->
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body data-theme="dark">
+    <!-- Skip to main content link for accessibility -->
+    <a href="#main-content" class="skip-link">Skip to main content</a>
+
+    <!-- Header -->
+    <header class="header" role="banner">
+        <h1>ER Diagram Viewer</h1>
+
+        <div class="controls">
+            <!-- File Controls -->
+            <div class="control-group">
+                <button id="loadYamlBtn" class="btn" aria-label="Load YAML data">
+                    📁 Load YAML
+                </button>
+                <button id="importSQLBtn" class="btn" aria-label="Import SQL DDL">
+                    🗄️ Import SQL
+                </button>
+                <button id="sampleBtn" class="btn btn-secondary" aria-label="Load sample data">
+                    📋 Sample
+                </button>
+            </div>
+
+            <!-- Theme Selection -->
+            <div class="control-group">
+                <label for="themeSelect">Theme:</label>
+                <select id="themeSelect" aria-label="Select theme">
+                    <option value="dark">Dark</option>
+                    <option value="light">Light</option>
+                    <option value="forest">Forest</option>
+                    <option value="ocean">Ocean</option>
+                    <option value="sunset">Sunset</option>
+                </select>
+            </div>
+
+            <!-- View Controls -->
+            <div class="control-group">
+                <label for="lineStyleSelect">Lines:</label>
+                <select id="lineStyleSelect" aria-label="Select line style">
+                    <option value="curved">Curved</option>
+                    <option value="orthogonal">Orthogonal (Round)</option>
+                    <option value="orthogonal-sharp">Orthogonal (Sharp)</option>
+                    <option value="straight">Straight</option>
+                </select>
+                <button id="viewBtn" class="btn btn-small" aria-label="Toggle view mode">
+                    👁️ View
+                </button>
+            </div>
+
+            <!-- Layout Controls -->
+            <div class="control-group">
+                <label for="layoutSelect">Layout:</label>
+                <select id="layoutSelect" aria-label="Select layout type">
+                    <option value="grid">Grid</option>
+                    <option value="circular">Circular</option>
+                    <option value="hierarchical">Hierarchical</option>
+                </select>
+                <label for="spacingSelect">Spacing:</label>
+                <select id="spacingSelect" aria-label="Select spacing">
+                    <option value="compact">Compact</option>
+                    <option value="normal" selected>Normal</option>
+                    <option value="wide">Wide</option>
+                </select>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="control-group">
+                <button id="optimizeBtn" class="btn btn-secondary" aria-label="Optimize layout">
+                    ⚡ Optimize
+                </button>
+                <button id="resetBtn" class="btn btn-secondary" aria-label="Reset view">
+                    🔄 Reset
+                </button>
+            </div>
+
+            <!-- Export Controls -->
+            <div class="control-group">
+                <button id="exportPNGBtn" class="btn btn-secondary" aria-label="Export as PNG">
+                    🖼️ PNG
+                </button>
+                <button id="exportSVGBtn" class="btn btn-secondary" aria-label="Export as SVG">
+                    📐 SVG
+                </button>
+                <button id="exportSQLBtn" class="btn btn-secondary" aria-label="Export as SQL">
+                    💾 SQL
+                </button>
+                <button id="toggleEditorBtn" class="btn btn-secondary" aria-label="Toggle YAML editor panel">
+                    📝 Editor
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main id="main-content" class="diagram-container" role="main" aria-label="Diagram workspace">
+        <!-- YAML Editor Panel (split view) -->
+        <aside id="yamlEditorPanel" class="yaml-editor-panel" aria-label="YAML Editor">
+            <div class="editor-panel-header">
+                <span class="editor-panel-title">📝 YAML Schema</span>
+                <div class="editor-panel-actions">
+                    <button id="copyYamlBtn" class="btn btn-small btn-secondary" title="Copy to clipboard">📋 Copy</button>
+                    <button id="closeEditorBtn" class="btn btn-small btn-secondary" title="Close editor">✕</button>
+                </div>
+            </div>
+            <textarea id="yamlEditorTextarea" class="yaml-editor-textarea" spellcheck="false" aria-label="YAML schema editor"></textarea>
+            <div id="editorStatus" class="editor-status">
+                <span id="editorStatusText">Ready</span>
+            </div>
+        </aside>
+
+        <!-- Resize Handle -->
+        <div id="editorResizeHandle" class="editor-resize-handle" title="Drag to resize"></div>
+
+        <div class="viewport">
+            <div id="diagramCanvas" class="diagram-canvas" role="region" aria-label="ER Diagram">
+                <!-- SVG Layer for connections -->
+                <svg id="connections" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none;">
+                    <defs>
+                        <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+                            <polygon points="0 0, 10 3.5, 0 7" fill="var(--connection-color)" />
+                        </marker>
+                        <marker id="one" markerWidth="15" markerHeight="10" refX="12" refY="5" orient="auto">
+                            <line x1="0" y1="0" x2="0" y2="10" stroke="var(--connection-color)" stroke-width="2"/>
+                            <line x1="5" y1="0" x2="5" y2="10" stroke="var(--connection-color)" stroke-width="2"/>
+                        </marker>
+                        <marker id="many" markerWidth="15" markerHeight="15" refX="12" refY="7.5" orient="auto">
+                            <polygon points="0 0, 10 7.5, 0 15" fill="none" stroke="var(--connection-color)" stroke-width="2"/>
+                        </marker>
+                    </defs>
+                </svg>
+                <!-- Tables and groups will be dynamically added here -->
+            </div>
+        </div>
+
+        <!-- Zoom Controls -->
+        <div class="zoom-controls" role="group" aria-label="Zoom controls">
+            <button id="zoomInBtn" class="zoom-btn" aria-label="Zoom in" title="Zoom in (+)">+</button>
+            <button id="zoomOutBtn" class="zoom-btn" aria-label="Zoom out" title="Zoom out (-)">−</button>
+            <button id="resetZoomBtn" class="zoom-btn" aria-label="Reset zoom" title="Reset zoom (0)">⊙</button>
+            <button id="fitScreenBtn" class="zoom-btn" aria-label="Fit to screen" title="Fit to screen (F)">⛶</button>
+            <div id="zoomLevel" class="zoom-level">100%</div>
+        </div>
+
+        <!-- Keyboard Shortcuts Panel -->
+        <aside id="keyboardHelp" class="keyboard-shortcuts" role="complementary" aria-label="Keyboard shortcuts">
+            <h4>Keyboard Shortcuts</h4>
+            <div class="shortcut-item">
+                <span>Zoom In</span>
+                <span class="shortcut-key">+</span>
+            </div>
+            <div class="shortcut-item">
+                <span>Zoom Out</span>
+                <span class="shortcut-key">-</span>
+            </div>
+            <div class="shortcut-item">
+                <span>Reset Zoom</span>
+                <span class="shortcut-key">0</span>
+            </div>
+            <div class="shortcut-item">
+                <span>Fit to Screen</span>
+                <span class="shortcut-key">F</span>
+            </div>
+            <div class="shortcut-item">
+                <span>Optimize Layout</span>
+                <span class="shortcut-key">O</span>
+            </div>
+            <div class="shortcut-item">
+                <span>Toggle View</span>
+                <span class="shortcut-key">V</span>
+            </div>
+            <div class="shortcut-item">
+                <span>Toggle Editor</span>
+                <span class="shortcut-key">E</span>
+            </div>
+            <div class="shortcut-item">
+                <span>Copy YAML</span>
+                <span class="shortcut-key">Ctrl+S</span>
+            </div>
+            <div class="shortcut-item">
+                <span>Toggle Help</span>
+                <span class="shortcut-key">?</span>
+            </div>
+            <div class="shortcut-item">
+                <span>Close</span>
+                <span class="shortcut-key">Esc</span>
+            </div>
+        </aside>
+    </main>
+
+    <!-- YAML Input Modal -->
+    <div id="yamlModal" class="modal" role="dialog" aria-labelledby="yamlModalTitle" aria-modal="true">
+        <div class="modal-content">
+            <span class="close-btn" onclick="document.getElementById('yamlModal').style.display='none'" aria-label="Close modal">&times;</span>
+            <h3 id="yamlModalTitle">Load YAML Data</h3>
+            <p>Paste your YAML schema below:</p>
+            <textarea
+                id="yamlInput"
+                class="yaml-input"
+                placeholder="Paste your YAML here..."
+                aria-label="YAML input"
+            ></textarea>
+            <div style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end;">
+                <button id="cancelYamlBtn" class="btn btn-secondary">Cancel</button>
+                <button id="loadDiagramBtn" class="btn">Load Diagram</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sample Data Modal -->
+    <div id="sampleModal" class="modal" role="dialog" aria-labelledby="sampleModalTitle" aria-modal="true">
+        <div class="modal-content">
+            <span class="close-btn" onclick="document.getElementById('sampleModal').style.display='none'" aria-label="Close modal">&times;</span>
+            <h3 id="sampleModalTitle">Sample YAML Data</h3>
+            <p>This is a sample ER diagram showing a database schema with tables, relationships, and groups.</p>
+            <div class="sample-yaml" id="sampleYamlDisplay" aria-label="Sample YAML data"></div>
+            <div style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end;">
+                <button id="closeSampleBtn" class="btn btn-secondary">Close</button>
+                <button id="loadSampleBtn" class="btn">Load Sample</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- SQL Import Modal -->
+    <div id="sqlModal" class="modal" role="dialog" aria-labelledby="sqlModalTitle" aria-modal="true">
+        <div class="modal-content modal-content-wide">
+            <span class="close-btn" onclick="document.getElementById('sqlModal').style.display='none'" aria-label="Close modal">&times;</span>
+            <h3 id="sqlModalTitle">🗄️ Import SQL DDL</h3>
+            <p>Paste your SQL CREATE TABLE statements below. Supports PostgreSQL, MySQL, and SQLite.</p>
+            <textarea
+                id="sqlInput"
+                class="yaml-input sql-input"
+                placeholder="-- Paste your SQL DDL here...
+CREATE TABLE users (
+    id SERIAL PRIMARY KEY,
+    email VARCHAR(255) NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE posts (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    title VARCHAR(255) NOT NULL,
+    body TEXT
+);"
+                aria-label="SQL DDL input"
+            ></textarea>
+            <div id="sqlDialectDetected" class="dialect-badge">Dialect: auto-detect</div>
+            <div id="sqlParseErrors" class="parse-errors" style="display:none;"></div>
+            <div style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end;">
+                <button id="cancelSQLBtn" class="btn btn-secondary">Cancel</button>
+                <button id="loadSQLBtn" class="btn">Import & Generate Diagram</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- File Drop Overlay -->
+    <div id="dropOverlay" class="drop-overlay" style="display:none;">
+        <div class="drop-overlay-content">
+            <div class="drop-icon">📂</div>
+            <div class="drop-text">Drop .sql or .yml file here</div>
+        </div>
+    </div>
+
+    <!-- Toast Container for notifications -->
+    <div id="toastContainer" class="toast-container" role="status" aria-live="polite" aria-atomic="true"></div>
+
+    <!-- Help Button (Fixed position) -->
+    <button
+        class="btn"
+        style="position: fixed; bottom: 1rem; left: 1rem; border-radius: 50%; width: 44px; height: 44px; padding: 0; font-size: 1.2rem; z-index: 999;"
+        onclick="document.getElementById('keyboardHelp').classList.toggle('show')"
+        aria-label="Toggle keyboard shortcuts help"
+        title="Keyboard Shortcuts (?)">
+        ?
+    </button>
+
+    <!-- JavaScript Modules -->
+    <script type="module" src="js/config.js"></script>
+    <script type="module" src="js/utils.js"></script>
+    <script type="module" src="js/state.js"></script>
+    <script type="module" src="js/layout-engine.js"></script>
+    <script type="module" src="js/diagram-renderer.js"></script>
+    <script type="module" src="js/export.js"></script>
+    <script type="module" src="js/sql-parser.js"></script>
+    <script type="module" src="js/app.js"></script>
+
+    <!-- Service Worker for PWA support (optional) -->
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                // Uncomment to enable PWA
+                // navigator.serviceWorker.register('/sw.js');
+            });
+        }
+    </script>
+</body>
+</html>

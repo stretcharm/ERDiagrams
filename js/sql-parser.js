@@ -1,0 +1,707 @@
+// SQL DDL Parser for ER Diagram Viewer
+// Parses CREATE TABLE, ALTER TABLE, and CREATE INDEX statements
+// into the YAML schema format used by the diagram tool.
+
+import { showToast } from './utils.js';
+
+/**
+ * SQL DDL Parser class
+ * Converts SQL DDL statements into the app's YAML-compatible schema object.
+ */
+export class SQLParser {
+    constructor() {
+        this.tables = {};
+        this.pendingForeignKeys = [];
+        this.pendingIndexes = [];
+        this.dialect = null;
+    }
+
+    /**
+     * Parse a full SQL DDL string into a schema object.
+     * @param {string} sql - Raw SQL DDL text
+     * @returns {{ tables: Object, groups: Object|undefined, dialect: string, errors: string[] }}
+     */
+    parse(sql) {
+        this.tables = {};
+        this.pendingForeignKeys = [];
+        this.pendingIndexes = [];
+        this.dialect = null;
+        const errors = [];
+
+        // Normalise line endings
+        const normalised = sql.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+        // Detect dialect from syntax clues
+        this.dialect = this.detectDialect(normalised);
+
+        // Strip block comments /* ... */
+        const noBlockComments = normalised.replace(/\/\*[\s\S]*?\*\//g, '');
+
+        // Split into statements on semicolons (respecting parentheses)
+        const statements = this.splitStatements(noBlockComments);
+
+        for (const raw of statements) {
+            const stmt = raw.trim();
+            if (!stmt) continue;
+
+            try {
+                if (/^\s*CREATE\s+TABLE/i.test(stmt)) {
+                    this.parseCreateTable(stmt);
+                } else if (/^\s*ALTER\s+TABLE/i.test(stmt)) {
+                    this.parseAlterTable(stmt);
+                } else if (/^\s*CREATE\s+(UNIQUE\s+)?INDEX/i.test(stmt)) {
+                    this.parseCreateIndex(stmt);
+                }
+                // Silently ignore other statement types (DROP, INSERT, etc.)
+            } catch (e) {
+                errors.push(`Error parsing statement: ${e.message}\n  → ${stmt.substring(0, 120)}...`);
+            }
+        }
+
+        // Apply deferred foreign keys
+        this.applyPendingForeignKeys(errors);
+
+        return {
+            tables: this.tables,
+            dialect: this.dialect || 'postgresql',
+            errors
+        };
+    }
+
+    // ──────────────────────────────────────────────
+    // Dialect detection
+    // ──────────────────────────────────────────────
+
+    /**
+     * Guess the SQL dialect from syntax hints.
+     * @param {string} sql
+     * @returns {string} 'postgresql' | 'mysql' | 'sqlite'
+     */
+    detectDialect(sql) {
+        const upper = sql.toUpperCase();
+        if (/\bSERIAL\b/.test(upper) || /\bGENERATED\s+(ALWAYS|BY\s+DEFAULT)\s+AS\s+IDENTITY\b/.test(upper)) {
+            return 'postgresql';
+        }
+        if (/\bAUTO_INCREMENT\b/.test(upper) || /\bENGINE\s*=/.test(upper)) {
+            return 'mysql';
+        }
+        if (/\bAUTOINCREMENT\b/.test(upper) || /\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b/.test(upper)) {
+            return 'sqlite';
+        }
+        return 'postgresql'; // default
+    }
+
+    // ──────────────────────────────────────────────
+    // Statement splitting
+    // ──────────────────────────────────────────────
+
+    /**
+     * Split SQL text into individual statements, respecting parentheses.
+     * @param {string} sql
+     * @returns {string[]}
+     */
+    splitStatements(sql) {
+        const statements = [];
+        let current = '';
+        let depth = 0;
+        let inSingleQuote = false;
+        let inDoubleQuote = false;
+        let inLineComment = false;
+
+        for (let i = 0; i < sql.length; i++) {
+            const ch = sql[i];
+            const next = sql[i + 1];
+
+            // Line comments
+            if (!inSingleQuote && !inDoubleQuote && ch === '-' && next === '-') {
+                inLineComment = true;
+                continue;
+            }
+            if (inLineComment) {
+                if (ch === '\n') {
+                    inLineComment = false;
+                    current += ' ';
+                }
+                continue;
+            }
+
+            // String literals
+            if (ch === "'" && !inDoubleQuote) {
+                inSingleQuote = !inSingleQuote;
+            } else if (ch === '"' && !inSingleQuote) {
+                inDoubleQuote = !inDoubleQuote;
+            }
+
+            if (!inSingleQuote && !inDoubleQuote) {
+                if (ch === '(') depth++;
+                else if (ch === ')') depth--;
+                else if (ch === ';' && depth === 0) {
+                    statements.push(current.trim());
+                    current = '';
+                    continue;
+                }
+            }
+
+            current += ch;
+        }
+
+        if (current.trim()) {
+            statements.push(current.trim());
+        }
+
+        return statements;
+    }
+
+    // ──────────────────────────────────────────────
+    // CREATE TABLE
+    // ──────────────────────────────────────────────
+
+    /**
+     * Parse a CREATE TABLE statement.
+     * @param {string} stmt
+     */
+    parseCreateTable(stmt) {
+        // Extract table name
+        const nameMatch = stmt.match(
+            /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(["`]?[\w.]+["`]?)/i
+        );
+        if (!nameMatch) throw new Error('Could not extract table name');
+
+        let tableName = this.unquote(nameMatch[1]);
+        // Strip schema prefix (public.users → users)
+        if (tableName.includes('.')) {
+            tableName = tableName.split('.').pop();
+        }
+
+        // Extract the column/constraint block between first ( and last )
+        const bodyStart = stmt.indexOf('(');
+        const bodyEnd = stmt.lastIndexOf(')');
+        if (bodyStart === -1 || bodyEnd === -1) throw new Error('Malformed CREATE TABLE — missing parentheses');
+
+        const body = stmt.substring(bodyStart + 1, bodyEnd);
+        const parts = this.splitTopLevel(body, ',');
+
+        const columns = [];
+        const tablePKs = [];
+        const tableUniqueConstraints = [];
+
+        for (const part of parts) {
+            const trimmed = part.trim();
+            if (!trimmed) continue;
+
+            const upper = trimmed.toUpperCase().replace(/\s+/g, ' ');
+
+            // Table-level PRIMARY KEY
+            if (/^(CONSTRAINT\s+\S+\s+)?PRIMARY\s+KEY/i.test(trimmed)) {
+                const pkCols = this.extractColumnList(trimmed);
+                tablePKs.push(...pkCols);
+                continue;
+            }
+
+            // Table-level FOREIGN KEY
+            if (/^(CONSTRAINT\s+\S+\s+)?FOREIGN\s+KEY/i.test(trimmed)) {
+                this.parseTableForeignKey(trimmed, tableName);
+                continue;
+            }
+
+            // Table-level UNIQUE
+            if (/^(CONSTRAINT\s+\S+\s+)?UNIQUE/i.test(trimmed)) {
+                const uniqCols = this.extractColumnList(trimmed);
+                tableUniqueConstraints.push(...uniqCols);
+                continue;
+            }
+
+            // Table-level CHECK
+            if (/^(CONSTRAINT\s+\S+\s+)?CHECK/i.test(trimmed)) {
+                continue; // skip CHECK constraints for now
+            }
+
+            // Otherwise it's a column definition
+            const column = this.parseColumnDef(trimmed, tableName);
+            if (column) columns.push(column);
+        }
+
+        // Apply table-level PKs
+        tablePKs.forEach(pkName => {
+            const col = columns.find(c => c.name.toLowerCase() === pkName.toLowerCase());
+            if (col) col.primary_key = true;
+        });
+
+        // Apply table-level UNIQUEs
+        tableUniqueConstraints.forEach(uqName => {
+            const col = columns.find(c => c.name.toLowerCase() === uqName.toLowerCase());
+            if (col) col.unique = true;
+        });
+
+        // Extract description from preceding comment if present
+        const description = this.extractTableComment(stmt, tableName);
+
+        this.tables[tableName] = { columns };
+        if (description) {
+            this.tables[tableName].description = description;
+        }
+    }
+
+    /**
+     * Parse a single column definition.
+     * @param {string} def - Column definition text
+     * @param {string} tableName
+     * @returns {Object|null}
+     */
+    parseColumnDef(def, tableName) {
+        // Tokenise: first token is name, rest is type + constraints
+        const tokens = this.tokenise(def);
+        if (tokens.length < 2) return null;
+
+        const name = this.unquote(tokens[0]);
+        const upper = def.toUpperCase();
+
+        // Determine type
+        let type = this.extractType(tokens.slice(1), upper);
+
+        const column = { name, type };
+
+        // Inline PRIMARY KEY
+        if (/\bPRIMARY\s+KEY\b/i.test(upper)) {
+            column.primary_key = true;
+        }
+
+        // NOT NULL
+        if (/\bNOT\s+NULL\b/i.test(upper)) {
+            column.not_null = true;
+        }
+
+        // UNIQUE
+        if (/\bUNIQUE\b/i.test(upper)) {
+            column.unique = true;
+        }
+
+        // AUTO_INCREMENT / SERIAL / AUTOINCREMENT / IDENTITY
+        if (/\bAUTO_INCREMENT\b/i.test(upper) ||
+            /\bAUTOINCREMENT\b/i.test(upper) ||
+            /\bSERIAL\b/i.test(type.toUpperCase()) ||
+            /\bBIGSERIAL\b/i.test(type.toUpperCase()) ||
+            /\bSMALLSERIAL\b/i.test(type.toUpperCase()) ||
+            /\bGENERATED\s+(ALWAYS|BY\s+DEFAULT)\s+AS\s+IDENTITY\b/i.test(upper)) {
+            column.auto_increment = true;
+            // Normalise SERIAL types to INTEGER
+            if (/^(BIG)?SERIAL$/i.test(type)) {
+                type = /^BIG/i.test(type) ? 'BIGINT' : 'INTEGER';
+                column.type = type;
+            }
+            if (/^SMALLSERIAL$/i.test(type)) {
+                type = 'SMALLINT';
+                column.type = type;
+            }
+        }
+
+        // DEFAULT
+        const defaultMatch = def.match(/\bDEFAULT\s+(.+?)(?:\s+(?:NOT\s+NULL|NULL|UNIQUE|PRIMARY|REFERENCES|CHECK|CONSTRAINT|,|$))/i);
+        if (defaultMatch) {
+            column.default = defaultMatch[1].trim().replace(/^'(.*)'$/, '$1');
+        }
+
+        // Inline REFERENCES (foreign key)
+        const refMatch = def.match(
+            /\bREFERENCES\s+(["`]?[\w.]+["`]?)\s*\(\s*(["`]?[\w]+["`]?)\s*\)/i
+        );
+        if (refMatch) {
+            let refTable = this.unquote(refMatch[1]);
+            if (refTable.includes('.')) refTable = refTable.split('.').pop();
+            const refColumn = this.unquote(refMatch[2]);
+
+            column.foreign_key = {
+                table: refTable,
+                column: refColumn,
+                cardinality: 'many-to-one'
+            };
+
+            // ON DELETE / ON UPDATE
+            const onDelete = def.match(/\bON\s+DELETE\s+(\w+(?:\s+\w+)?)/i);
+            if (onDelete) column.foreign_key.on_delete = onDelete[1].toUpperCase();
+            const onUpdate = def.match(/\bON\s+UPDATE\s+(\w+(?:\s+\w+)?)/i);
+            if (onUpdate) column.foreign_key.on_update = onUpdate[1].toUpperCase();
+        }
+
+        return column;
+    }
+
+    /**
+     * Extract the SQL type from tokens.
+     * Handles types like VARCHAR(255), DECIMAL(10,2), DOUBLE PRECISION, etc.
+     * @param {string[]} tokens
+     * @param {string} upper - Uppercased full definition
+     * @returns {string}
+     */
+    extractType(tokens, upper) {
+        if (!tokens.length) return 'TEXT';
+
+        let type = tokens[0];
+
+        // Handle compound types: DOUBLE PRECISION, CHARACTER VARYING, etc.
+        const compoundTypes = [
+            'DOUBLE PRECISION', 'CHARACTER VARYING', 'TIMESTAMP WITH TIME ZONE',
+            'TIMESTAMP WITHOUT TIME ZONE', 'TIME WITH TIME ZONE', 'TIME WITHOUT TIME ZONE',
+            'LONG TEXT', 'TINY INT', 'SMALL INT', 'BIG INT', 'MEDIUM INT'
+        ];
+
+        for (const compound of compoundTypes) {
+            if (upper.includes(compound)) {
+                // Map to simpler type names
+                const mapping = {
+                    'DOUBLE PRECISION': 'DOUBLE PRECISION',
+                    'CHARACTER VARYING': 'VARCHAR',
+                    'TIMESTAMP WITH TIME ZONE': 'TIMESTAMPTZ',
+                    'TIMESTAMP WITHOUT TIME ZONE': 'TIMESTAMP',
+                    'TIME WITH TIME ZONE': 'TIMETZ',
+                    'TIME WITHOUT TIME ZONE': 'TIME'
+                };
+                type = mapping[compound] || compound;
+                break;
+            }
+        }
+
+        // If the next token is a parenthesised expression, attach it
+        if (tokens.length > 1 && tokens[1].startsWith('(')) {
+            type += tokens[1];
+        } else {
+            // Check if type itself ends with (N) or (N,M) already
+            // (happens when tokeniser keeps it together)
+        }
+
+        // Clean up: remove trailing constraints that got attached
+        type = type.replace(/\b(NOT|NULL|DEFAULT|PRIMARY|UNIQUE|REFERENCES|CHECK|CONSTRAINT|AUTO_INCREMENT|AUTOINCREMENT|GENERATED)\b.*/i, '').trim();
+
+        return type || 'TEXT';
+    }
+
+    // ──────────────────────────────────────────────
+    // ALTER TABLE
+    // ──────────────────────────────────────────────
+
+    /**
+     * Parse an ALTER TABLE statement (foreign key constraints).
+     * @param {string} stmt
+     */
+    parseAlterTable(stmt) {
+        const tableMatch = stmt.match(
+            /ALTER\s+TABLE\s+(?:ONLY\s+)?(["`]?[\w.]+["`]?)/i
+        );
+        if (!tableMatch) return;
+
+        let tableName = this.unquote(tableMatch[1]);
+        if (tableName.includes('.')) tableName = tableName.split('.').pop();
+
+        // ADD CONSTRAINT ... FOREIGN KEY
+        const fkMatch = stmt.match(
+            /FOREIGN\s+KEY\s*\(\s*(["`]?[\w]+["`]?)\s*\)\s*REFERENCES\s+(["`]?[\w.]+["`]?)\s*\(\s*(["`]?[\w]+["`]?)\s*\)/i
+        );
+        if (fkMatch) {
+            const columnName = this.unquote(fkMatch[1]);
+            let refTable = this.unquote(fkMatch[2]);
+            if (refTable.includes('.')) refTable = refTable.split('.').pop();
+            const refColumn = this.unquote(fkMatch[3]);
+
+            const onDelete = stmt.match(/\bON\s+DELETE\s+(\w+(?:\s+\w+)?)/i);
+            const onUpdate = stmt.match(/\bON\s+UPDATE\s+(\w+(?:\s+\w+)?)/i);
+
+            this.pendingForeignKeys.push({
+                tableName,
+                columnName,
+                refTable,
+                refColumn,
+                onDelete: onDelete ? onDelete[1].toUpperCase() : undefined,
+                onUpdate: onUpdate ? onUpdate[1].toUpperCase() : undefined
+            });
+        }
+    }
+
+    // ──────────────────────────────────────────────
+    // CREATE INDEX
+    // ──────────────────────────────────────────────
+
+    /**
+     * Parse a CREATE INDEX statement.
+     * @param {string} stmt
+     */
+    parseCreateIndex(stmt) {
+        const match = stmt.match(
+            /CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(["`]?[\w]+["`]?)\s+ON\s+(["`]?[\w.]+["`]?)\s*\(([^)]+)\)/i
+        );
+        if (!match) return;
+
+        const isUnique = !!match[1];
+        const indexName = this.unquote(match[2]);
+        let tableName = this.unquote(match[3]);
+        if (tableName.includes('.')) tableName = tableName.split('.').pop();
+        const columns = match[4].split(',').map(c => this.unquote(c.trim()));
+
+        this.pendingIndexes.push({ indexName, tableName, columns, isUnique });
+    }
+
+    // ──────────────────────────────────────────────
+    // Deferred foreign key application
+    // ──────────────────────────────────────────────
+
+    /**
+     * Apply foreign keys that were declared via ALTER TABLE.
+     * @param {string[]} errors
+     */
+    applyPendingForeignKeys(errors) {
+        for (const fk of this.pendingForeignKeys) {
+            const table = this.tables[fk.tableName];
+            if (!table) {
+                errors.push(`ALTER TABLE references unknown table "${fk.tableName}"`);
+                continue;
+            }
+            const col = table.columns.find(c => c.name.toLowerCase() === fk.columnName.toLowerCase());
+            if (!col) {
+                errors.push(`ALTER TABLE references unknown column "${fk.columnName}" in table "${fk.tableName}"`);
+                continue;
+            }
+            col.foreign_key = {
+                table: fk.refTable,
+                column: fk.refColumn,
+                cardinality: 'many-to-one'
+            };
+            if (fk.onDelete) col.foreign_key.on_delete = fk.onDelete;
+            if (fk.onUpdate) col.foreign_key.on_update = fk.onUpdate;
+        }
+    }
+
+    // ──────────────────────────────────────────────
+    // Table-level FOREIGN KEY parsing
+    // ──────────────────────────────────────────────
+
+    /**
+     * Parse a table-level FOREIGN KEY constraint.
+     * @param {string} def - Constraint text
+     * @param {string} tableName
+     */
+    parseTableForeignKey(def, tableName) {
+        const match = def.match(
+            /FOREIGN\s+KEY\s*\(\s*(["`]?[\w]+["`]?)\s*\)\s*REFERENCES\s+(["`]?[\w.]+["`]?)\s*\(\s*(["`]?[\w]+["`]?)\s*\)/i
+        );
+        if (!match) return;
+
+        const columnName = this.unquote(match[1]);
+        let refTable = this.unquote(match[2]);
+        if (refTable.includes('.')) refTable = refTable.split('.').pop();
+        const refColumn = this.unquote(match[3]);
+
+        const onDelete = def.match(/\bON\s+DELETE\s+(\w+(?:\s+\w+)?)/i);
+        const onUpdate = def.match(/\bON\s+UPDATE\s+(\w+(?:\s+\w+)?)/i);
+
+        this.pendingForeignKeys.push({
+            tableName,
+            columnName,
+            refTable,
+            refColumn,
+            onDelete: onDelete ? onDelete[1].toUpperCase() : undefined,
+            onUpdate: onUpdate ? onUpdate[1].toUpperCase() : undefined
+        });
+    }
+
+    // ──────────────────────────────────────────────
+    // Helpers
+    // ──────────────────────────────────────────────
+
+    /**
+     * Remove quotes from an identifier.
+     * @param {string} id
+     * @returns {string}
+     */
+    unquote(id) {
+        return id.replace(/^["`]/, '').replace(/["`]$/, '').trim();
+    }
+
+    /**
+     * Split text on a delimiter, respecting parentheses.
+     * @param {string} text
+     * @param {string} delimiter
+     * @returns {string[]}
+     */
+    splitTopLevel(text, delimiter) {
+        const parts = [];
+        let current = '';
+        let depth = 0;
+        let inSingleQuote = false;
+        let inDoubleQuote = false;
+
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+
+            if (ch === "'" && !inDoubleQuote) inSingleQuote = !inSingleQuote;
+            else if (ch === '"' && !inSingleQuote) inDoubleQuote = !inDoubleQuote;
+
+            if (!inSingleQuote && !inDoubleQuote) {
+                if (ch === '(') depth++;
+                else if (ch === ')') depth--;
+                else if (ch === delimiter && depth === 0) {
+                    parts.push(current.trim());
+                    current = '';
+                    continue;
+                }
+            }
+
+            current += ch;
+        }
+
+        if (current.trim()) {
+            parts.push(current.trim());
+        }
+
+        return parts;
+    }
+
+    /**
+     * Extract column names from a parenthesised list.
+     * e.g. "PRIMARY KEY (id, name)" → ["id", "name"]
+     * @param {string} text
+     * @returns {string[]}
+     */
+    extractColumnList(text) {
+        const match = text.match(/\(([^)]+)\)/);
+        if (!match) return [];
+        return match[1].split(',').map(c => this.unquote(c.trim()));
+    }
+
+    /**
+     * Basic tokeniser — splits on whitespace but keeps parenthesised expressions together.
+     * @param {string} text
+     * @returns {string[]}
+     */
+    tokenise(text) {
+        const tokens = [];
+        let current = '';
+        let depth = 0;
+        let inQuote = false;
+        let quoteChar = '';
+
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+
+            if ((ch === "'" || ch === '"') && !inQuote) {
+                inQuote = true;
+                quoteChar = ch;
+                current += ch;
+                continue;
+            }
+            if (inQuote && ch === quoteChar) {
+                inQuote = false;
+                current += ch;
+                continue;
+            }
+
+            if (!inQuote) {
+                if (ch === '(') {
+                    depth++;
+                    current += ch;
+                    continue;
+                }
+                if (ch === ')') {
+                    depth--;
+                    current += ch;
+                    continue;
+                }
+                if (/\s/.test(ch) && depth === 0) {
+                    if (current) tokens.push(current);
+                    current = '';
+                    continue;
+                }
+            }
+
+            current += ch;
+        }
+
+        if (current) tokens.push(current);
+        return tokens;
+    }
+
+    /**
+     * Try to extract a comment preceding the CREATE TABLE as a description.
+     * @param {string} _stmt
+     * @param {string} _tableName
+     * @returns {string|null}
+     */
+    extractTableComment(_stmt, _tableName) {
+        // Comments are stripped during statement splitting, so we can't reliably
+        // recover them. Return null — descriptions can be added manually.
+        return null;
+    }
+
+    /**
+     * Convert parsed schema to YAML text.
+     * @param {Object} schema - { tables, dialect, errors }
+     * @returns {string} YAML text
+     */
+    toYAML(schema) {
+        if (!schema || !schema.tables || Object.keys(schema.tables).length === 0) {
+            return '';
+        }
+
+        const lines = [];
+        lines.push(`# format: erd-schema`);
+        lines.push(`# dialect: ${schema.dialect || 'postgresql'}`);
+        lines.push(`# imported: ${new Date().toISOString()}`);
+        lines.push('');
+        lines.push('tables:');
+
+        for (const [tableName, tableData] of Object.entries(schema.tables)) {
+            lines.push(`  ${tableName}:`);
+            if (tableData.description) {
+                lines.push(`    description: "${this.escapeYAMLString(tableData.description)}"`);
+            }
+            lines.push(`    columns:`);
+
+            for (const col of tableData.columns) {
+                lines.push(`      - name: ${col.name}`);
+                lines.push(`        type: ${col.type}`);
+
+                if (col.primary_key) {
+                    lines.push(`        primary_key: true`);
+                }
+                if (col.auto_increment) {
+                    lines.push(`        auto_increment: true`);
+                }
+                if (col.not_null && !col.primary_key) {
+                    lines.push(`        not_null: true`);
+                }
+                if (col.unique) {
+                    lines.push(`        unique: true`);
+                }
+                if (col.default !== undefined) {
+                    lines.push(`        default: "${this.escapeYAMLString(col.default)}"`);
+                }
+                if (col.foreign_key) {
+                    lines.push(`        foreign_key:`);
+                    lines.push(`          table: ${col.foreign_key.table}`);
+                    lines.push(`          column: ${col.foreign_key.column}`);
+                    lines.push(`          cardinality: "${col.foreign_key.cardinality || 'many-to-one'}"`);
+                    if (col.foreign_key.on_delete) {
+                        lines.push(`          on_delete: ${col.foreign_key.on_delete}`);
+                    }
+                    if (col.foreign_key.on_update) {
+                        lines.push(`          on_update: ${col.foreign_key.on_update}`);
+                    }
+                }
+            }
+            lines.push('');
+        }
+
+        return lines.join('\n');
+    }
+
+    /**
+     * Escape special characters in a YAML string value.
+     * @param {string} str
+     * @returns {string}
+     */
+    escapeYAMLString(str) {
+        if (!str) return '';
+        return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    }
+}
+
+// Singleton instance
+export const sqlParser = new SQLParser();

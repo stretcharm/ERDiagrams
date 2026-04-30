@@ -1,0 +1,479 @@
+// Utility Functions for ER Diagram Viewer
+
+/**
+ * Debounce function to limit how often a function can fire
+ * @param {Function} func - Function to debounce
+ * @param {number} wait - Wait time in milliseconds
+ * @returns {Function} Debounced function
+ */
+export function debounce(func, wait) {
+    let timeout;
+    return function executedFunction(...args) {
+        const later = () => {
+            clearTimeout(timeout);
+            func(...args);
+        };
+        clearTimeout(timeout);
+        timeout = setTimeout(later, wait);
+    };
+}
+
+/**
+ * Throttle function to ensure function is called at most once per interval
+ * @param {Function} func - Function to throttle
+ * @param {number} limit - Time limit in milliseconds
+ * @returns {Function} Throttled function
+ */
+export function throttle(func, limit) {
+    let inThrottle;
+    return function(...args) {
+        if (!inThrottle) {
+            func.apply(this, args);
+            inThrottle = true;
+            setTimeout(() => inThrottle = false, limit);
+        }
+    };
+}
+
+/**
+ * Deep clone an object
+ * @param {Object} obj - Object to clone
+ * @returns {Object} Cloned object
+ */
+export function deepClone(obj) {
+    if (obj === null || typeof obj !== 'object') return obj;
+    if (obj instanceof Date) return new Date(obj.getTime());
+    if (obj instanceof Array) return obj.map(item => deepClone(item));
+    if (obj instanceof Object) {
+        const clonedObj = {};
+        for (const key in obj) {
+            if (obj.hasOwnProperty(key)) {
+                clonedObj[key] = deepClone(obj[key]);
+            }
+        }
+        return clonedObj;
+    }
+}
+
+/**
+ * Generate a unique ID
+ * @param {string} prefix - Optional prefix for the ID
+ * @returns {string} Unique ID
+ */
+export function generateId(prefix = 'id') {
+    return `${prefix}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+}
+
+/**
+ * Validate YAML data structure
+ * @param {Object} data - Parsed YAML data
+ * @returns {Object} Validation result {valid: boolean, errors: Array}
+ */
+export function validateYAML(data) {
+    const errors = [];
+
+    if (!data) {
+        errors.push('No data provided');
+        return { valid: false, errors };
+    }
+
+    if (!data.tables || typeof data.tables !== 'object') {
+        errors.push('Missing or invalid "tables" property');
+        return { valid: false, errors };
+    }
+
+    const tableNames = Object.keys(data.tables);
+    if (tableNames.length === 0) {
+        errors.push('No tables defined');
+        return { valid: false, errors };
+    }
+
+    // Validate each table
+    tableNames.forEach(tableName => {
+        const table = data.tables[tableName];
+
+        if (!table.columns || !Array.isArray(table.columns)) {
+            errors.push(`Table "${tableName}" is missing columns array`);
+            return;
+        }
+
+        if (table.columns.length === 0) {
+            errors.push(`Table "${tableName}" has no columns defined`);
+        }
+
+        // Validate columns
+        table.columns.forEach((column, index) => {
+            if (!column.name) {
+                errors.push(`Column at index ${index} in table "${tableName}" is missing a name`);
+            }
+            if (!column.type) {
+                errors.push(`Column "${column.name || index}" in table "${tableName}" is missing a type`);
+            }
+
+            // Validate foreign key references
+            if (column.foreign_key) {
+                const fk = column.foreign_key;
+                if (!fk.table) {
+                    errors.push(`Foreign key in column "${column.name}" of table "${tableName}" is missing table reference`);
+                } else if (!tableNames.includes(fk.table)) {
+                    errors.push(`Foreign key in column "${column.name}" of table "${tableName}" references non-existent table "${fk.table}"`);
+                }
+                if (!fk.column) {
+                    errors.push(`Foreign key in column "${column.name}" of table "${tableName}" is missing column reference`);
+                }
+            }
+        });
+    });
+
+    // Validate groups if they exist
+    if (data.groups) {
+        Object.keys(data.groups).forEach(groupKey => {
+            const group = data.groups[groupKey];
+            if (!group.name) {
+                errors.push(`Group "${groupKey}" is missing a name`);
+            }
+            if (!group.tables || !Array.isArray(group.tables)) {
+                errors.push(`Group "${groupKey}" is missing or has invalid tables array`);
+            } else {
+                // Check if referenced tables exist
+                group.tables.forEach(tableName => {
+                    if (!tableNames.includes(tableName)) {
+                        errors.push(`Group "${groupKey}" references non-existent table "${tableName}"`);
+                    }
+                });
+            }
+        });
+    }
+
+    return {
+        valid: errors.length === 0,
+        errors
+    };
+}
+
+/**
+ * Calculate distance between two points
+ * @param {Object} p1 - First point {x, y}
+ * @param {Object} p2 - Second point {x, y}
+ * @returns {number} Distance
+ */
+export function distance(p1, p2) {
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    return Math.sqrt(dx * dx + dy * dy);
+}
+
+/**
+ * Check if two rectangles overlap
+ * @param {Object} rect1 - First rectangle {x, y, width, height}
+ * @param {Object} rect2 - Second rectangle {x, y, width, height}
+ * @returns {boolean} True if rectangles overlap
+ */
+export function rectanglesOverlap(rect1, rect2) {
+    return !(
+        rect1.x + rect1.width < rect2.x ||
+        rect2.x + rect2.width < rect1.x ||
+        rect1.y + rect1.height < rect2.y ||
+        rect2.y + rect2.height < rect1.y
+    );
+}
+
+/**
+ * Check if a point is inside a rectangle
+ * @param {Object} point - Point {x, y}
+ * @param {Object} rect - Rectangle {x, y, width, height}
+ * @returns {boolean} True if point is inside rectangle
+ */
+export function pointInRectangle(point, rect) {
+    return point.x >= rect.x &&
+           point.x <= rect.x + rect.width &&
+           point.y >= rect.y &&
+           point.y <= rect.y + rect.height;
+}
+
+/**
+ * Clamp a value between min and max
+ * @param {number} value - Value to clamp
+ * @param {number} min - Minimum value
+ * @param {number} max - Maximum value
+ * @returns {number} Clamped value
+ */
+export function clamp(value, min, max) {
+    return Math.min(Math.max(value, min), max);
+}
+
+/**
+ * Format a number with commas
+ * @param {number} num - Number to format
+ * @returns {string} Formatted number
+ */
+export function formatNumber(num) {
+    return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+/**
+ * Save data to localStorage
+ * @param {string} key - Storage key
+ * @param {*} data - Data to save
+ * @returns {boolean} Success status
+ */
+export function saveToStorage(key, data) {
+    try {
+        localStorage.setItem(key, JSON.stringify(data));
+        return true;
+    } catch (error) {
+        console.error('Error saving to localStorage:', error);
+        return false;
+    }
+}
+
+/**
+ * Load data from localStorage
+ * @param {string} key - Storage key
+ * @param {*} defaultValue - Default value if key doesn't exist
+ * @returns {*} Retrieved data or default value
+ */
+export function loadFromStorage(key, defaultValue = null) {
+    try {
+        const item = localStorage.getItem(key);
+        return item ? JSON.parse(item) : defaultValue;
+    } catch (error) {
+        console.error('Error loading from localStorage:', error);
+        return defaultValue;
+    }
+}
+
+/**
+ * Remove data from localStorage
+ * @param {string} key - Storage key
+ */
+export function removeFromStorage(key) {
+    try {
+        localStorage.removeItem(key);
+    } catch (error) {
+        console.error('Error removing from localStorage:', error);
+    }
+}
+
+/**
+ * Download data as a file
+ * @param {string} content - File content
+ * @param {string} filename - File name
+ * @param {string} mimeType - MIME type
+ */
+export function downloadFile(content, filename, mimeType = 'text/plain') {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+}
+
+/**
+ * Show toast notification
+ * @param {string} message - Message to display
+ * @param {string} type - Notification type (success, error, warning, info)
+ * @param {number} duration - Duration in milliseconds
+ */
+export function showToast(message, type = 'info', duration = 3000) {
+    const container = document.getElementById('toastContainer');
+    if (!container) return;
+
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    toast.textContent = message;
+    toast.setAttribute('role', 'alert');
+    toast.setAttribute('aria-live', 'polite');
+
+    container.appendChild(toast);
+
+    // Trigger animation
+    setTimeout(() => toast.classList.add('show'), 10);
+
+    // Remove toast after duration
+    setTimeout(() => {
+        toast.classList.remove('show');
+        setTimeout(() => container.removeChild(toast), 300);
+    }, duration);
+}
+
+/**
+ * Escape HTML to prevent XSS
+ * @param {string} text - Text to escape
+ * @returns {string} Escaped text
+ */
+export function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+/**
+ * Parse URL parameters
+ * @returns {Object} URL parameters as key-value pairs
+ */
+export function getUrlParams() {
+    const params = {};
+    const searchParams = new URLSearchParams(window.location.search);
+    for (const [key, value] of searchParams) {
+        params[key] = value;
+    }
+    return params;
+}
+
+/**
+ * Update URL parameters without reload
+ * @param {Object} params - Parameters to update
+ */
+export function updateUrlParams(params) {
+    const url = new URL(window.location);
+    Object.keys(params).forEach(key => {
+        if (params[key] === null || params[key] === undefined) {
+            url.searchParams.delete(key);
+        } else {
+            url.searchParams.set(key, params[key]);
+        }
+    });
+    window.history.pushState({}, '', url);
+}
+
+/**
+ * Detect if user prefers dark mode
+ * @returns {boolean} True if dark mode is preferred
+ */
+export function prefersDarkMode() {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+/**
+ * Calculate optimal text color (black or white) based on background
+ * @param {string} bgColor - Background color in hex format
+ * @returns {string} Optimal text color (#000000 or #ffffff)
+ */
+export function getOptimalTextColor(bgColor) {
+    // Remove # if present
+    const color = bgColor.replace('#', '');
+
+    // Convert to RGB
+    const r = parseInt(color.substr(0, 2), 16);
+    const g = parseInt(color.substr(2, 2), 16);
+    const b = parseInt(color.substr(4, 2), 16);
+
+    // Calculate luminance
+    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+    return luminance > 0.5 ? '#000000' : '#ffffff';
+}
+
+/**
+ * Request animation frame with fallback
+ * @param {Function} callback - Callback function
+ * @returns {number} Request ID
+ */
+export function requestFrame(callback) {
+    return window.requestAnimationFrame(callback);
+}
+
+/**
+ * Cancel animation frame
+ * @param {number} id - Request ID
+ */
+export function cancelFrame(id) {
+    window.cancelAnimationFrame(id);
+}
+
+/**
+ * Check if element is in viewport
+ * @param {HTMLElement} element - Element to check
+ * @param {Object} viewport - Viewport bounds {x, y, width, height}
+ * @returns {boolean} True if element is visible
+ */
+export function isInViewport(element, viewport) {
+    const rect = element.getBoundingClientRect();
+    return !(
+        rect.right < viewport.x ||
+        rect.left > viewport.x + viewport.width ||
+        rect.bottom < viewport.y ||
+        rect.top > viewport.y + viewport.height
+    );
+}
+
+/**
+ * Create SVG element
+ * @param {string} type - SVG element type
+ * @param {Object} attributes - Element attributes
+ * @returns {SVGElement} Created SVG element
+ */
+export function createSVGElement(type, attributes = {}) {
+    const element = document.createElementNS('http://www.w3.org/2000/svg', type);
+    Object.keys(attributes).forEach(key => {
+        element.setAttribute(key, attributes[key]);
+    });
+    return element;
+}
+
+/**
+ * Detect circular dependencies in relationships
+ * @param {Array} relationships - Array of relationship objects
+ * @returns {Array} Array of circular dependency chains
+ */
+export function detectCircularDependencies(relationships) {
+    const graph = {};
+    const circles = [];
+
+    // Build adjacency list
+    relationships.forEach(rel => {
+        if (!graph[rel.from]) graph[rel.from] = [];
+        graph[rel.from].push(rel.to);
+    });
+
+    // DFS to detect cycles
+    function dfs(node, visited, path) {
+        if (path.includes(node)) {
+            const cycleStart = path.indexOf(node);
+            circles.push(path.slice(cycleStart).concat(node));
+            return;
+        }
+
+        if (visited.has(node)) return;
+        visited.add(node);
+        path.push(node);
+
+        if (graph[node]) {
+            graph[node].forEach(neighbor => dfs(neighbor, visited, [...path]));
+        }
+    }
+
+    Object.keys(graph).forEach(node => {
+        dfs(node, new Set(), []);
+    });
+
+    return circles;
+}
+
+/**
+ * Copy text to clipboard
+ * @param {string} text - Text to copy
+ * @returns {Promise<boolean>} Success status
+ */
+export async function copyToClipboard(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch (error) {
+        // Fallback for older browsers
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        const success = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        return success;
+    }
+}
