@@ -4,6 +4,15 @@
 
 All recommended improvements for the ER Diagram Viewer have been successfully implemented and the application has been completely refactored into a modern, maintainable, and feature-rich tool.
 
+### Recent Progress (2026-05-22)
+
+- **Fixes:** Resolved two failing unit tests by updating `js/utils.js`:
+   - `rectanglesOverlap` now treats touching rectangles as non-overlapping.
+   - `escapeHtml` now escapes double and single quotes (`&quot;`, `&#x27;`).
+- **Tests:** Ran the test suite — all tests passing (45/45).
+- **Notes:** Updated repository files and verified behavior locally.
+ - **PNG Export:** Added `html2canvas` via CDN to `index.html` so `exportAsPNG` can generate images.
+
 ---
 
 ## 🎯 What Was Accomplished
