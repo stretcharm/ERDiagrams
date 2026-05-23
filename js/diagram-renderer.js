@@ -1,8 +1,8 @@
 // Diagram Renderer for ER Diagram Viewer
 
-import { CONFIG } from './config.js';
-import { createSVGElement, escapeHtml } from './utils.js';
-import { layoutEngine } from './layout-engine.js';
+import { CONFIG } from './config.js?v=20260523-2';
+import { createSVGElement, escapeHtml } from './utils.js?v=20260523-2';
+import { layoutEngine } from './layout-engine.js?v=20260523-2';
 
 /**
  * Diagram Renderer class for creating and managing visual elements

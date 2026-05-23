@@ -1,7 +1,7 @@
 // Layout Engine for ER Diagram Viewer
 
-import { CONFIG, SPACING_MULTIPLIERS } from './config.js';
-import { rectanglesOverlap, distance } from './utils.js';
+import { CONFIG, SPACING_MULTIPLIERS } from './config.js?v=20260523-2';
+import { rectanglesOverlap, distance } from './utils.js?v=20260523-2';
 
 /**
  * Layout Engine class for calculating table positions
@@ -11,6 +11,11 @@ export class LayoutEngine {
         this.spacing = 'normal';
         this.layoutType = 'grid';
         this.tableDimensions = new Map();
+        this.renderSettings = {
+            isDetailedView: true,
+            columnDisplayMode: 'all',
+            maxVisibleColumns: 10
+        };
     }
 
     /**
@@ -27,6 +32,22 @@ export class LayoutEngine {
      */
     setLayoutType(layoutType) {
         this.layoutType = layoutType;
+    }
+
+    /**
+     * Set current render settings used for layout dimension estimation.
+     * @param {Object} settings - Current user settings
+     */
+    setRenderSettings(settings = {}) {
+        const maxVisible = Number.parseInt(settings.maxVisibleColumns, 10);
+        this.renderSettings = {
+            isDetailedView: settings.isDetailedView !== false,
+            columnDisplayMode: settings.columnDisplayMode === 'key-ref-only' ? 'key-ref-only' : 'all',
+            maxVisibleColumns: Number.isFinite(maxVisible) && maxVisible > 0 ? maxVisible : 10
+        };
+
+        // Table dimensions depend on render settings, so clear stale cache.
+        this.tableDimensions.clear();
     }
 
     /**
@@ -52,23 +73,79 @@ export class LayoutEngine {
         const multiplier = SPACING_MULTIPLIERS[this.spacing];
         const baseWidth = CONFIG.TABLE.DEFAULT_WIDTH * multiplier;
 
-        // Estimate based on actual CSS: header ~45px, each field ~42px
-        // (field padding 8+8, content ~18, border 1, gap ~7)
-        // Plus description lines add ~20px each where present
-        const columnCount = tableData?.columns?.length || 0;
-        const hasDescription = tableData?.description ? 20 : 0;
-        let fieldHeight = 0;
-        if (tableData?.columns) {
-            tableData.columns.forEach(col => {
-                fieldHeight += col.description ? 58 : 42;
-            });
-        }
-        const headerHeight = 45 + hasDescription;
-        const height = Math.max(120, headerHeight + fieldHeight + 4);
+        const headerHeight = this.estimateHeaderHeight(tableData);
+        const fieldHeight = this.estimateVisibleFieldHeight(tableData);
+        const hintHeight = this.estimateHintHeight(tableData);
+        const height = Math.max(120, headerHeight + fieldHeight + hintHeight + 4);
 
         const dimensions = { width: baseWidth, height };
         this.cacheTableDimensions(tableName, dimensions);
         return dimensions;
+    }
+
+    /**
+     * Estimate header height using current detail mode.
+     * @param {Object} tableData - Table data
+     * @returns {number} Estimated height
+     */
+    estimateHeaderHeight(tableData) {
+        let height = 52;
+        if (this.renderSettings.isDetailedView && tableData?.description) {
+            height += 32;
+        }
+        return height;
+    }
+
+    /**
+     * Estimate field body height from effective visible rows under current settings.
+     * @param {Object} tableData - Table data
+     * @returns {number} Estimated height
+     */
+    estimateVisibleFieldHeight(tableData) {
+        const columns = this.getVisibleColumnsForLayout(tableData);
+        if (columns.length === 0) {
+            return 0;
+        }
+
+        if (!this.renderSettings.isDetailedView) {
+            return columns.length * 30;
+        }
+
+        return columns.reduce((total, col) => {
+            return total + (col.description ? 58 : 42);
+        }, 0);
+    }
+
+    /**
+     * Estimate hint/footer height when some rows are hidden.
+     * @param {Object} tableData - Table data
+     * @returns {number} Estimated height
+     */
+    estimateHintHeight(tableData) {
+        const totalColumns = Array.isArray(tableData?.columns) ? tableData.columns.length : 0;
+        const visibleColumns = this.getVisibleColumnsForLayout(tableData);
+        return totalColumns > visibleColumns.length ? 26 : 0;
+    }
+
+    /**
+     * Compute columns that are effectively visible for layout purposes.
+     * @param {Object} tableData - Table data
+     * @returns {Array} Visible columns
+     */
+    getVisibleColumnsForLayout(tableData) {
+        const sourceColumns = Array.isArray(tableData?.columns) ? tableData.columns : [];
+        const tableView = tableData?.view || {};
+        const mode = tableView.column_mode || this.renderSettings.columnDisplayMode;
+        const parsedLimit = Number.parseInt(tableView.max_visible_columns, 10);
+        const maxVisibleColumns = Number.isFinite(parsedLimit) && parsedLimit > 0
+            ? parsedLimit
+            : this.renderSettings.maxVisibleColumns;
+
+        const filtered = mode === 'key-ref-only'
+            ? sourceColumns.filter(column => column.primary_key || column.foreign_key)
+            : sourceColumns;
+
+        return filtered.slice(0, maxVisibleColumns);
     }
 
     /**

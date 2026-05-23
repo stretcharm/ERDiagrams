@@ -1,6 +1,6 @@
 // Export functionality for ER Diagram Viewer
 
-import { showToast, downloadFile } from './utils.js';
+import { showToast, downloadFile } from './utils.js?v=20260523-2';
 
 /**
  * Export Manager class for handling various export formats
