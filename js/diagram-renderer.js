@@ -15,6 +15,11 @@ export class DiagramRenderer {
         this.relationships = [];
         this.tableGroups = new Map();
         this.isDetailedView = true;
+        this.renderSettings = {
+            isDetailedView: true,
+            columnDisplayMode: 'all',
+            maxVisibleColumns: 10
+        };
     }
 
     /**
@@ -118,8 +123,11 @@ export class DiagramRenderer {
      * @param {Object} data - Parsed YAML data
      * @param {Object} positions - Calculated positions
      */
-    render(data, positions) {
+    render(data, positions, settings = {}) {
         this.clear();
+
+        this.renderSettings = this.normalizeRenderSettings(settings);
+        this.isDetailedView = this.renderSettings.isDetailedView;
 
         // Extract relationships first
         this.extractRelationships(data.tables);
@@ -141,8 +149,68 @@ export class DiagramRenderer {
             setTimeout(() => this.refitGroups(data.groups, positions), 50);
         }
 
-        // Render relationships
-        setTimeout(() => this.renderRelationships(), 100);
+        // Render relationships respecting line style and cardinality settings
+        setTimeout(() => {
+            this.renderRelationships(this.renderSettings.lineStyle, this.renderSettings.showCardinality);
+        }, 100);
+    }
+
+    /**
+     * Normalize runtime render settings
+     * @param {Object} settings - User settings
+     * @returns {Object} Normalized settings
+     */
+    normalizeRenderSettings(settings) {
+        const maxVisible = Number.parseInt(settings.maxVisibleColumns, 10);
+        return {
+            isDetailedView: settings.isDetailedView !== false,
+            lineStyle: settings.lineStyle || 'curved',
+            showCardinality: settings.showCardinality !== false,
+            columnDisplayMode: settings.columnDisplayMode === 'key-ref-only' ? 'key-ref-only' : 'all',
+            maxVisibleColumns: Number.isFinite(maxVisible) && maxVisible > 0 ? maxVisible : 10,
+        };
+    }
+
+    /**
+     * Resolve effective table view settings by combining global and per-table values
+     * @param {Object} tableData - Table data
+     * @returns {Object} Effective settings
+     */
+    resolveTableViewSettings(tableData) {
+        const tableView = tableData.view || {};
+        const mode = tableView.column_mode || this.renderSettings.columnDisplayMode;
+        const parsedLimit = Number.parseInt(tableView.max_visible_columns, 10);
+        const maxVisibleColumns = Number.isFinite(parsedLimit) && parsedLimit > 0
+            ? parsedLimit
+            : this.renderSettings.maxVisibleColumns;
+
+        return {
+            columnMode: mode === 'key-ref-only' ? 'key-ref-only' : 'all',
+            maxVisibleColumns,
+            modeOverride: tableView.column_mode || null,
+            maxVisibleOverride: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : null
+        };
+    }
+
+    /**
+     * Filter table columns according to display mode
+     * @param {Array} columns - Source columns
+     * @param {string} columnMode - all | key-ref-only
+     * @returns {Object} Filter result
+     */
+    filterColumns(columns, columnMode) {
+        if (columnMode !== 'key-ref-only') {
+            return {
+                visibleColumns: columns,
+                hiddenByModeCount: 0
+            };
+        }
+
+        const visibleColumns = columns.filter(column => column.primary_key || column.foreign_key);
+        return {
+            visibleColumns,
+            hiddenByModeCount: Math.max(0, columns.length - visibleColumns.length)
+        };
     }
 
     /**
@@ -273,6 +341,10 @@ export class DiagramRenderer {
      * @param {Object} position - Position {x, y}
      */
     renderTable(tableName, tableData, position) {
+        const viewSettings = this.resolveTableViewSettings(tableData);
+        const sourceColumns = tableData.columns || [];
+        const { visibleColumns, hiddenByModeCount } = this.filterColumns(sourceColumns, viewSettings.columnMode);
+
         const table = document.createElement('div');
         table.className = 'table';
         if (!this.isDetailedView) {
@@ -292,6 +364,76 @@ export class DiagramRenderer {
         const nameEl = document.createElement('strong');
         nameEl.textContent = tableName;
         header.appendChild(nameEl);
+
+        // Per-table view controls (persisted by app to YAML)
+        const controls = document.createElement('div');
+        controls.className = 'table-header-controls';
+
+        const modeBtn = document.createElement('button');
+        modeBtn.className = 'table-control-btn table-column-mode-btn';
+        modeBtn.type = 'button';
+        modeBtn.textContent = viewSettings.modeOverride
+            ? (viewSettings.columnMode === 'key-ref-only' ? 'Cols: Key' : 'Cols: All')
+            : 'Cols: Auto';
+        modeBtn.title = 'Cycle column mode: auto, all, key/ref only';
+        modeBtn.setAttribute('aria-label', `Cycle column mode for ${tableName}`);
+        modeBtn.onclick = (e) => {
+            e.stopPropagation();
+            table.dispatchEvent(new CustomEvent('er:table-view-change', {
+                bubbles: true,
+                detail: {
+                    tableName,
+                    setting: 'column_mode',
+                    action: 'cycle'
+                }
+            }));
+        };
+        controls.appendChild(modeBtn);
+
+        const limitBtn = document.createElement('button');
+        limitBtn.className = 'table-control-btn table-column-limit-btn';
+        limitBtn.type = 'button';
+        limitBtn.textContent = viewSettings.maxVisibleOverride
+            ? `Top: ${viewSettings.maxVisibleColumns}`
+            : 'Top: Auto';
+        limitBtn.title = 'Set per-table top visible column count (scroll for more)';
+        limitBtn.setAttribute('aria-label', `Set max visible columns for ${tableName}`);
+        limitBtn.onclick = (e) => {
+            e.stopPropagation();
+            const current = viewSettings.maxVisibleOverride || '';
+            const input = window.prompt('Enter top visible columns for this table. Leave blank for global default.', current);
+            if (input === null) return;
+
+            const normalized = input.trim();
+            if (!normalized) {
+                table.dispatchEvent(new CustomEvent('er:table-view-change', {
+                    bubbles: true,
+                    detail: {
+                        tableName,
+                        setting: 'max_visible_columns',
+                        value: null
+                    }
+                }));
+                return;
+            }
+
+            const parsed = Number.parseInt(normalized, 10);
+            if (!Number.isFinite(parsed) || parsed <= 0) {
+                return;
+            }
+
+            table.dispatchEvent(new CustomEvent('er:table-view-change', {
+                bubbles: true,
+                detail: {
+                    tableName,
+                    setting: 'max_visible_columns',
+                    value: parsed
+                }
+            }));
+        };
+        controls.appendChild(limitBtn);
+
+        header.appendChild(controls);
 
         if (tableData.description) {
             const descEl = document.createElement('div');
@@ -319,8 +461,8 @@ export class DiagramRenderer {
         const body = document.createElement('div');
         body.className = 'table-body';
 
-        if (tableData.columns && tableData.columns.length > 0) {
-            tableData.columns.forEach(column => {
+        if (visibleColumns.length > 0) {
+            visibleColumns.forEach(column => {
                 const field = this.createFieldElement(column, tableName);
                 body.appendChild(field);
             });
@@ -331,6 +473,14 @@ export class DiagramRenderer {
         // Add to canvas
         this.canvas.appendChild(table);
 
+        this.applyBodyScrollLimit(body, viewSettings.maxVisibleColumns, visibleColumns.length);
+        this.appendColumnVisibilityHint(table, {
+            mode: viewSettings.columnMode,
+            hiddenByModeCount,
+            maxVisibleColumns: viewSettings.maxVisibleColumns,
+            visibleCount: visibleColumns.length
+        });
+
         // Store reference
         this.tables.set(tableName, {
             element: table,
@@ -339,6 +489,56 @@ export class DiagramRenderer {
         });
 
         return table;
+    }
+
+    /**
+     * Limit visible rows by capping table body height and enabling scrollbar.
+     * @param {HTMLElement} body - Table body element
+     * @param {number} maxVisibleColumns - Number of visible rows before scrolling
+     * @param {number} visibleCount - Rendered rows count
+     */
+    applyBodyScrollLimit(body, maxVisibleColumns, visibleCount) {
+        body.classList.remove('scroll-limited');
+        body.style.maxHeight = '400px';
+
+        if (!Number.isFinite(maxVisibleColumns) || maxVisibleColumns <= 0 || visibleCount <= maxVisibleColumns) {
+            return;
+        }
+
+        const rows = Array.from(body.querySelectorAll('.field'));
+        let targetHeight = 0;
+
+        for (let index = 0; index < Math.min(maxVisibleColumns, rows.length); index++) {
+            targetHeight += rows[index].offsetHeight || 34;
+        }
+
+        body.classList.add('scroll-limited');
+        body.style.maxHeight = `${Math.max(targetHeight, 120)}px`;
+    }
+
+    /**
+     * Add visibility hint text for filtered or scroll-limited columns.
+     * @param {HTMLElement} table - Table element
+     * @param {Object} hintInfo - Hint data
+     */
+    appendColumnVisibilityHint(table, hintInfo) {
+        const { mode, hiddenByModeCount, maxVisibleColumns, visibleCount } = hintInfo;
+        const hintParts = [];
+
+        if (mode === 'key-ref-only' && hiddenByModeCount > 0) {
+            hintParts.push(`${hiddenByModeCount} non-key columns hidden`);
+        }
+
+        if (visibleCount > maxVisibleColumns) {
+            hintParts.push(`showing top ${maxVisibleColumns} with scroll`);
+        }
+
+        if (hintParts.length === 0) return;
+
+        const hint = document.createElement('div');
+        hint.className = 'table-scroll-hint';
+        hint.textContent = hintParts.join(' | ');
+        table.appendChild(hint);
     }
 
     /**
@@ -362,7 +562,6 @@ export class DiagramRenderer {
         if (column.primary_key) {
             const pkIcon = document.createElement('span');
             pkIcon.className = 'pk-icon';
-            pkIcon.textContent = '🔑';
             pkIcon.title = 'Primary Key';
             nameSpan.appendChild(pkIcon);
         }
@@ -370,7 +569,6 @@ export class DiagramRenderer {
         if (column.foreign_key) {
             const fkIcon = document.createElement('span');
             fkIcon.className = 'fk-icon';
-            fkIcon.textContent = '🔗';
             fkIcon.title = `Foreign Key -> ${column.foreign_key.table}.${column.foreign_key.column}`;
             nameSpan.appendChild(fkIcon);
         }

@@ -275,8 +275,13 @@ export class StateManager {
         try {
             const savedState = loadFromStorage(CONFIG.STORAGE.SETTINGS);
             if (savedState) {
+                const mergedSettings = {
+                    ...DEFAULT_SETTINGS,
+                    ...(savedState.settings || {})
+                };
+
                 this.setState({
-                    settings: savedState.settings || DEFAULT_SETTINGS,
+                    settings: mergedSettings,
                     tablePositions: savedState.tablePositions || {},
                     yamlData: savedState.yamlData || null,
                     zoom: savedState.zoom || CONFIG.CANVAS.DEFAULT_ZOOM,

@@ -472,6 +472,8 @@ export const DEFAULT_SETTINGS = {
     spacing: 'normal',
     isDetailedView: true,
     showCardinality: true,
+  columnDisplayMode: 'all',
+  maxVisibleColumns: 10,
     autoSave: true
 };
 

@@ -244,6 +244,16 @@ input[type="search"] {
     transition: border-color 0.3s ease;
 }
 
+input[type="number"] {
+    background: var(--bg-table);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 0.375rem;
+    padding: 0.4rem 0.5rem;
+    font-size: 0.8rem;
+    width: 70px;
+}
+
 select:focus,
 input:focus {
     outline: none;
@@ -496,6 +506,30 @@ input:focus {
     position: relative;
 }
 
+.table-header-controls {
+    position: absolute;
+    top: 0.45rem;
+    right: 2.5rem;
+    display: flex;
+    gap: 0.25rem;
+    z-index: 16;
+}
+
+.table-control-btn {
+    background: rgba(255, 255, 255, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    color: #fff;
+    border-radius: 0.25rem;
+    font-size: 0.65rem;
+    padding: 0.15rem 0.35rem;
+    cursor: pointer;
+    line-height: 1.2;
+}
+
+.table-control-btn:hover {
+    background: rgba(255, 255, 255, 0.3);
+}
+
 .table-view-toggle {
     position: absolute;
     top: 0.5rem;
@@ -531,6 +565,18 @@ input:focus {
     padding: 0;
     max-height: 400px;
     overflow-y: auto;
+}
+
+.table-body.scroll-limited {
+    overflow-y: auto;
+}
+
+.table-scroll-hint {
+    padding: 0.35rem 0.75rem;
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    border-top: 1px dashed var(--border-color);
+    background: color-mix(in srgb, var(--bg-table) 85%, var(--bg-secondary));
 }
 
 .table-body::-webkit-scrollbar {

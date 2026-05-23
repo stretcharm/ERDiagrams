@@ -79,6 +79,8 @@ class ERDiagramApp {
             lineStyleSelect: document.getElementById('lineStyleSelect'),
             layoutSelect: document.getElementById('layoutSelect'),
             spacingSelect: document.getElementById('spacingSelect'),
+            columnDisplayModeSelect: document.getElementById('columnDisplayModeSelect'),
+            maxVisibleColumnsInput: document.getElementById('maxVisibleColumnsInput'),
             yamlModal: document.getElementById('yamlModal'),
             sampleModal: document.getElementById('sampleModal'),
             sqlModal: document.getElementById('sqlModal'),
@@ -180,6 +182,13 @@ class ERDiagramApp {
         this.elements.lineStyleSelect.addEventListener('change', (e) => this.changeLineStyle(e.target.value));
         this.elements.layoutSelect.addEventListener('change', (e) => this.changeLayout(e.target.value));
         this.elements.spacingSelect.addEventListener('change', (e) => this.changeSpacing(e.target.value));
+        this.elements.columnDisplayModeSelect.addEventListener('change', (e) => this.changeColumnDisplayMode(e.target.value));
+        this.elements.maxVisibleColumnsInput.addEventListener('change', (e) => this.changeMaxVisibleColumns(e.target.value));
+
+        // Per-table view controls emitted by renderer
+        this.elements.canvas.addEventListener('er:table-view-change', (event) => {
+            this.applyTableViewSettingChange(event.detail);
+        });
 
         // Keyboard shortcuts
         document.addEventListener('keydown', (e) => this.handleKeyboard(e));
@@ -245,6 +254,8 @@ class ERDiagramApp {
         this.elements.lineStyleSelect.value = savedSettings.lineStyle;
         this.elements.layoutSelect.value = savedSettings.layout;
         this.elements.spacingSelect.value = savedSettings.spacing;
+        this.elements.columnDisplayModeSelect.value = savedSettings.columnDisplayMode || DEFAULT_SETTINGS.columnDisplayMode;
+        this.elements.maxVisibleColumnsInput.value = savedSettings.maxVisibleColumns || DEFAULT_SETTINGS.maxVisibleColumns;
 
         layoutEngine.setSpacing(savedSettings.spacing);
         layoutEngine.setLayoutType(savedSettings.layout);
@@ -374,16 +385,7 @@ class ERDiagramApp {
             stateManager.setState({ tablePositions: positions });
 
             // Render diagram
-            diagramRenderer.render(data, positions);
-
-            // Update state
-            stateManager.setState({
-                tables: Array.from(diagramRenderer.tables.values()),
-                relationships: diagramRenderer.relationships
-            });
-
-            // Make tables draggable
-            this.makeDraggable();
+            this.renderDiagram(data, positions);
 
             // Update editor panel if it's open
             if (updateEditor && this.editorOpen) {
@@ -540,12 +542,7 @@ class ERDiagramApp {
                     data.groups
                 );
                 stateManager.setState({ tablePositions: positions });
-                diagramRenderer.render(data, positions);
-                stateManager.setState({
-                    tables: Array.from(diagramRenderer.tables.values()),
-                    relationships: diagramRenderer.relationships
-                });
-                this.makeDraggable();
+                this.renderDiagram(data, positions);
 
                 const tableCount = Object.keys(data.tables).length;
                 const relCount = diagramRenderer.relationships.length;
@@ -702,8 +699,8 @@ class ERDiagramApp {
         const tables = this.elements.canvas.querySelectorAll('.table');
 
         tables.forEach(table => {
-            table.addEventListener('mousedown', (e) => {
-                if (e.target.classList.contains('table-view-toggle')) return;
+            table.onmousedown = (e) => {
+                if (e.target.closest('.table-view-toggle') || e.target.closest('.table-control-btn')) return;
 
                 this.isDragging = true;
                 this.dragElement = table;
@@ -718,8 +715,14 @@ class ERDiagramApp {
 
                 table.classList.add('dragging');
                 e.preventDefault();
-            });
+            };
         });
+
+        if (this._dragListenersBound) {
+            return;
+        }
+
+        this._dragListenersBound = true;
 
         document.addEventListener('mousemove', (e) => {
             if (!this.isDragging || !this.dragElement) return;
@@ -773,6 +776,78 @@ class ERDiagramApp {
     redrawRelationships() {
         const settings = stateManager.get('settings');
         diagramRenderer.renderRelationships(settings.lineStyle, settings.showCardinality);
+    }
+
+    /**
+     * Render diagram with current settings and refresh draggable bindings.
+     * @param {Object} data - YAML object model
+     * @param {Object} positions - Table positions
+     */
+    renderDiagram(data, positions) {
+        const settings = stateManager.get('settings');
+        diagramRenderer.render(data, positions, settings);
+
+        stateManager.setState({
+            tables: Array.from(diagramRenderer.tables.values()),
+            relationships: diagramRenderer.relationships
+        });
+
+        this.makeDraggable();
+    }
+
+    /**
+     * Capture current on-screen table positions.
+     * @returns {Object} Positions map
+     */
+    getCurrentTablePositions() {
+        const positions = {};
+        const tables = this.elements.canvas.querySelectorAll('.table');
+
+        tables.forEach(table => {
+            const tableName = table.getAttribute('data-table-name');
+            positions[tableName] = {
+                x: parseInt(table.style.left, 10) || 0,
+                y: parseInt(table.style.top, 10) || 0
+            };
+        });
+
+        return positions;
+    }
+
+    /**
+     * Re-render while preserving current manual table positions.
+     */
+    rerenderWithCurrentPositions() {
+        if (!this.yamlData) return;
+
+        const livePositions = this.getCurrentTablePositions();
+        const fallback = stateManager.get('tablePositions') || {};
+        const positions = Object.keys(livePositions).length > 0 ? livePositions : fallback;
+
+        stateManager.setState({ tablePositions: positions });
+        this.renderDiagram(this.yamlData, positions);
+        this.redrawRelationships();
+    }
+
+    /**
+     * Persist current YAML object back to text stores (modal/editor/state).
+     */
+    persistYamlFromData() {
+        if (!this.yamlData) return;
+
+        const yamlText = jsyaml.dump(this.yamlData, {
+            noRefs: true,
+            lineWidth: -1
+        });
+
+        stateManager.setState({ yamlData: yamlText }, yamlText);
+        this.elements.yamlInput.value = yamlText;
+
+        if (this.editorOpen) {
+            this.editorSyncPaused = true;
+            this.elements.editorTextarea.value = yamlText;
+            this.editorSyncPaused = false;
+        }
     }
 
     /**
@@ -832,6 +907,85 @@ class ERDiagramApp {
         }
 
         showToast(`Spacing: ${spacing}`, 'info', 2000);
+    }
+
+    /**
+     * Change global column display mode.
+     * @param {string} mode - all | key-ref-only
+     */
+    changeColumnDisplayMode(mode) {
+        const normalizedMode = mode === 'key-ref-only' ? 'key-ref-only' : 'all';
+        stateManager.setState({ settings: { columnDisplayMode: normalizedMode } });
+        this.rerenderWithCurrentPositions();
+        showToast(`Column mode: ${normalizedMode}`, 'info', 2000);
+    }
+
+    /**
+     * Change max visible columns before table body scrolls.
+     * @param {string|number} value - Requested max visible count
+     */
+    changeMaxVisibleColumns(value) {
+        const parsed = Number.parseInt(value, 10);
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+            this.elements.maxVisibleColumnsInput.value = stateManager.get('settings.maxVisibleColumns') || DEFAULT_SETTINGS.maxVisibleColumns;
+            showToast('Top columns must be a positive number', 'warning');
+            return;
+        }
+
+        stateManager.setState({ settings: { maxVisibleColumns: parsed } });
+        this.elements.maxVisibleColumnsInput.value = parsed;
+        this.rerenderWithCurrentPositions();
+        showToast(`Top visible columns: ${parsed}`, 'info', 2000);
+    }
+
+    /**
+     * Apply per-table setting changes from table header controls and persist in YAML.
+     * @param {Object} detail - Change detail from custom event
+     */
+    applyTableViewSettingChange(detail) {
+        if (!detail || !this.yamlData || !detail.tableName) return;
+
+        const table = this.yamlData.tables?.[detail.tableName];
+        if (!table) return;
+
+        table.view = table.view || {};
+
+        if (detail.setting === 'column_mode' && detail.action === 'cycle') {
+            const current = table.view.column_mode || 'inherit';
+            let next;
+            if (current === 'inherit') {
+                next = 'all';
+            } else if (current === 'all') {
+                next = 'key-ref-only';
+            } else {
+                next = 'inherit';
+            }
+
+            if (next === 'inherit') {
+                delete table.view.column_mode;
+            } else {
+                table.view.column_mode = next;
+            }
+        }
+
+        if (detail.setting === 'max_visible_columns') {
+            if (detail.value === null) {
+                delete table.view.max_visible_columns;
+            } else {
+                const parsed = Number.parseInt(detail.value, 10);
+                if (Number.isFinite(parsed) && parsed > 0) {
+                    table.view.max_visible_columns = parsed;
+                }
+            }
+        }
+
+        if (Object.keys(table.view).length === 0) {
+            delete table.view;
+        }
+
+        this.persistYamlFromData();
+        this.rerenderWithCurrentPositions();
+        showToast(`Updated view settings for ${detail.tableName}`, 'success', 2000);
     }
 
     /**

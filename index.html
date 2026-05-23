@@ -82,6 +82,17 @@
                 </select>
             </div>
 
+            <!-- Column Visibility Controls -->
+            <div class="control-group">
+                <label for="columnDisplayModeSelect">Columns:</label>
+                <select id="columnDisplayModeSelect" aria-label="Select column visibility mode">
+                    <option value="all">All</option>
+                    <option value="key-ref-only">Key/Ref Only</option>
+                </select>
+                <label for="maxVisibleColumnsInput">Top:</label>
+                <input id="maxVisibleColumnsInput" type="number" min="1" max="200" value="10" aria-label="Set maximum visible columns before scrolling">
+            </div>
+
             <!-- Action Buttons -->
             <div class="control-group">
                 <button id="optimizeBtn" class="btn btn-secondary" aria-label="Optimize layout">

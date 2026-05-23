@@ -16,6 +16,45 @@ The target user outcomes are:
 - A centered, reliable default view when diagrams load.
 - Compact groups (no unnecessary empty area).
 
+## Implementation Progress (May 2026)
+
+Completed in code:
+- Added global column visibility controls in the toolbar:
+  - Columns mode: All or Key/Ref Only
+  - Top X visible rows before scroll (numeric input)
+- Added scroll-limited table bodies based on Top X so large tables remain visually manageable.
+- Added per-table overrides in each table header:
+  - Cycle column mode: Auto (inherit global) -> All -> Key/Ref Only -> Auto
+  - Set per-table Top X limit (or clear to inherit global)
+- Added durable persistence of per-table overrides back into YAML.
+- Added renderer-side setting normalization for robust behavior with old saved preferences.
+- Fixed duplicate key/ref icon rendering by removing duplicated icon text source.
+
+New durable YAML shape for per-table view settings:
+
+tables:
+  factors:
+    description: "Main emission factors table"
+    view:
+      column_mode: key-ref-only        # optional: all | key-ref-only
+      max_visible_columns: 8           # optional: positive integer
+    columns:
+      - name: factor_unit_code
+        type: VARCHAR(10)
+        primary_key: true
+
+Behavior notes:
+- If table-level view settings are missing, the table inherits global settings.
+- If column_mode hides non-key columns, relationship routing falls back to table-level anchors when a hidden column anchor is unavailable.
+- Top X does not remove data; it constrains visible height and uses a scrollbar.
+
+Status mapping to requested enhancements:
+- Top X columns with scrollbar: Implemented
+- Key/ref-only mode: Implemented
+- Per-table configurable behavior: Implemented
+- Durable values in YAML: Implemented
+- Duplicate key icons: Implemented
+
 ---
 
 ## Current Pain Points (From Report + Screenshots)
