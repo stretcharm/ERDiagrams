@@ -1,8 +1,8 @@
 // Diagram Renderer for ER Diagram Viewer
 
-import { CONFIG } from './config.js?v=20260523-3';
-import { createSVGElement, escapeHtml } from './utils.js?v=20260523-3';
-import { layoutEngine } from './layout-engine.js?v=20260523-3';
+import { CONFIG } from './config.js?v=20260523-4';
+import { createSVGElement, escapeHtml } from './utils.js?v=20260523-4';
+import { layoutEngine } from './layout-engine.js?v=20260523-4';
 
 /**
  * Diagram Renderer class for creating and managing visual elements
@@ -20,7 +20,7 @@ export class DiagramRenderer {
             columnDisplayMode: 'all',
             maxVisibleColumns: 10
         };
-        this.connectorEgressGap = 14;
+        this.connectorEgressGap = 20;
     }
 
     /**
@@ -44,17 +44,17 @@ export class DiagramRenderer {
         // Create defs for markers
         const defs = createSVGElement('defs');
 
-        // Arrow marker
+        // Arrow marker (compact so it sits inside the egress gap)
         const arrowMarker = createSVGElement('marker', {
             id: 'arrowhead',
-            markerWidth: '10',
-            markerHeight: '7',
-            refX: '9',
-            refY: '3.5',
+            markerWidth: '7',
+            markerHeight: '5',
+            refX: '6.5',
+            refY: '2.5',
             orient: 'auto'
         });
         const arrowPolygon = createSVGElement('polygon', {
-            points: '0 0, 10 3.5, 0 7',
+            points: '0 0, 7 2.5, 0 5',
             fill: 'var(--connection-color)'
         });
         arrowMarker.appendChild(arrowPolygon);
@@ -280,7 +280,8 @@ export class DiagramRenderer {
      * @param {Object} positions - Table positions
      */
     refitGroups(groups, positions) {
-        const canvasRect = this.canvas.getBoundingClientRect();
+        // Use canvas-local coordinates (offsetLeft/Top) rather than screen-space
+        // getBoundingClientRect, which is incorrect when canvas zoom/pan is non-identity.
         Object.keys(groups).forEach(groupKey => {
             const groupData = groups[groupKey];
             const groupInfo = this.tableGroups.get(groupKey);
@@ -291,13 +292,15 @@ export class DiagramRenderer {
                 const tableInfo = this.tables.get(tableName);
                 if (!tableInfo) return;
                 const el = tableInfo.element;
-                const rect = el.getBoundingClientRect();
-                const x = rect.left - canvasRect.left;
-                const y = rect.top - canvasRect.top;
+                const x = el.offsetLeft;
+                const y = el.offsetTop;
+                const w = el.offsetWidth || 280;
+                const h = el.offsetHeight || 120;
+                if (!Number.isFinite(x) || !Number.isFinite(y)) return;
                 minX = Math.min(minX, x);
                 minY = Math.min(minY, y);
-                maxX = Math.max(maxX, x + rect.width);
-                maxY = Math.max(maxY, y + rect.height);
+                maxX = Math.max(maxX, x + w);
+                maxY = Math.max(maxY, y + h);
             });
 
             if (minX === Infinity) return;
@@ -373,13 +376,30 @@ export class DiagramRenderer {
         const header = document.createElement('div');
         header.className = 'table-header';
 
+        // Header top row: name + icon controls
+        const headerRow = document.createElement('div');
+        headerRow.className = 'table-header-row';
+
         const nameEl = document.createElement('strong');
         nameEl.textContent = tableName;
-        header.appendChild(nameEl);
+        headerRow.appendChild(nameEl);
 
         // Per-table view controls (persisted by app to YAML)
         const controls = document.createElement('div');
         controls.className = 'table-header-controls';
+
+        // View toggle
+        const toggleBtn = document.createElement('button');
+        toggleBtn.className = 'table-control-btn table-view-toggle';
+        toggleBtn.type = 'button';
+        toggleBtn.textContent = '◧';
+        toggleBtn.title = 'Toggle detailed/simple view (rows with/without type and description)';
+        toggleBtn.setAttribute('aria-label', 'Toggle detailed view');
+        toggleBtn.onclick = (e) => {
+            e.stopPropagation();
+            table.classList.toggle('simple-view');
+        };
+        controls.appendChild(toggleBtn);
 
         const modeBtn = document.createElement('button');
         modeBtn.className = 'table-control-btn table-column-mode-btn';
@@ -387,7 +407,7 @@ export class DiagramRenderer {
         modeBtn.textContent = viewSettings.modeOverride
             ? (viewSettings.columnMode === 'key-ref-only' ? '🔑' : '◉')
             : '⊚';
-        modeBtn.title = 'Cycle column mode: auto, all, key/ref only';
+        modeBtn.title = 'Cycle column visibility: auto → all → key/ref only';
         modeBtn.setAttribute('aria-label', `Cycle column mode for ${tableName}`);
         modeBtn.onclick = (e) => {
             e.stopPropagation();
@@ -408,12 +428,12 @@ export class DiagramRenderer {
         limitBtn.textContent = viewSettings.maxVisibleOverride
             ? `${viewSettings.maxVisibleColumns}`
             : '#';
-        limitBtn.title = 'Set per-table top visible column count (scroll for more)';
+        limitBtn.title = 'Set per-table max visible rows (#). Click to enter a number or clear for global default.';
         limitBtn.setAttribute('aria-label', `Set max visible columns for ${tableName}`);
         limitBtn.onclick = (e) => {
             e.stopPropagation();
             const current = viewSettings.maxVisibleOverride || '';
-            const input = window.prompt('Enter top visible columns for this table. Leave blank for global default.', current);
+            const input = window.prompt('Max visible rows for this table (blank = global default):', current);
             if (input === null) return;
 
             const normalized = input.trim();
@@ -445,29 +465,16 @@ export class DiagramRenderer {
         };
         controls.appendChild(limitBtn);
 
-        header.appendChild(controls);
+        headerRow.appendChild(controls);
+        header.appendChild(headerRow);
 
+        // Description row below name (if present)
         if (tableData.description) {
             const descEl = document.createElement('div');
-            descEl.style.fontSize = '0.85em';
-            descEl.style.fontWeight = 'normal';
-            descEl.style.opacity = '0.8';
-            descEl.style.marginTop = '4px';
+            descEl.className = 'table-header-description';
             descEl.textContent = tableData.description;
             header.appendChild(descEl);
         }
-
-        // View toggle button
-        const toggleBtn = document.createElement('button');
-        toggleBtn.className = 'table-view-toggle';
-        toggleBtn.textContent = '◧';
-        toggleBtn.setAttribute('aria-label', 'Toggle detailed view');
-        toggleBtn.title = 'Toggle detailed/simple table rows';
-        toggleBtn.onclick = (e) => {
-            e.stopPropagation();
-            table.classList.toggle('simple-view');
-        };
-        header.appendChild(toggleBtn);
 
         table.appendChild(header);
 
@@ -610,8 +617,8 @@ export class DiagramRenderer {
      * @param {boolean} showCardinality - Show cardinality labels
      */
     renderRelationships(lineStyle = 'curved', showCardinality = true) {
-        // Clear existing connections
-        const existingPaths = this.svgLayer.querySelectorAll('path, text');
+        // Clear existing connections and bridge overlays
+        const existingPaths = this.svgLayer.querySelectorAll('path, text, line');
         existingPaths.forEach(el => el.remove());
 
         this.relationships.forEach(rel => {
@@ -633,6 +640,9 @@ export class DiagramRenderer {
                 this.addCardinalityLabels(path, rel);
             }
         });
+
+        // Render bridge overlays at crossing points
+        this.renderBridges();
     }
 
     /**
@@ -1369,6 +1379,113 @@ export class DiagramRenderer {
         }
 
         return d;
+    }
+
+    /**
+     * Detect horizontal-vs-vertical line crossings between rendered connection paths
+     * and draw white-gap bridges so lines visually pass over/under each other.
+     * Only operates on axis-aligned (L command) segments.
+     */
+    renderBridges() {
+        const paths = Array.from(this.svgLayer.querySelectorAll('path.connection-line'));
+        if (paths.length < 2) return;
+
+        // Collect all axis-aligned segments from every path
+        const allSegs = [];
+        paths.forEach((path, pathIdx) => {
+            this.extractLineSegments(path.getAttribute('d')).forEach(seg => {
+                allSegs.push({ ...seg, pathIdx });
+            });
+        });
+
+        const hSegs = allSegs.filter(s => Math.abs(s.y1 - s.y2) < 1.5);
+        const vSegs = allSegs.filter(s => Math.abs(s.x1 - s.x2) < 1.5);
+        const gapR = 7;
+        const seen = new Set();
+
+        hSegs.forEach(hSeg => {
+            vSegs.forEach(vSeg => {
+                if (hSeg.pathIdx === vSeg.pathIdx) return;
+
+                const cx = vSeg.x1;
+                const cy = hSeg.y1;
+                const xMin = Math.min(hSeg.x1, hSeg.x2);
+                const xMax = Math.max(hSeg.x1, hSeg.x2);
+                const yMin = Math.min(vSeg.y1, vSeg.y2);
+                const yMax = Math.max(vSeg.y1, vSeg.y2);
+
+                // Only count as a crossing if well inside both segments (not at endpoints)
+                if (cx <= xMin + 5 || cx >= xMax - 5 || cy <= yMin + 5 || cy >= yMax - 5) return;
+
+                const key = `${Math.round(cx)},${Math.round(cy)}`;
+                if (seen.has(key)) return;
+                seen.add(key);
+
+                // White gap erases the horizontal line at the crossing
+                this.svgLayer.appendChild(createSVGElement('line', {
+                    x1: cx - gapR, y1: cy,
+                    x2: cx + gapR, y2: cy,
+                    stroke: 'var(--bg-primary)',
+                    'stroke-width': '5',
+                    'pointer-events': 'none'
+                }));
+
+                // Redraw the vertical segment on top so it appears to bridge over
+                this.svgLayer.appendChild(createSVGElement('line', {
+                    x1: cx, y1: cy - gapR + 1,
+                    x2: cx, y2: cy + gapR - 1,
+                    stroke: 'var(--connection-color)',
+                    'stroke-width': '2',
+                    'pointer-events': 'none'
+                }));
+            });
+        });
+    }
+
+    /**
+     * Parse SVG path data into axis-aligned line segments (M and L commands only).
+     * @param {string} d - SVG path d attribute
+     * @returns {Array} Segments {x1,y1,x2,y2}
+     */
+    extractLineSegments(d) {
+        if (!d) return [];
+        const segments = [];
+        const tokens = d.trim().split(/\s+/);
+        let cx = 0;
+        let cy = 0;
+        let i = 0;
+
+        while (i < tokens.length) {
+            const t = tokens[i];
+            if (t === 'M') {
+                cx = parseFloat(tokens[i + 1]);
+                cy = parseFloat(tokens[i + 2]);
+                i += 3;
+            } else if (t === 'L') {
+                const ex = parseFloat(tokens[i + 1]);
+                const ey = parseFloat(tokens[i + 2]);
+                if (Number.isFinite(ex) && Number.isFinite(ey)) {
+                    segments.push({ x1: cx, y1: cy, x2: ex, y2: ey });
+                }
+                cx = ex;
+                cy = ey;
+                i += 3;
+            } else if (t === 'Q') {
+                // Quadratic bezier: skip control point, jump to end point
+                cx = parseFloat(tokens[i + 3]);
+                cy = parseFloat(tokens[i + 4]);
+                i += 5;
+            } else if (t === 'C') {
+                // Cubic bezier: skip two control points, jump to end point
+                cx = parseFloat(tokens[i + 5]);
+                cy = parseFloat(tokens[i + 6]);
+                i += 7;
+            } else {
+                i++;
+            }
+        }
+
+        return segments;
     }
 
     /**

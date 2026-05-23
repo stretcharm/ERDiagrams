@@ -1,6 +1,6 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, THEMES, DEFAULT_SETTINGS } from './config.js?v=20260523-3';
+import { CONFIG, SAMPLE_DATA, THEMES, DEFAULT_SETTINGS } from './config.js?v=20260523-4';
 import {
     showToast,
     validateYAML,
@@ -9,12 +9,12 @@ import {
     loadFromStorage,
     prefersDarkMode,
     copyToClipboard
-} from './utils.js?v=20260523-3';
-import { stateManager } from './state.js?v=20260523-3';
-import { layoutEngine } from './layout-engine.js?v=20260523-3';
-import { diagramRenderer } from './diagram-renderer.js?v=20260523-3';
-import { exportManager } from './export.js?v=20260523-3';
-import { sqlParser } from './sql-parser.js?v=20260523-3';
+} from './utils.js?v=20260523-4';
+import { stateManager } from './state.js?v=20260523-4';
+import { layoutEngine } from './layout-engine.js?v=20260523-4';
+import { diagramRenderer } from './diagram-renderer.js?v=20260523-4';
+import { exportManager } from './export.js?v=20260523-4';
+import { sqlParser } from './sql-parser.js?v=20260523-4';
 
 /**
  * Main Application Class
@@ -880,6 +880,14 @@ class ERDiagramApp {
 
                 // Save positions
                 this.saveTablePositions();
+
+                // Refit group boxes to account for the moved table
+                if (this.yamlData?.groups) {
+                    setTimeout(() => {
+                        diagramRenderer.refitGroups(this.yamlData.groups, {});
+                        this.redrawRelationships();
+                    }, 20);
+                }
             }
         });
     }

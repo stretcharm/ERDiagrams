@@ -1,7 +1,7 @@
 // Layout Engine for ER Diagram Viewer
 
-import { CONFIG, SPACING_MULTIPLIERS } from './config.js?v=20260523-3';
-import { rectanglesOverlap, distance } from './utils.js?v=20260523-3';
+import { CONFIG, SPACING_MULTIPLIERS } from './config.js?v=20260523-4';
+import { rectanglesOverlap, distance } from './utils.js?v=20260523-4';
 
 /**
  * Layout Engine class for calculating table positions
@@ -621,50 +621,38 @@ export class LayoutEngine {
      * @param {Object} out2 - Output position for table 2
      */
     separateTables(tableName1, tableName2, pos1, dim1, pos2, dim2, out1, out2) {
-        const center1 = { x: pos1.x + dim1.width / 2, y: pos1.y + dim1.height / 2 };
-        const center2 = { x: pos2.x + dim2.width / 2, y: pos2.y + dim2.height / 2 };
-
-        const dx = center2.x - center1.x;
-        const dy = center2.y - center1.y;
         const multiplier = SPACING_MULTIPLIERS[this.spacing];
-        const gap = CONFIG.TABLE.PADDING * multiplier;
+        const G = CONFIG.TABLE.PADDING * multiplier;
 
-        const left1 = pos1.x;
-        const right1 = pos1.x + dim1.width;
-        const top1 = pos1.y;
-        const bottom1 = pos1.y + dim1.height;
+        const cx1 = pos1.x + dim1.width / 2;
+        const cy1 = pos1.y + dim1.height / 2;
+        const cx2 = pos2.x + dim2.width / 2;
+        const cy2 = pos2.y + dim2.height / 2;
 
-        const left2 = pos2.x;
-        const right2 = pos2.x + dim2.width;
-        const top2 = pos2.y;
-        const bottom2 = pos2.y + dim2.height;
+        // Compute actual edge gap on each axis (negative = physically overlapping)
+        const gapX = cx1 <= cx2
+            ? pos2.x - (pos1.x + dim1.width)
+            : pos1.x - (pos2.x + dim2.width);
 
-        const overlapX = Math.min(right1 + gap, right2 + gap) - Math.max(left1 - gap, left2 - gap);
-        const overlapY = Math.min(bottom1 + gap, bottom2 + gap) - Math.max(top1 - gap, top2 - gap);
+        const gapY = cy1 <= cy2
+            ? pos2.y - (pos1.y + dim1.height)
+            : pos1.y - (pos2.y + dim2.height);
 
-        if (overlapX <= 0 || overlapY <= 0) {
-            return;
-        }
+        // How much more space is needed to satisfy minimum gap G
+        const deficitX = G - gapX;
+        const deficitY = G - gapY;
 
-        if (overlapX < overlapY) {
-            const push = overlapX / 2 + 1;
-            if (dx >= 0) {
-                out1.x -= push;
-                out2.x += push;
-            } else {
-                out1.x += push;
-                out2.x -= push;
-            }
-            return;
-        }
+        if (deficitX <= 0 || deficitY <= 0) return;
 
-        const push = overlapY / 2 + 1;
-        if (dy >= 0) {
-            out1.y -= push;
-            out2.y += push;
+        // Push along the axis with the smaller deficit (least-cost push)
+        if (deficitX <= deficitY) {
+            const push = deficitX / 2 + 1;
+            if (cx1 <= cx2) { out1.x -= push; out2.x += push; }
+            else { out1.x += push; out2.x -= push; }
         } else {
-            out1.y += push;
-            out2.y -= push;
+            const push = deficitY / 2 + 1;
+            if (cy1 <= cy2) { out1.y -= push; out2.y += push; }
+            else { out1.y += push; out2.y -= push; }
         }
     }
 
