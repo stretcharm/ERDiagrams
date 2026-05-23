@@ -293,8 +293,8 @@ export class DiagramRenderer {
 
             if (minX === Infinity) return;
 
-            const padding = 40;
-            const titleHeight = 35; // space for the group title above
+            const padding = 55;
+            const titleHeight = 38; // space for the group title above
             const el = groupInfo.element;
             el.style.left = `${minX - padding}px`;
             el.style.top = `${minY - padding - titleHeight}px`;
@@ -656,7 +656,7 @@ export class DiagramRenderer {
                 break;
             case 'orthogonal':
             case 'orthogonal-sharp':
-                pathData = this.createOrthogonalPath(points.from, points.to, lineStyle === 'orthogonal');
+                pathData = this.createOrthogonalPath(points.from, points.to, lineStyle === 'orthogonal', fromEl, toEl, canvasRect);
                 break;
             case 'curved':
             default:
@@ -765,28 +765,408 @@ export class DiagramRenderer {
      * @param {boolean} rounded - Use rounded corners
      * @returns {string} SVG path data
      */
-    createOrthogonalPath(from, to, rounded = true) {
-        const midX = (from.x + to.x) / 2;
-        const startToMid = Math.abs(midX - from.x);
-        const midToEnd = Math.abs(to.x - midX);
-        const verticalRun = Math.abs(to.y - from.y);
+    createOrthogonalPath(from, to, rounded = true, fromEl = null, toEl = null, canvasRect = null) {
+        const obstacles = this.getRoutingObstacles(fromEl, toEl, canvasRect);
+        const points = this.findObstacleAwareOrthogonalRoute(from, to, obstacles);
 
-        if (!rounded) {
-            const midY = (from.y + to.y) / 2;
-            return `M ${from.x} ${from.y} L ${from.x} ${midY} L ${to.x} ${midY} L ${to.x} ${to.y}`;
+        if (rounded) {
+            return this.createRoundedOrthogonalPath(points, 9);
         }
 
-        const radius = Math.min(10, startToMid / 2, midToEnd / 2, verticalRun / 2);
-        if (!Number.isFinite(radius) || radius < 1) {
-            const midY = (from.y + to.y) / 2;
-            return `M ${from.x} ${from.y} L ${from.x} ${midY} L ${to.x} ${midY} L ${to.x} ${to.y}`;
+        return this.createPolylinePath(points);
+    }
+
+    /**
+     * Build strict routing obstacles from rendered tables, excluding source/target.
+     * @param {HTMLElement|null} fromEl - Source table element
+     * @param {HTMLElement|null} toEl - Target table element
+     * @param {DOMRect|null} canvasRect - Canvas rect for coordinate conversion
+     * @returns {Array} Obstacle rectangles
+     */
+    getRoutingObstacles(fromEl, toEl, canvasRect) {
+        if (!canvasRect) {
+            return [];
         }
 
-        const dirX1 = Math.sign(midX - from.x) || 1;
-        const dirX2 = Math.sign(to.x - midX) || 1;
-        const dirY = Math.sign(to.y - from.y) || 1;
+        const inflate = 8;
+        const obstacles = [];
 
-        return `M ${from.x} ${from.y} L ${midX - dirX1 * radius} ${from.y} Q ${midX} ${from.y} ${midX} ${from.y + dirY * radius} L ${midX} ${to.y - dirY * radius} Q ${midX} ${to.y} ${midX + dirX2 * radius} ${to.y} L ${to.x} ${to.y}`;
+        this.tables.forEach(tableInfo => {
+            const el = tableInfo.element;
+            if (!el || el === fromEl || el === toEl) return;
+
+            const rect = el.getBoundingClientRect();
+            const x1 = rect.left - canvasRect.left - inflate;
+            const y1 = rect.top - canvasRect.top - inflate;
+            const x2 = x1 + rect.width + inflate * 2;
+            const y2 = y1 + rect.height + inflate * 2;
+
+            obstacles.push({ x1, y1, x2, y2 });
+        });
+
+        return obstacles;
+    }
+
+    /**
+     * Find an orthogonal route that avoids obstacles via waypoint graph search.
+     * @param {Object} from - Start point
+     * @param {Object} to - End point
+     * @param {Array} obstacles - Obstacle rectangles
+     * @returns {Array} Route points
+     */
+    findObstacleAwareOrthogonalRoute(from, to, obstacles) {
+        const directCandidates = [
+            [from, { x: to.x, y: from.y }, to],
+            [from, { x: from.x, y: to.y }, to]
+        ];
+
+        for (const candidate of directCandidates) {
+            if (this.isPathClear(candidate, obstacles)) {
+                return this.normalizeOrthogonalPoints(candidate);
+            }
+        }
+
+        const points = this.buildOrthogonalWaypoints(from, to, obstacles);
+        const graph = this.buildOrthogonalGraph(points, obstacles);
+        const route = this.shortestPath(graph, 'start', 'end');
+
+        if (route && route.length > 1) {
+            const routePoints = route.map(id => graph.nodes[id]);
+            return this.normalizeOrthogonalPoints(routePoints);
+        }
+
+        // Safe fallback when no valid obstacle-aware path exists.
+        const fallback = [from, { x: to.x, y: from.y }, to];
+        return this.normalizeOrthogonalPoints(fallback);
+    }
+
+    /**
+     * Build candidate waypoints for orthogonal routing.
+     * @param {Object} from - Start point
+     * @param {Object} to - End point
+     * @param {Array} obstacles - Obstacle rectangles
+     * @returns {Array} Unique waypoint list
+     */
+    buildOrthogonalWaypoints(from, to, obstacles) {
+        const points = [];
+        const addPoint = (x, y, id = null) => {
+            const px = Math.round(x);
+            const py = Math.round(y);
+            points.push({ x: px, y: py, id });
+        };
+
+        addPoint(from.x, from.y, 'start');
+        addPoint(to.x, to.y, 'end');
+
+        const interestingXs = [from.x, to.x];
+        const interestingYs = [from.y, to.y];
+
+        obstacles.forEach(rect => {
+            interestingXs.push(rect.x1, rect.x2);
+            interestingYs.push(rect.y1, rect.y2);
+        });
+
+        obstacles.forEach(rect => {
+            addPoint(rect.x1, rect.y1);
+            addPoint(rect.x1, rect.y2);
+            addPoint(rect.x2, rect.y1);
+            addPoint(rect.x2, rect.y2);
+
+            addPoint(from.x, rect.y1);
+            addPoint(from.x, rect.y2);
+            addPoint(to.x, rect.y1);
+            addPoint(to.x, rect.y2);
+
+            addPoint(rect.x1, from.y);
+            addPoint(rect.x2, from.y);
+            addPoint(rect.x1, to.y);
+            addPoint(rect.x2, to.y);
+        });
+
+        // Add cross-product intersections for richer routing channels.
+        for (const x of interestingXs) {
+            for (const y of interestingYs) {
+                addPoint(x, y);
+            }
+        }
+
+        return this.uniquePoints(points);
+    }
+
+    /**
+     * Remove duplicate waypoints.
+     * @param {Array} points - Input points
+     * @returns {Array} Unique points
+     */
+    uniquePoints(points) {
+        const map = new Map();
+        points.forEach((point, index) => {
+            const key = `${point.x}:${point.y}`;
+            if (!map.has(key)) {
+                map.set(key, { ...point, id: point.id || `n${index}` });
+            } else if (point.id) {
+                const existing = map.get(key);
+                existing.id = point.id;
+                map.set(key, existing);
+            }
+        });
+        return Array.from(map.values());
+    }
+
+    /**
+     * Build axis-aligned visibility graph between waypoints.
+     * @param {Array} points - Waypoints
+     * @param {Array} obstacles - Obstacles
+     * @returns {Object} Graph structure
+     */
+    buildOrthogonalGraph(points, obstacles) {
+        const nodes = {};
+        const edges = {};
+
+        points.forEach(point => {
+            nodes[point.id] = { x: point.x, y: point.y };
+            edges[point.id] = [];
+        });
+
+        for (let i = 0; i < points.length; i++) {
+            for (let j = i + 1; j < points.length; j++) {
+                const a = points[i];
+                const b = points[j];
+                if (a.x !== b.x && a.y !== b.y) continue;
+
+                if (!this.isSegmentClear(a, b, obstacles)) continue;
+
+                const cost = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+                edges[a.id].push({ to: b.id, cost });
+                edges[b.id].push({ to: a.id, cost });
+            }
+        }
+
+        return { nodes, edges };
+    }
+
+    /**
+     * Dijkstra shortest path for routing graph.
+     * @param {Object} graph - Graph object
+     * @param {string} startId - Start node id
+     * @param {string} endId - End node id
+     * @returns {Array|null} Node id route
+     */
+    shortestPath(graph, startId, endId) {
+        const distances = {};
+        const previous = {};
+        const visited = new Set();
+
+        Object.keys(graph.nodes).forEach(id => {
+            distances[id] = Infinity;
+            previous[id] = null;
+        });
+        distances[startId] = 0;
+
+        while (visited.size < Object.keys(graph.nodes).length) {
+            let current = null;
+            let best = Infinity;
+
+            Object.keys(graph.nodes).forEach(id => {
+                if (!visited.has(id) && distances[id] < best) {
+                    best = distances[id];
+                    current = id;
+                }
+            });
+
+            if (!current || current === endId) break;
+            visited.add(current);
+
+            graph.edges[current].forEach(edge => {
+                const alt = distances[current] + edge.cost;
+                if (alt < distances[edge.to]) {
+                    distances[edge.to] = alt;
+                    previous[edge.to] = current;
+                }
+            });
+        }
+
+        if (!Number.isFinite(distances[endId])) {
+            return null;
+        }
+
+        const path = [];
+        let step = endId;
+        while (step) {
+            path.unshift(step);
+            step = previous[step];
+        }
+
+        return path;
+    }
+
+    /**
+     * Check if all consecutive path segments are clear.
+     * @param {Array} points - Polyline points
+     * @param {Array} obstacles - Obstacles
+     * @returns {boolean} True if clear
+     */
+    isPathClear(points, obstacles) {
+        for (let i = 0; i < points.length - 1; i++) {
+            if (!this.isSegmentClear(points[i], points[i + 1], obstacles)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Check axis-aligned segment against obstacle rectangles.
+     * @param {Object} a - Start point
+     * @param {Object} b - End point
+     * @param {Array} obstacles - Obstacles
+     * @returns {boolean} True if unobstructed
+     */
+    isSegmentClear(a, b, obstacles) {
+        const epsilon = 0.1;
+
+        if (Math.abs(a.x - b.x) > epsilon && Math.abs(a.y - b.y) > epsilon) {
+            return false;
+        }
+
+        const minX = Math.min(a.x, b.x);
+        const maxX = Math.max(a.x, b.x);
+        const minY = Math.min(a.y, b.y);
+        const maxY = Math.max(a.y, b.y);
+
+        for (const rect of obstacles) {
+            // Vertical segment
+            if (Math.abs(a.x - b.x) <= epsilon) {
+                const x = a.x;
+                if (x > rect.x1 + epsilon && x < rect.x2 - epsilon) {
+                    const overlapY = maxY > rect.y1 + epsilon && minY < rect.y2 - epsilon;
+                    if (overlapY) return false;
+                }
+            }
+
+            // Horizontal segment
+            if (Math.abs(a.y - b.y) <= epsilon) {
+                const y = a.y;
+                if (y > rect.y1 + epsilon && y < rect.y2 - epsilon) {
+                    const overlapX = maxX > rect.x1 + epsilon && minX < rect.x2 - epsilon;
+                    if (overlapX) return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Normalize orthogonal points by dropping duplicates and collinear bends.
+     * @param {Array} points - Polyline points
+     * @returns {Array} Simplified points
+     */
+    normalizeOrthogonalPoints(points) {
+        const cleaned = [];
+        points.forEach(point => {
+            if (!cleaned.length) {
+                cleaned.push({ x: point.x, y: point.y });
+                return;
+            }
+
+            const last = cleaned[cleaned.length - 1];
+            if (last.x === point.x && last.y === point.y) {
+                return;
+            }
+
+            cleaned.push({ x: point.x, y: point.y });
+        });
+
+        const simplified = [];
+        cleaned.forEach(point => {
+            simplified.push(point);
+            while (simplified.length >= 3) {
+                const c = simplified[simplified.length - 1];
+                const b = simplified[simplified.length - 2];
+                const a = simplified[simplified.length - 3];
+                const collinear = (a.x === b.x && b.x === c.x) || (a.y === b.y && b.y === c.y);
+                if (!collinear) break;
+                simplified.splice(simplified.length - 2, 1);
+            }
+        });
+
+        return simplified;
+    }
+
+    /**
+     * Build a simple polyline SVG path.
+     * @param {Array} points - Path points
+     * @returns {string} SVG path data
+     */
+    createPolylinePath(points) {
+        if (!points || points.length < 2) {
+            return '';
+        }
+
+        let d = `M ${points[0].x} ${points[0].y}`;
+        for (let i = 1; i < points.length; i++) {
+            d += ` L ${points[i].x} ${points[i].y}`;
+        }
+        return d;
+    }
+
+    /**
+     * Build rounded orthogonal path from polyline points.
+     * @param {Array} points - Polyline points
+     * @param {number} radius - Preferred corner radius
+     * @returns {string} SVG path data
+     */
+    createRoundedOrthogonalPath(points, radius = 8) {
+        if (!points || points.length < 2) {
+            return '';
+        }
+
+        let d = `M ${points[0].x} ${points[0].y}`;
+
+        for (let i = 1; i < points.length; i++) {
+            const prev = points[i - 1];
+            const current = points[i];
+            const next = points[i + 1];
+
+            if (!next) {
+                d += ` L ${current.x} ${current.y}`;
+                continue;
+            }
+
+            const inDx = current.x - prev.x;
+            const inDy = current.y - prev.y;
+            const outDx = next.x - current.x;
+            const outDy = next.y - current.y;
+
+            const inLen = Math.abs(inDx) + Math.abs(inDy);
+            const outLen = Math.abs(outDx) + Math.abs(outDy);
+            const corner = Math.min(radius, inLen / 2, outLen / 2);
+
+            if (!Number.isFinite(corner) || corner < 1) {
+                d += ` L ${current.x} ${current.y}`;
+                continue;
+            }
+
+            const inDirX = inDx === 0 ? 0 : Math.sign(inDx);
+            const inDirY = inDy === 0 ? 0 : Math.sign(inDy);
+            const outDirX = outDx === 0 ? 0 : Math.sign(outDx);
+            const outDirY = outDy === 0 ? 0 : Math.sign(outDy);
+
+            const cornerStart = {
+                x: current.x - inDirX * corner,
+                y: current.y - inDirY * corner
+            };
+            const cornerEnd = {
+                x: current.x + outDirX * corner,
+                y: current.y + outDirY * corner
+            };
+
+            d += ` L ${cornerStart.x} ${cornerStart.y}`;
+            d += ` Q ${current.x} ${current.y} ${cornerEnd.x} ${cornerEnd.y}`;
+        }
+
+        return d;
     }
 
     /**

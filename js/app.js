@@ -101,6 +101,10 @@ class ERDiagramApp {
             // Drop overlay
             dropOverlay: document.getElementById('dropOverlay')
         };
+
+        if (this.elements.viewport) {
+            this.elements.viewport.title = 'Pan: drag empty space, hold Space + drag, or middle mouse drag';
+        }
     }
 
     /**
@@ -177,6 +181,10 @@ class ERDiagramApp {
         document.getElementById('zoomOutBtn').addEventListener('click', () => this.zoomOut());
         document.getElementById('resetZoomBtn').addEventListener('click', () => this.resetZoom());
         document.getElementById('fitScreenBtn').addEventListener('click', () => this.fitToScreen());
+        const panHelpBtn = document.getElementById('panHelpBtn');
+        if (panHelpBtn) {
+            panHelpBtn.addEventListener('click', () => this.showPanHelp());
+        }
 
         // Select changes
         this.elements.themeSelect.addEventListener('change', (e) => this.changeTheme(e.target.value));
@@ -258,6 +266,8 @@ class ERDiagramApp {
         this.elements.spacingSelect.value = savedSettings.spacing;
         this.elements.columnDisplayModeSelect.value = savedSettings.columnDisplayMode || DEFAULT_SETTINGS.columnDisplayMode;
         this.elements.maxVisibleColumnsInput.value = savedSettings.maxVisibleColumns || DEFAULT_SETTINGS.maxVisibleColumns;
+
+        this.updateViewButtonLabel(savedSettings.isDetailedView !== false);
 
         layoutEngine.setSpacing(savedSettings.spacing);
         layoutEngine.setLayoutType(savedSettings.layout);
@@ -888,8 +898,27 @@ class ERDiagramApp {
 
         stateManager.setState({ settings: { isDetailedView: isDetailed } });
         diagramRenderer.setViewMode(isDetailed);
+        this.updateViewButtonLabel(isDetailed);
 
         showToast(isDetailed ? 'Detailed view' : 'Simple view', 'info', 2000);
+    }
+
+    /**
+     * Update header view button text to clarify active mode.
+     * @param {boolean} isDetailed - Current detailed state
+     */
+    updateViewButtonLabel(isDetailed) {
+        const btn = document.getElementById('viewBtn');
+        if (!btn) return;
+        btn.textContent = isDetailed ? 'View: Detailed' : 'View: Simple';
+        btn.title = 'Toggle between detailed and simple table view';
+    }
+
+    /**
+     * Explain panning controls in a visible, immediate way.
+     */
+    showPanHelp() {
+        showToast('Pan: drag empty background, or hold Space + drag, or use middle mouse drag', 'info', 5000);
     }
 
     /**
@@ -1119,10 +1148,12 @@ class ERDiagramApp {
         if (!this.yamlData) return;
 
         const positions = stateManager.get('tablePositions');
+        const workingPositions = JSON.parse(JSON.stringify(positions));
         const optimized = layoutEngine.optimizeLayout(
-            positions,
+            workingPositions,
             this.yamlData.tables,
-            diagramRenderer.relationships
+            diagramRenderer.relationships,
+            this.yamlData.groups
         );
 
         // Apply optimized positions
@@ -1136,6 +1167,7 @@ class ERDiagramApp {
 
         stateManager.setState({ tablePositions: optimized });
         this.redrawRelationships();
+        this.fitToScreen(false);
         showToast('Layout optimized', 'success');
     }
 
@@ -1197,18 +1229,24 @@ class ERDiagramApp {
      * Handle keyboard shortcuts
      */
     handleKeyboard(e) {
+        const typingInField = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT';
+
         if (e.type === 'keydown' && e.code === 'Space') {
+            if (typingInField) return;
             this.spaceKeyDown = true;
+            this.elements.viewport.classList.add('pan-ready');
             return;
         }
 
         if (e.type === 'keyup' && e.code === 'Space') {
+            if (typingInField) return;
             this.spaceKeyDown = false;
+            this.elements.viewport.classList.remove('pan-ready');
             return;
         }
 
         // Don't handle shortcuts when typing in input fields
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+        if (typingInField) return;
 
         // Ctrl+S: Copy YAML to clipboard
         if ((e.ctrlKey || e.metaKey) && e.key === 's') {

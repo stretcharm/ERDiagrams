@@ -227,7 +227,7 @@ export class LayoutEngine {
     calculateGroupedPositions(tableNames, tablesData, groups) {
         const positions = {};
         const multiplier = SPACING_MULTIPLIERS[this.spacing];
-        const groupSpacing = 80 * multiplier;
+        const groupSpacing = 130 * multiplier;
         const baseWidth = CONFIG.TABLE.DEFAULT_WIDTH * multiplier;
         const intraSpacing = CONFIG.TABLE.PADDING * multiplier;
 
@@ -571,7 +571,7 @@ export class LayoutEngine {
             }
         });
 
-        const padding = 40;
+        const padding = 55;
         return {
             x: minX - padding,
             y: minY - padding,
@@ -587,10 +587,20 @@ export class LayoutEngine {
      * @param {Array} relationships - Relationship array
      * @returns {Object} Optimized positions
      */
-    optimizeLayout(positions, tablesData, relationships) {
+    optimizeLayout(positions, tablesData, relationships, groups = null) {
+        // In grouped mode, force-directed optimization can destroy readability.
+        // Use deterministic grouped recalculation plus collision resolution instead.
         const tableNames = Object.keys(positions);
-        const iterations = 50;
-        const learningRate = 0.5;
+        if (groups && Object.keys(groups).length > 0) {
+            const grouped = this.calculateGroupedPositions(tableNames, tablesData, groups);
+            return this.resolveCollisions(grouped, tablesData);
+        }
+
+        const original = JSON.parse(JSON.stringify(positions));
+        const iterations = 18;
+        const learningRate = 0.18;
+        const springBack = 0.08;
+        const maxStep = 14;
 
         for (let iter = 0; iter < iterations; iter++) {
             const forces = {};
@@ -655,13 +665,23 @@ export class LayoutEngine {
 
             // Apply forces
             tableNames.forEach(tableName => {
-                positions[tableName].x += forces[tableName].x * learningRate;
-                positions[tableName].y += forces[tableName].y * learningRate;
+                // Keep optimization stable by pulling towards original position.
+                const springX = (original[tableName].x - positions[tableName].x) * springBack;
+                const springY = (original[tableName].y - positions[tableName].y) * springBack;
+
+                const stepX = Math.max(-maxStep, Math.min(maxStep, forces[tableName].x * learningRate + springX));
+                const stepY = Math.max(-maxStep, Math.min(maxStep, forces[tableName].y * learningRate + springY));
+
+                positions[tableName].x += stepX;
+                positions[tableName].y += stepY;
 
                 // Keep positions positive
                 positions[tableName].x = Math.max(50, positions[tableName].x);
                 positions[tableName].y = Math.max(50, positions[tableName].y);
             });
+
+            // Resolve collisions each iteration to prevent accumulation of overlaps.
+            this.resolveCollisions(positions, tablesData);
         }
 
         return positions;

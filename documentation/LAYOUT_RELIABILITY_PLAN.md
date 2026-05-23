@@ -38,6 +38,15 @@ Completed in code:
   - hold Space + drag (hand-tool style)
   - middle mouse drag
 - Improved orthogonal rounded and curved connector path generation for more consistent edge direction.
+- Implemented strict obstacle-aware orthogonal routing using waypoint graph pathfinding around rendered table obstacles.
+- Added deterministic orthogonal fallback ordering and rounded polyline rendering over obstacle-safe routes.
+- Removed table hover translate animation that caused visual line detachment from table edges.
+- Increased grouped layout spacing and group refit padding to reduce touching/merged group boundaries.
+- Updated optimize strategy:
+  - grouped diagrams now use deterministic grouped recalculation + collision resolution
+  - ungrouped optimization is constrained with spring-back and movement caps
+- Improved view toggle discoverability with explicit mode labels in both header and per-table toggle.
+- Added explicit pan help button and viewport tooltip guidance.
 
 New durable YAML shape for per-table view settings:
 
@@ -68,6 +77,11 @@ Status mapping to requested enhancements:
 - Default view centering/fit: Implemented fix
 - Panning support: Implemented
 - Orthogonal/curved path inconsistencies: Improved (ongoing tuning)
+- Strict obstacle-aware orthogonal routing: Implemented
+- Optimize layout making diagrams worse: Mitigated with stable/group-aware optimization
+- Floating/unattached lines: Mitigated by removing hover translation and improving route shaping
+- Group boxes touching without gaps: Improved via larger group spacing and padding
+- Pan discoverability: Improved via button + hints + labels
 
 ---
 

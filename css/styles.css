@@ -400,6 +400,10 @@ input:focus {
     cursor: grabbing;
 }
 
+.viewport.pan-ready {
+    cursor: grab;
+}
+
 .diagram-canvas {
     width: 5000px;
     height: 3000px;
@@ -474,7 +478,6 @@ input:focus {
 }
 
 .table:hover {
-    transform: translateY(-2px);
     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
     border-color: var(--accent-color);
 }
@@ -534,16 +537,17 @@ input:focus {
     position: absolute;
     top: 0.5rem;
     right: 0.5rem;
-    width: 28px;
+    min-width: 78px;
     height: 28px;
     background: rgba(255, 255, 255, 0.2);
     border: 1px solid rgba(255, 255, 255, 0.3);
-    border-radius: 50%;
+    border-radius: 14px;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 14px;
+    font-size: 11px;
+    font-weight: 600;
     transition: all 0.3s ease;
     z-index: 15;
 }
@@ -554,11 +558,11 @@ input:focus {
 }
 
 .table-view-toggle::before {
-    content: "📋";
+    content: "Detailed";
 }
 
 .table.simple-view .table-view-toggle::before {
-    content: "📝";
+    content: "Simple";
 }
 
 .table-body {
