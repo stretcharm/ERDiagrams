@@ -84,6 +84,12 @@ Status mapping to requested enhancements:
 - Zoom/pan-safe connector attachment: Implemented
 - Visible-row-aware grouped layout sizing: Implemented
 - Browser cache-busted live validation path: Implemented
+- Wider-first group packing for small group counts: Implemented
+- Minimum readable zoom floor for initial auto-fit: Implemented
+
+Browser verification notes:
+- Initial default zoom now opens at 25% (instead of collapsing to 10-16% in this schema).
+- Group placement now favors wider distribution across the canvas and reduces extreme vertical stacking.
 - Optimize layout making diagrams worse: Mitigated with stable/group-aware optimization
 - Floating/unattached lines: Mitigated by removing hover translation and improving route shaping
 - Group boxes touching without gaps: Improved via larger group spacing and padding

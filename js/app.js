@@ -421,7 +421,8 @@ class ERDiagramApp {
             this.setEditorStatus('success', `${tableCount} tables, ${relCount} relationships`);
 
             // Ensure default view is centered and fitted after load.
-            setTimeout(() => this.fitToScreen(false), 150);
+            // Use a readable floor to avoid tiny first-render zoom levels.
+            setTimeout(() => this.fitToScreen(false, 0.25), 150);
 
         } catch (error) {
             console.error('Error loading YAML:', error);
@@ -1083,7 +1084,7 @@ class ERDiagramApp {
     /**
      * Fit diagram to screen
      */
-    fitToScreen(showNotification = true) {
+    fitToScreen(showNotification = true, minZoomFloor = CONFIG.CANVAS.MIN_ZOOM) {
         const tables = this.elements.canvas.querySelectorAll('.table');
         if (tables.length === 0) return;
 
@@ -1109,7 +1110,8 @@ class ERDiagramApp {
         const margin = 80;
         const zoomX = (viewportWidth - margin * 2) / contentWidth;
         const zoomY = (viewportHeight - margin * 2) / contentHeight;
-        const newZoom = Math.max(CONFIG.CANVAS.MIN_ZOOM, Math.min(zoomX, zoomY, 1));
+        const clampedFloor = Math.max(CONFIG.CANVAS.MIN_ZOOM, Math.min(minZoomFloor, 1));
+        const newZoom = Math.max(clampedFloor, Math.min(zoomX, zoomY, 1));
 
         const panX = (viewportWidth - contentWidth * newZoom) / 2 - minX * newZoom;
         const panY = (viewportHeight - contentHeight * newZoom) / 2 - minY * newZoom;

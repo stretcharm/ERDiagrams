@@ -360,8 +360,16 @@ export class LayoutEngine {
             return { ...entry, width: totalW, height: totalH, cols, rowMaxH };
         });
 
-        // Arrange groups in a grid using actual sizes
-        const gridCols = Math.ceil(Math.sqrt(groupSizes.length));
+        // Arrange groups in a grid using actual sizes.
+        // Prefer wider layouts for small group counts to reduce extreme vertical stacking.
+        let gridCols;
+        if (groupSizes.length <= 4) {
+            gridCols = groupSizes.length;
+        } else if (groupSizes.length <= 8) {
+            gridCols = Math.ceil(groupSizes.length * 0.66);
+        } else {
+            gridCols = Math.ceil(Math.sqrt(groupSizes.length));
+        }
 
         // Compute per-grid-row max height and per-grid-col max width
         const gridRowCount = Math.ceil(groupSizes.length / gridCols);
