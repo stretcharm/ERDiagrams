@@ -1,6 +1,6 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, THEMES, DEFAULT_SETTINGS } from './config.js?v=20260523-2';
+import { CONFIG, SAMPLE_DATA, THEMES, DEFAULT_SETTINGS } from './config.js?v=20260523-3';
 import {
     showToast,
     validateYAML,
@@ -9,12 +9,12 @@ import {
     loadFromStorage,
     prefersDarkMode,
     copyToClipboard
-} from './utils.js?v=20260523-2';
-import { stateManager } from './state.js?v=20260523-2';
-import { layoutEngine } from './layout-engine.js?v=20260523-2';
-import { diagramRenderer } from './diagram-renderer.js?v=20260523-2';
-import { exportManager } from './export.js?v=20260523-2';
-import { sqlParser } from './sql-parser.js?v=20260523-2';
+} from './utils.js?v=20260523-3';
+import { stateManager } from './state.js?v=20260523-3';
+import { layoutEngine } from './layout-engine.js?v=20260523-3';
+import { diagramRenderer } from './diagram-renderer.js?v=20260523-3';
+import { exportManager } from './export.js?v=20260523-3';
+import { sqlParser } from './sql-parser.js?v=20260523-3';
 
 /**
  * Main Application Class
@@ -482,6 +482,8 @@ class ERDiagramApp {
             this.yamlData = data;
             stateManager.setState({ yamlData: yamlText }, yamlText);
 
+            this.applyYAMLSettingsOverrides(data);
+
             const activeSettings = stateManager.get('settings');
             layoutEngine.setRenderSettings(activeSettings);
 
@@ -650,6 +652,8 @@ class ERDiagramApp {
                 this.yamlData = data;
                 stateManager.setState({ yamlData: yamlText }, yamlText);
                 this.elements.yamlInput.value = yamlText;
+
+                this.applyYAMLSettingsOverrides(data);
 
                 const activeSettings = stateManager.get('settings');
                 layoutEngine.setRenderSettings(activeSettings);
@@ -924,6 +928,30 @@ class ERDiagramApp {
     }
 
     /**
+     * Recompute layout from current YAML and settings, then re-render.
+     * @param {boolean} fitAfter - Whether to fit viewport after render
+     */
+    relayoutFromData(fitAfter = false) {
+        if (!this.yamlData) return;
+
+        const settings = stateManager.get('settings');
+        layoutEngine.setRenderSettings(settings);
+
+        const positions = layoutEngine.calculatePositions(
+            Object.keys(this.yamlData.tables),
+            this.yamlData.tables,
+            this.yamlData.groups
+        );
+
+        stateManager.setState({ tablePositions: positions });
+        this.renderDiagram(this.yamlData, positions);
+
+        if (fitAfter) {
+            this.fitToScreen(false, 0.25);
+        }
+    }
+
+    /**
      * Capture current on-screen table positions.
      * @returns {Object} Positions map
      */
@@ -988,6 +1016,44 @@ class ERDiagramApp {
     }
 
     /**
+     * Apply optional top-level YAML view settings to runtime settings.
+     * Supported shape:
+     * settings:
+     *   detail_mode: detailed | simple
+     *   column_mode: all | key-ref-only
+     *   max_visible_columns: number
+     * @param {Object} data - Parsed YAML model
+     */
+    applyYAMLSettingsOverrides(data) {
+        const yamlSettings = data?.settings;
+        if (!yamlSettings || typeof yamlSettings !== 'object') {
+            return;
+        }
+
+        const next = {};
+
+        if (yamlSettings.detail_mode === 'simple' || yamlSettings.detail_mode === 'detailed') {
+            next.isDetailedView = yamlSettings.detail_mode === 'detailed';
+            this.updateViewButtonLabel(next.isDetailedView);
+        }
+
+        if (yamlSettings.column_mode === 'all' || yamlSettings.column_mode === 'key-ref-only') {
+            next.columnDisplayMode = yamlSettings.column_mode;
+            this.elements.columnDisplayModeSelect.value = yamlSettings.column_mode;
+        }
+
+        const parsedMaxVisible = Number.parseInt(yamlSettings.max_visible_columns, 10);
+        if (Number.isFinite(parsedMaxVisible) && parsedMaxVisible > 0) {
+            next.maxVisibleColumns = parsedMaxVisible;
+            this.elements.maxVisibleColumnsInput.value = parsedMaxVisible;
+        }
+
+        if (Object.keys(next).length > 0) {
+            stateManager.setState({ settings: next });
+        }
+    }
+
+    /**
      * Toggle view mode
      */
     toggleView() {
@@ -995,7 +1061,7 @@ class ERDiagramApp {
         const isDetailed = !settings.isDetailedView;
 
         stateManager.setState({ settings: { isDetailedView: isDetailed } });
-        diagramRenderer.setViewMode(isDetailed);
+        this.relayoutFromData(false);
         this.updateViewButtonLabel(isDetailed);
 
         showToast(isDetailed ? 'Detailed view' : 'Simple view', 'info', 2000);
@@ -1034,11 +1100,7 @@ class ERDiagramApp {
     changeLayout(layout) {
         stateManager.setState({ settings: { layout } });
         layoutEngine.setLayoutType(layout);
-        layoutEngine.setRenderSettings(stateManager.get('settings'));
-
-        if (this.yamlData) {
-            this.loadFromYaml();
-        }
+        this.relayoutFromData(false);
 
         showToast(`Layout: ${layout}`, 'info', 2000);
     }
@@ -1049,11 +1111,7 @@ class ERDiagramApp {
     changeSpacing(spacing) {
         stateManager.setState({ settings: { spacing } });
         layoutEngine.setSpacing(spacing);
-        layoutEngine.setRenderSettings(stateManager.get('settings'));
-
-        if (this.yamlData) {
-            this.loadFromYaml();
-        }
+        this.relayoutFromData(false);
 
         showToast(`Spacing: ${spacing}`, 'info', 2000);
     }
@@ -1065,8 +1123,7 @@ class ERDiagramApp {
     changeColumnDisplayMode(mode) {
         const normalizedMode = mode === 'key-ref-only' ? 'key-ref-only' : 'all';
         stateManager.setState({ settings: { columnDisplayMode: normalizedMode } });
-        layoutEngine.setRenderSettings(stateManager.get('settings'));
-        this.rerenderWithCurrentPositions();
+        this.relayoutFromData(false);
         showToast(`Column mode: ${normalizedMode}`, 'info', 2000);
     }
 
@@ -1084,8 +1141,7 @@ class ERDiagramApp {
 
         stateManager.setState({ settings: { maxVisibleColumns: parsed } });
         this.elements.maxVisibleColumnsInput.value = parsed;
-        layoutEngine.setRenderSettings(stateManager.get('settings'));
-        this.rerenderWithCurrentPositions();
+        this.relayoutFromData(false);
         showToast(`Top visible columns: ${parsed}`, 'info', 2000);
     }
 
@@ -1135,7 +1191,7 @@ class ERDiagramApp {
         }
 
         this.persistYamlFromData();
-        this.rerenderWithCurrentPositions();
+        this.relayoutFromData(false);
         showToast(`Updated view settings for ${detail.tableName}`, 'success', 2000);
     }
 

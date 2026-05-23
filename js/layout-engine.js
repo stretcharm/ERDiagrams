@@ -1,7 +1,7 @@
 // Layout Engine for ER Diagram Viewer
 
-import { CONFIG, SPACING_MULTIPLIERS } from './config.js?v=20260523-2';
-import { rectanglesOverlap, distance } from './utils.js?v=20260523-2';
+import { CONFIG, SPACING_MULTIPLIERS } from './config.js?v=20260523-3';
+import { rectanglesOverlap, distance } from './utils.js?v=20260523-3';
 
 /**
  * Layout Engine class for calculating table positions
@@ -90,7 +90,7 @@ export class LayoutEngine {
      */
     estimateHeaderHeight(tableData) {
         let height = 52;
-        if (this.renderSettings.isDetailedView && tableData?.description) {
+        if (this.isTableDetailedForLayout(tableData) && tableData?.description) {
             height += 32;
         }
         return height;
@@ -107,7 +107,7 @@ export class LayoutEngine {
             return 0;
         }
 
-        if (!this.renderSettings.isDetailedView) {
+        if (!this.isTableDetailedForLayout(tableData)) {
             return columns.length * 30;
         }
 
@@ -146,6 +146,22 @@ export class LayoutEngine {
             : sourceColumns;
 
         return filtered.slice(0, maxVisibleColumns);
+    }
+
+    /**
+     * Resolve effective detail mode for a table using table view overrides.
+     * @param {Object} tableData - Table data
+     * @returns {boolean} True when detailed mode should be used
+     */
+    isTableDetailedForLayout(tableData) {
+        const detailMode = tableData?.view?.detail_mode || 'auto';
+        if (detailMode === 'simple') {
+            return false;
+        }
+        if (detailMode === 'detailed') {
+            return true;
+        }
+        return this.renderSettings.isDetailedView;
     }
 
     /**
@@ -546,7 +562,7 @@ export class LayoutEngine {
      */
     resolveCollisions(positions, tablesData) {
         const tableNames = Object.keys(positions);
-        const maxIterations = 100;
+        const maxIterations = 140;
         let iteration = 0;
 
         while (iteration < maxIterations) {
@@ -565,7 +581,7 @@ export class LayoutEngine {
 
                     if (this.checkCollision(pos1, dim1, pos2, dim2)) {
                         hasCollision = true;
-                        this.separateTables(pos1, dim1, pos2, dim2, positions[table1], positions[table2]);
+                        this.separateTables(table1, table2, pos1, dim1, pos2, dim2, positions[table1], positions[table2]);
                     }
                 }
             }
@@ -604,26 +620,51 @@ export class LayoutEngine {
      * @param {Object} out1 - Output position for table 1
      * @param {Object} out2 - Output position for table 2
      */
-    separateTables(pos1, dim1, pos2, dim2, out1, out2) {
+    separateTables(tableName1, tableName2, pos1, dim1, pos2, dim2, out1, out2) {
         const center1 = { x: pos1.x + dim1.width / 2, y: pos1.y + dim1.height / 2 };
         const center2 = { x: pos2.x + dim2.width / 2, y: pos2.y + dim2.height / 2 };
 
         const dx = center2.x - center1.x;
         const dy = center2.y - center1.y;
-        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-
         const multiplier = SPACING_MULTIPLIERS[this.spacing];
-        const minDist = ((dim1.width + dim2.width) / 2 + CONFIG.TABLE.PADDING * multiplier);
+        const gap = CONFIG.TABLE.PADDING * multiplier;
 
-        if (dist < minDist) {
-            const pushDist = (minDist - dist) / 2;
-            const pushX = (dx / dist) * pushDist;
-            const pushY = (dy / dist) * pushDist;
+        const left1 = pos1.x;
+        const right1 = pos1.x + dim1.width;
+        const top1 = pos1.y;
+        const bottom1 = pos1.y + dim1.height;
 
-            out1.x -= pushX;
-            out1.y -= pushY;
-            out2.x += pushX;
-            out2.y += pushY;
+        const left2 = pos2.x;
+        const right2 = pos2.x + dim2.width;
+        const top2 = pos2.y;
+        const bottom2 = pos2.y + dim2.height;
+
+        const overlapX = Math.min(right1 + gap, right2 + gap) - Math.max(left1 - gap, left2 - gap);
+        const overlapY = Math.min(bottom1 + gap, bottom2 + gap) - Math.max(top1 - gap, top2 - gap);
+
+        if (overlapX <= 0 || overlapY <= 0) {
+            return;
+        }
+
+        if (overlapX < overlapY) {
+            const push = overlapX / 2 + 1;
+            if (dx >= 0) {
+                out1.x -= push;
+                out2.x += push;
+            } else {
+                out1.x += push;
+                out2.x -= push;
+            }
+            return;
+        }
+
+        const push = overlapY / 2 + 1;
+        if (dy >= 0) {
+            out1.y -= push;
+            out2.y += push;
+        } else {
+            out1.y += push;
+            out2.y -= push;
         }
     }
 
@@ -674,11 +715,10 @@ export class LayoutEngine {
      */
     optimizeLayout(positions, tablesData, relationships, groups = null) {
         // In grouped mode, force-directed optimization can destroy readability.
-        // Use deterministic grouped recalculation plus collision resolution instead.
+        // Use a group-level force pass that keeps tables inside their groups.
         const tableNames = Object.keys(positions);
         if (groups && Object.keys(groups).length > 0) {
-            const grouped = this.calculateGroupedPositions(tableNames, tablesData, groups);
-            return this.resolveCollisions(grouped, tablesData);
+            return this.optimizeGroupedLayout(positions, tablesData, relationships, groups);
         }
 
         const original = JSON.parse(JSON.stringify(positions));
@@ -770,6 +810,209 @@ export class LayoutEngine {
         }
 
         return positions;
+    }
+
+    /**
+     * Optimize grouped layouts by moving whole groups using relationship forces.
+     * Internal table arrangement per group stays intact.
+     * @param {Object} positions - Current table positions
+     * @param {Object} tablesData - Table definitions
+     * @param {Array} relationships - Relationship array
+     * @param {Object} groups - Group definitions
+     * @returns {Object} Optimized positions
+     */
+    optimizeGroupedLayout(positions, tablesData, relationships, groups) {
+        const optimized = JSON.parse(JSON.stringify(positions));
+        const groupByTable = {};
+
+        Object.keys(groups).forEach(groupKey => {
+            const tables = groups[groupKey]?.tables || [];
+            tables.forEach(tableName => {
+                groupByTable[tableName] = groupKey;
+            });
+        });
+
+        Object.keys(optimized).forEach(tableName => {
+            if (!groupByTable[tableName]) {
+                groupByTable[tableName] = '_ungrouped';
+            }
+        });
+
+        const groupMembers = {};
+        Object.keys(groupByTable).forEach(tableName => {
+            const groupKey = groupByTable[tableName];
+            if (!groupMembers[groupKey]) {
+                groupMembers[groupKey] = [];
+            }
+            groupMembers[groupKey].push(tableName);
+        });
+
+        const makeGroupBox = (groupKey) => {
+            const members = groupMembers[groupKey] || [];
+            if (members.length === 0) {
+                return { x: 0, y: 0, width: 0, height: 0 };
+            }
+
+            let minX = Infinity;
+            let minY = Infinity;
+            let maxX = -Infinity;
+            let maxY = -Infinity;
+
+            members.forEach(tableName => {
+                const pos = optimized[tableName];
+                const dim = this.getTableDimensions(tableName, tablesData[tableName]);
+                minX = Math.min(minX, pos.x);
+                minY = Math.min(minY, pos.y);
+                maxX = Math.max(maxX, pos.x + dim.width);
+                maxY = Math.max(maxY, pos.y + dim.height);
+            });
+
+            const padding = 50;
+            return {
+                x: minX - padding,
+                y: minY - padding,
+                width: maxX - minX + padding * 2,
+                height: maxY - minY + padding * 2
+            };
+        };
+
+        const groupBoxes = {};
+        Object.keys(groupMembers).forEach(groupKey => {
+            groupBoxes[groupKey] = makeGroupBox(groupKey);
+        });
+
+        const groupEdges = {};
+        const addEdgeWeight = (a, b) => {
+            if (a === b) return;
+            const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+            groupEdges[key] = (groupEdges[key] || 0) + 1;
+        };
+
+        relationships.forEach(rel => {
+            const fromGroup = groupByTable[rel.from] || '_ungrouped';
+            const toGroup = groupByTable[rel.to] || '_ungrouped';
+            addEdgeWeight(fromGroup, toGroup);
+        });
+
+        const iterationCount = 36;
+        const groupKeys = Object.keys(groupBoxes);
+
+        for (let iter = 0; iter < iterationCount; iter++) {
+            const forces = {};
+            groupKeys.forEach(groupKey => {
+                forces[groupKey] = { x: 0, y: 0 };
+            });
+
+            // Attractive force for connected groups.
+            Object.keys(groupEdges).forEach(edgeKey => {
+                const [g1, g2] = edgeKey.split('|');
+                const weight = groupEdges[edgeKey];
+                const b1 = groupBoxes[g1];
+                const b2 = groupBoxes[g2];
+                if (!b1 || !b2) return;
+
+                const c1 = { x: b1.x + b1.width / 2, y: b1.y + b1.height / 2 };
+                const c2 = { x: b2.x + b2.width / 2, y: b2.y + b2.height / 2 };
+                const dx = c2.x - c1.x;
+                const dy = c2.y - c1.y;
+                const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+                const force = Math.min(40, Math.max(8, (dist / 180) * weight));
+
+                forces[g1].x += (dx / dist) * force;
+                forces[g1].y += (dy / dist) * force;
+                forces[g2].x -= (dx / dist) * force;
+                forces[g2].y -= (dy / dist) * force;
+            });
+
+            // Repel all groups from each other.
+            for (let i = 0; i < groupKeys.length; i++) {
+                for (let j = i + 1; j < groupKeys.length; j++) {
+                    const g1 = groupKeys[i];
+                    const g2 = groupKeys[j];
+                    const b1 = groupBoxes[g1];
+                    const b2 = groupBoxes[g2];
+
+                    const c1 = { x: b1.x + b1.width / 2, y: b1.y + b1.height / 2 };
+                    const c2 = { x: b2.x + b2.width / 2, y: b2.y + b2.height / 2 };
+                    const dx = c2.x - c1.x;
+                    const dy = c2.y - c1.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+
+                    const repel = 3000 / (dist * dist);
+                    forces[g1].x -= (dx / dist) * repel;
+                    forces[g1].y -= (dy / dist) * repel;
+                    forces[g2].x += (dx / dist) * repel;
+                    forces[g2].y += (dy / dist) * repel;
+                }
+            }
+
+            // Apply group movement as table deltas.
+            groupKeys.forEach(groupKey => {
+                const fx = Math.max(-18, Math.min(18, forces[groupKey].x * 0.24));
+                const fy = Math.max(-18, Math.min(18, forces[groupKey].y * 0.24));
+
+                if (Math.abs(fx) < 0.3 && Math.abs(fy) < 0.3) {
+                    return;
+                }
+
+                (groupMembers[groupKey] || []).forEach(tableName => {
+                    optimized[tableName].x = Math.max(40, optimized[tableName].x + fx);
+                    optimized[tableName].y = Math.max(40, optimized[tableName].y + fy);
+                });
+
+                groupBoxes[groupKey] = makeGroupBox(groupKey);
+            });
+
+            // Resolve group overlap after movement.
+            const minGroupGap = 36;
+            for (let i = 0; i < groupKeys.length; i++) {
+                for (let j = i + 1; j < groupKeys.length; j++) {
+                    const g1 = groupKeys[i];
+                    const g2 = groupKeys[j];
+                    const b1 = groupBoxes[g1];
+                    const b2 = groupBoxes[g2];
+
+                    const overlapX = Math.min(b1.x + b1.width + minGroupGap, b2.x + b2.width + minGroupGap) - Math.max(b1.x - minGroupGap, b2.x - minGroupGap);
+                    const overlapY = Math.min(b1.y + b1.height + minGroupGap, b2.y + b2.height + minGroupGap) - Math.max(b1.y - minGroupGap, b2.y - minGroupGap);
+
+                    if (overlapX <= 0 || overlapY <= 0) continue;
+
+                    const c1x = b1.x + b1.width / 2;
+                    const c1y = b1.y + b1.height / 2;
+                    const c2x = b2.x + b2.width / 2;
+                    const c2y = b2.y + b2.height / 2;
+
+                    let shiftX = 0;
+                    let shiftY = 0;
+
+                    if (overlapX < overlapY) {
+                        shiftX = overlapX / 2 + 2;
+                        if (c1x <= c2x) {
+                            shiftX = -shiftX;
+                        }
+                    } else {
+                        shiftY = overlapY / 2 + 2;
+                        if (c1y <= c2y) {
+                            shiftY = -shiftY;
+                        }
+                    }
+
+                    (groupMembers[g1] || []).forEach(tableName => {
+                        optimized[tableName].x = Math.max(40, optimized[tableName].x + shiftX);
+                        optimized[tableName].y = Math.max(40, optimized[tableName].y + shiftY);
+                    });
+                    (groupMembers[g2] || []).forEach(tableName => {
+                        optimized[tableName].x = Math.max(40, optimized[tableName].x - shiftX);
+                        optimized[tableName].y = Math.max(40, optimized[tableName].y - shiftY);
+                    });
+
+                    groupBoxes[g1] = makeGroupBox(g1);
+                    groupBoxes[g2] = makeGroupBox(g2);
+                }
+            }
+        }
+
+        return this.resolveCollisions(optimized, tablesData);
     }
 }
 

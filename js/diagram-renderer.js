@@ -1,8 +1,8 @@
 // Diagram Renderer for ER Diagram Viewer
 
-import { CONFIG } from './config.js?v=20260523-2';
-import { createSVGElement, escapeHtml } from './utils.js?v=20260523-2';
-import { layoutEngine } from './layout-engine.js?v=20260523-2';
+import { CONFIG } from './config.js?v=20260523-3';
+import { createSVGElement, escapeHtml } from './utils.js?v=20260523-3';
+import { layoutEngine } from './layout-engine.js?v=20260523-3';
 
 /**
  * Diagram Renderer class for creating and managing visual elements
@@ -20,6 +20,7 @@ export class DiagramRenderer {
             columnDisplayMode: 'all',
             maxVisibleColumns: 10
         };
+        this.connectorEgressGap = 14;
     }
 
     /**
@@ -180,13 +181,21 @@ export class DiagramRenderer {
         const tableView = tableData.view || {};
         const mode = tableView.column_mode || this.renderSettings.columnDisplayMode;
         const parsedLimit = Number.parseInt(tableView.max_visible_columns, 10);
+        const detailMode = tableView.detail_mode || 'auto';
         const maxVisibleColumns = Number.isFinite(parsedLimit) && parsedLimit > 0
             ? parsedLimit
             : this.renderSettings.maxVisibleColumns;
+        const effectiveDetailed = detailMode === 'simple'
+            ? false
+            : detailMode === 'detailed'
+                ? true
+                : this.renderSettings.isDetailedView;
 
         return {
             columnMode: mode === 'key-ref-only' ? 'key-ref-only' : 'all',
             maxVisibleColumns,
+            isDetailedView: effectiveDetailed,
+            detailMode,
             modeOverride: tableView.column_mode || null,
             maxVisibleOverride: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : null
         };
@@ -322,11 +331,14 @@ export class DiagramRenderer {
         const title = document.createElement('div');
         title.className = 'group-title';
         title.textContent = groupData.name;
-        title.style.backgroundColor = groupData.color || 'var(--group-border)';
+    const titleColor = groupData.color || 'var(--group-border)';
+    title.style.backgroundColor = titleColor;
+    title.style.color = this.getContrastingTextColor(titleColor);
 
         const dragHandle = document.createElement('div');
         dragHandle.className = 'group-drag-handle';
         dragHandle.textContent = '⋮⋮';
+        dragHandle.style.color = title.style.color;
         title.appendChild(dragHandle);
 
         group.appendChild(title);
@@ -347,7 +359,7 @@ export class DiagramRenderer {
 
         const table = document.createElement('div');
         table.className = 'table';
-        if (!this.isDetailedView) {
+        if (!viewSettings.isDetailedView) {
             table.classList.add('simple-view');
         }
         table.style.left = `${position.x}px`;
@@ -373,8 +385,8 @@ export class DiagramRenderer {
         modeBtn.className = 'table-control-btn table-column-mode-btn';
         modeBtn.type = 'button';
         modeBtn.textContent = viewSettings.modeOverride
-            ? (viewSettings.columnMode === 'key-ref-only' ? 'Cols: Key' : 'Cols: All')
-            : 'Cols: Auto';
+            ? (viewSettings.columnMode === 'key-ref-only' ? '🔑' : '◉')
+            : '⊚';
         modeBtn.title = 'Cycle column mode: auto, all, key/ref only';
         modeBtn.setAttribute('aria-label', `Cycle column mode for ${tableName}`);
         modeBtn.onclick = (e) => {
@@ -394,8 +406,8 @@ export class DiagramRenderer {
         limitBtn.className = 'table-control-btn table-column-limit-btn';
         limitBtn.type = 'button';
         limitBtn.textContent = viewSettings.maxVisibleOverride
-            ? `Top: ${viewSettings.maxVisibleColumns}`
-            : 'Top: Auto';
+            ? `${viewSettings.maxVisibleColumns}`
+            : '#';
         limitBtn.title = 'Set per-table top visible column count (scroll for more)';
         limitBtn.setAttribute('aria-label', `Set max visible columns for ${tableName}`);
         limitBtn.onclick = (e) => {
@@ -448,7 +460,9 @@ export class DiagramRenderer {
         // View toggle button
         const toggleBtn = document.createElement('button');
         toggleBtn.className = 'table-view-toggle';
+        toggleBtn.textContent = '◧';
         toggleBtn.setAttribute('aria-label', 'Toggle detailed view');
+        toggleBtn.title = 'Toggle detailed/simple table rows';
         toggleBtn.onclick = (e) => {
             e.stopPropagation();
             table.classList.toggle('simple-view');
@@ -522,15 +536,11 @@ export class DiagramRenderer {
      * @param {Object} hintInfo - Hint data
      */
     appendColumnVisibilityHint(table, hintInfo) {
-        const { mode, hiddenByModeCount, maxVisibleColumns, visibleCount } = hintInfo;
+        const { mode, hiddenByModeCount } = hintInfo;
         const hintParts = [];
 
         if (mode === 'key-ref-only' && hiddenByModeCount > 0) {
             hintParts.push(`${hiddenByModeCount} non-key columns hidden`);
-        }
-
-        if (visibleCount > maxVisibleColumns) {
-            hintParts.push(`showing top ${maxVisibleColumns} with scroll`);
         }
 
         if (hintParts.length === 0) return;
@@ -646,19 +656,36 @@ export class DiagramRenderer {
             fromRect, toRect, fromField, toField
         );
 
+        const direction = points.from.x <= points.to.x ? 1 : -1;
+        const fromOuter = {
+            x: points.from.x + direction * this.connectorEgressGap,
+            y: points.from.y
+        };
+        const toOuter = {
+            x: points.to.x - direction * this.connectorEgressGap,
+            y: points.to.y
+        };
+
         // Create path based on style
         let pathData;
         switch (lineStyle) {
             case 'straight':
-                pathData = `M ${points.from.x} ${points.from.y} L ${points.to.x} ${points.to.y}`;
+                pathData = this.createPolylinePath([points.from, fromOuter, toOuter, points.to]);
                 break;
             case 'orthogonal':
             case 'orthogonal-sharp':
-                pathData = this.createOrthogonalPath(points.from, points.to, lineStyle === 'orthogonal', fromEl, toEl);
+                pathData = this.createOrthogonalPath(
+                    fromOuter,
+                    toOuter,
+                    lineStyle === 'orthogonal',
+                    fromEl,
+                    toEl,
+                    [points.from, points.to]
+                );
                 break;
             case 'curved':
             default:
-                pathData = this.createCurvedPath(points.from, points.to);
+                pathData = this.createCurvedPath(points.from, points.to, fromOuter, toOuter);
                 break;
         }
 
@@ -699,39 +726,9 @@ export class DiagramRenderer {
      * @param {DOMRect} fromTableRect - Source table bounding rect
      * @param {DOMRect} toTableRect - Target table bounding rect
      * @param {HTMLElement|null} fromField - Source field element
-     * @param {HTMLElement|null} toField - Target field element
-     * @param {DOMRect} canvasRect - Canvas bounding rect
+    * @param {HTMLElement|null} toField - Target field element
      * @returns {Object} Connection points {from, to}
      */
-    calculateFieldConnectionPoints(fromTableRect, toTableRect, fromField, toField, canvasRect) {
-        const fromFieldY = this.getFieldCenterY(fromField, fromTableRect);
-        const toFieldY = this.getFieldCenterY(toField, toTableRect);
-
-        // Table edges in canvas coordinates
-        const fromLeft = fromTableRect.x;
-        const fromRight = fromLeft + fromTableRect.width;
-        const toLeft = toTableRect.x;
-        const toRight = toLeft + toTableRect.width;
-
-        // Determine which side to connect from (left or right edge of each table)
-        const fromCenterX = fromLeft + fromTableRect.width / 2;
-        const toCenterX = toLeft + toTableRect.width / 2;
-
-        let fromPoint, toPoint;
-
-        if (fromCenterX < toCenterX) {
-            // From table is to the left -> connect right edge to left edge
-            fromPoint = { x: fromRight, y: fromFieldY };
-            toPoint = { x: toLeft, y: toFieldY };
-        } else {
-            // From table is to the right -> connect left edge to right edge
-            fromPoint = { x: fromLeft, y: fromFieldY };
-            toPoint = { x: toRight, y: toFieldY };
-        }
-
-        return { from: fromPoint, to: toPoint };
-    }
-
     /**
      * Return an element rectangle in canvas-local coordinates.
      * @param {HTMLElement} element - Element to measure
@@ -799,16 +796,18 @@ export class DiagramRenderer {
      * @param {Object} to - End point
      * @returns {string} SVG path data
      */
-    createCurvedPath(from, to) {
+    createCurvedPath(from, to, fromOuter = from, toOuter = to) {
+        const start = fromOuter || from;
+        const end = toOuter || to;
         const dx = to.x - from.x;
         const absDx = Math.abs(dx);
         const direction = dx >= 0 ? 1 : -1;
         const curve = Math.max(30, Math.min(180, absDx * 0.45));
 
-        const c1x = from.x + direction * curve;
-        const c2x = to.x - direction * curve;
+        const c1x = start.x + direction * curve;
+        const c2x = end.x - direction * curve;
 
-        return `M ${from.x} ${from.y} C ${c1x} ${from.y}, ${c2x} ${to.y}, ${to.x} ${to.y}`;
+        return `M ${from.x} ${from.y} L ${start.x} ${start.y} C ${c1x} ${start.y}, ${c2x} ${end.y}, ${end.x} ${end.y} L ${to.x} ${to.y}`;
     }
 
     /**
@@ -818,26 +817,29 @@ export class DiagramRenderer {
      * @param {boolean} rounded - Use rounded corners
      * @returns {string} SVG path data
      */
-    createOrthogonalPath(from, to, rounded = true, fromEl = null, toEl = null, canvasRect = null) {
-        const obstacles = this.getRoutingObstacles(fromEl, toEl, canvasRect);
+    createOrthogonalPath(from, to, rounded = true, fromEl = null, toEl = null, endpointAnchors = null) {
+        const obstacles = this.getRoutingObstacles(fromEl, toEl);
         const softObstacles = this.getRoutingSoftObstacles(fromEl, toEl);
         const points = this.findObstacleAwareOrthogonalRoute(from, to, obstacles, softObstacles);
+        const withAnchors = endpointAnchors && endpointAnchors.length === 2
+            ? [endpointAnchors[0], ...points, endpointAnchors[1]]
+            : points;
+        const normalizedPoints = this.normalizeOrthogonalPoints(withAnchors);
 
         if (rounded) {
-            return this.createRoundedOrthogonalPath(points, 9);
+            return this.createRoundedOrthogonalPath(normalizedPoints, 9);
         }
 
-        return this.createPolylinePath(points);
+        return this.createPolylinePath(normalizedPoints);
     }
 
     /**
      * Build strict routing obstacles from rendered tables, excluding source/target.
      * @param {HTMLElement|null} fromEl - Source table element
-     * @param {HTMLElement|null} toEl - Target table element
-     * @param {DOMRect|null} canvasRect - Canvas rect for coordinate conversion
+    * @param {HTMLElement|null} toEl - Target table element
      * @returns {Array} Obstacle rectangles
      */
-    getRoutingObstacles(fromEl, toEl, canvasRect) {
+    getRoutingObstacles(fromEl, toEl) {
         const inflate = 8;
         const obstacles = [];
 
@@ -1478,6 +1480,29 @@ export class DiagramRenderer {
             path.style.opacity = '1';
             path.setAttribute('stroke-width', '2');
         });
+    }
+
+    /**
+     * Choose readable text color for arbitrary group title backgrounds.
+     * @param {string} color - CSS color string
+     * @returns {string} Readable text color
+     */
+    getContrastingTextColor(color) {
+        if (!color) {
+            return '#ffffff';
+        }
+
+        const hex = color.trim().replace('#', '');
+        if (!/^[0-9a-fA-F]{6}$/.test(hex)) {
+            return '#ffffff';
+        }
+
+        const r = Number.parseInt(hex.slice(0, 2), 16);
+        const g = Number.parseInt(hex.slice(2, 4), 16);
+        const b = Number.parseInt(hex.slice(4, 6), 16);
+        const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+        return luminance > 0.58 ? '#0d1f2d' : '#f8fbff';
     }
 }
 
