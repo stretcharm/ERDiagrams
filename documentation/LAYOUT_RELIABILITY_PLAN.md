@@ -29,6 +29,15 @@ Completed in code:
 - Added durable persistence of per-table overrides back into YAML.
 - Added renderer-side setting normalization for robust behavior with old saved preferences.
 - Fixed duplicate key/ref icon rendering by removing duplicated icon text source.
+- Fixed drag cursor offset by switching to world-coordinate drag math that accounts for zoom and pan.
+- Fixed reset behavior by unifying zoom/pan transform state and canvas transform application.
+- Added default fit-and-center after YAML load so initial view is reliably centered.
+- Improved fit-to-screen to compute both zoom and pan from diagram bounds (not zoom only).
+- Added explicit panning gestures:
+  - drag on background
+  - hold Space + drag (hand-tool style)
+  - middle mouse drag
+- Improved orthogonal rounded and curved connector path generation for more consistent edge direction.
 
 New durable YAML shape for per-table view settings:
 
@@ -54,6 +63,11 @@ Status mapping to requested enhancements:
 - Per-table configurable behavior: Implemented
 - Durable values in YAML: Implemented
 - Duplicate key icons: Implemented
+- Dragging offset from cursor: Implemented fix
+- Reset view not working: Implemented fix
+- Default view centering/fit: Implemented fix
+- Panning support: Implemented
+- Orthogonal/curved path inconsistencies: Improved (ongoing tuning)
 
 ---
 

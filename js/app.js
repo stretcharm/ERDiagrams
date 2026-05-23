@@ -26,6 +26,7 @@ class ERDiagramApp {
         this.dragElement = null;
         this.dragOffset = { x: 0, y: 0 };
         this.isPanning = false;
+        this.spaceKeyDown = false;
         this.panStart = { x: 0, y: 0 };
         this.currentTransform = { x: 0, y: 0 };
 
@@ -190,8 +191,9 @@ class ERDiagramApp {
             this.applyTableViewSettingChange(event.detail);
         });
 
-        // Keyboard shortcuts
+        // Keyboard shortcuts and pan modifier key state
         document.addEventListener('keydown', (e) => this.handleKeyboard(e));
+        document.addEventListener('keyup', (e) => this.handleKeyboard(e));
 
         // Mouse events for panning
         this.elements.viewport.addEventListener('mousedown', (e) => this.startPan(e));
@@ -259,6 +261,11 @@ class ERDiagramApp {
 
         layoutEngine.setSpacing(savedSettings.spacing);
         layoutEngine.setLayoutType(savedSettings.layout);
+
+        const savedZoom = stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM;
+        const savedPan = stateManager.get('pan') || { x: 0, y: 0 };
+        this.currentTransform = { ...savedPan };
+        this.applyCanvasTransform(savedZoom, savedPan);
     }
 
     /**
@@ -399,6 +406,9 @@ class ERDiagramApp {
             const relCount = diagramRenderer.relationships.length;
             showToast(`Loaded ${tableCount} tables and ${relCount} relationships`, 'success');
             this.setEditorStatus('success', `${tableCount} tables, ${relCount} relationships`);
+
+            // Ensure default view is centered and fitted after load.
+            setTimeout(() => this.fitToScreen(false), 150);
 
         } catch (error) {
             console.error('Error loading YAML:', error);
@@ -705,12 +715,18 @@ class ERDiagramApp {
                 this.isDragging = true;
                 this.dragElement = table;
 
-                const rect = table.getBoundingClientRect();
                 const canvasRect = this.elements.canvas.getBoundingClientRect();
+                const zoom = stateManager.get('zoom');
+                const pan = stateManager.get('pan') || { x: 0, y: 0 };
+                const tableLeft = parseInt(table.style.left, 10) || 0;
+                const tableTop = parseInt(table.style.top, 10) || 0;
+
+                const worldMouseX = (e.clientX - canvasRect.left - pan.x) / zoom;
+                const worldMouseY = (e.clientY - canvasRect.top - pan.y) / zoom;
 
                 this.dragOffset = {
-                    x: e.clientX - rect.left,
-                    y: e.clientY - rect.top
+                    x: worldMouseX - tableLeft,
+                    y: worldMouseY - tableTop
                 };
 
                 table.classList.add('dragging');
@@ -729,9 +745,13 @@ class ERDiagramApp {
 
             const canvasRect = this.elements.canvas.getBoundingClientRect();
             const zoom = stateManager.get('zoom');
+            const pan = stateManager.get('pan') || { x: 0, y: 0 };
 
-            const x = (e.clientX - canvasRect.left) / zoom - this.dragOffset.x;
-            const y = (e.clientY - canvasRect.top) / zoom - this.dragOffset.y;
+            const worldMouseX = (e.clientX - canvasRect.left - pan.x) / zoom;
+            const worldMouseY = (e.clientY - canvasRect.top - pan.y) / zoom;
+
+            const x = worldMouseX - this.dragOffset.x;
+            const y = worldMouseY - this.dragOffset.y;
 
             this.dragElement.style.left = Math.max(0, x) + 'px';
             this.dragElement.style.top = Math.max(0, y) + 'px';
@@ -1017,15 +1037,14 @@ class ERDiagramApp {
      * Set zoom level
      */
     setZoom(zoom) {
-        stateManager.setState({ zoom });
-        const transform = stateManager.get('pan');
-        this.elements.canvas.style.transform = `scale(${zoom}) translate(${transform.x}px, ${transform.y}px)`;
+        const pan = stateManager.get('pan') || { x: 0, y: 0 };
+        this.setViewTransform(zoom, pan);
     }
 
     /**
      * Fit diagram to screen
      */
-    fitToScreen() {
+    fitToScreen(showNotification = true) {
         const tables = this.elements.canvas.querySelectorAll('.table');
         if (tables.length === 0) return;
 
@@ -1043,29 +1062,54 @@ class ERDiagramApp {
             maxY = Math.max(maxY, y + height);
         });
 
-        const contentWidth = maxX - minX;
-        const contentHeight = maxY - minY;
+        const contentWidth = Math.max(maxX - minX, 1);
+        const contentHeight = Math.max(maxY - minY, 1);
         const viewportWidth = this.elements.viewport.offsetWidth;
         const viewportHeight = this.elements.viewport.offsetHeight;
 
-        const zoomX = viewportWidth / contentWidth;
-        const zoomY = viewportHeight / contentHeight;
-        const newZoom = Math.min(zoomX, zoomY, 1) * 0.9;
+        const margin = 80;
+        const zoomX = (viewportWidth - margin * 2) / contentWidth;
+        const zoomY = (viewportHeight - margin * 2) / contentHeight;
+        const newZoom = Math.max(CONFIG.CANVAS.MIN_ZOOM, Math.min(zoomX, zoomY, 1));
 
-        this.setZoom(newZoom);
-        showToast('Fitted to screen', 'info', 2000);
+        const panX = (viewportWidth - contentWidth * newZoom) / 2 - minX * newZoom;
+        const panY = (viewportHeight - contentHeight * newZoom) / 2 - minY * newZoom;
+
+        this.setViewTransform(newZoom, { x: panX, y: panY });
+        if (showNotification) {
+            showToast('Fitted to screen', 'info', 2000);
+        }
     }
 
     /**
      * Reset view
      */
     resetView() {
-        stateManager.setState({
-            zoom: CONFIG.CANVAS.DEFAULT_ZOOM,
-            pan: { x: 0, y: 0 }
-        });
-        this.elements.canvas.style.transform = 'scale(1) translate(0px, 0px)';
+        this.setViewTransform(CONFIG.CANVAS.DEFAULT_ZOOM, { x: 0, y: 0 });
         showToast('View reset', 'info', 2000);
+    }
+
+    /**
+     * Apply a consistent canvas transform where pan is in screen pixels.
+     * @param {number} zoom - Zoom factor
+     * @param {Object} pan - Pan offset in pixels
+     */
+    applyCanvasTransform(zoom, pan) {
+        this.elements.canvas.style.transform = `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
+    }
+
+    /**
+     * Update zoom and pan together and keep state/current transform synchronized.
+     * @param {number} zoom - Zoom factor
+     * @param {Object} pan - Pan offset in pixels
+     */
+    setViewTransform(zoom, pan) {
+        this.currentTransform = { ...pan };
+        stateManager.setState({
+            zoom,
+            pan: { ...pan }
+        });
+        this.applyCanvasTransform(zoom, pan);
     }
 
     /**
@@ -1099,11 +1143,25 @@ class ERDiagramApp {
      * Start panning
      */
     startPan(e) {
-        if (e.target === this.elements.viewport || e.target.id === 'connections') {
-            this.isPanning = true;
-            this.panStart = { x: e.clientX, y: e.clientY };
-            this.elements.viewport.classList.add('panning');
+        const isMiddleClick = e.button === 1;
+        const isPanModifier = this.spaceKeyDown;
+        const isBackgroundTarget =
+            e.target === this.elements.viewport ||
+            e.target === this.elements.canvas ||
+            e.target.id === 'connections' ||
+            !!e.target.closest('#connections');
+
+        if (!isMiddleClick && !isPanModifier && !isBackgroundTarget) {
+            return;
         }
+
+        if (isMiddleClick || isPanModifier) {
+            e.preventDefault();
+        }
+
+        this.isPanning = true;
+        this.panStart = { x: e.clientX, y: e.clientY };
+        this.elements.viewport.classList.add('panning');
     }
 
     /**
@@ -1113,14 +1171,13 @@ class ERDiagramApp {
         if (!this.isPanning || this.isDragging) return;
 
         const zoom = stateManager.get('zoom');
-        const deltaX = (e.clientX - this.panStart.x) / zoom;
-        const deltaY = (e.clientY - this.panStart.y) / zoom;
+        const deltaX = e.clientX - this.panStart.x;
+        const deltaY = e.clientY - this.panStart.y;
 
         this.currentTransform.x += deltaX;
         this.currentTransform.y += deltaY;
 
-        this.elements.canvas.style.transform =
-            `scale(${zoom}) translate(${this.currentTransform.x}px, ${this.currentTransform.y}px)`;
+        this.applyCanvasTransform(zoom, this.currentTransform);
 
         this.panStart = { x: e.clientX, y: e.clientY };
     }
@@ -1140,6 +1197,16 @@ class ERDiagramApp {
      * Handle keyboard shortcuts
      */
     handleKeyboard(e) {
+        if (e.type === 'keydown' && e.code === 'Space') {
+            this.spaceKeyDown = true;
+            return;
+        }
+
+        if (e.type === 'keyup' && e.code === 'Space') {
+            this.spaceKeyDown = false;
+            return;
+        }
+
         // Don't handle shortcuts when typing in input fields
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
 

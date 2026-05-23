@@ -748,10 +748,14 @@ export class DiagramRenderer {
      */
     createCurvedPath(from, to) {
         const dx = to.x - from.x;
-        const dy = to.y - from.y;
-        const curve = Math.min(100, Math.abs(dx) / 2, Math.abs(dy) / 2);
+        const absDx = Math.abs(dx);
+        const direction = dx >= 0 ? 1 : -1;
+        const curve = Math.max(30, Math.min(180, absDx * 0.45));
 
-        return `M ${from.x} ${from.y} C ${from.x + curve} ${from.y}, ${to.x - curve} ${to.y}, ${to.x} ${to.y}`;
+        const c1x = from.x + direction * curve;
+        const c2x = to.x - direction * curve;
+
+        return `M ${from.x} ${from.y} C ${c1x} ${from.y}, ${c2x} ${to.y}, ${to.x} ${to.y}`;
     }
 
     /**
@@ -763,17 +767,26 @@ export class DiagramRenderer {
      */
     createOrthogonalPath(from, to, rounded = true) {
         const midX = (from.x + to.x) / 2;
-        const midY = (from.y + to.y) / 2;
+        const startToMid = Math.abs(midX - from.x);
+        const midToEnd = Math.abs(to.x - midX);
+        const verticalRun = Math.abs(to.y - from.y);
 
-        if (rounded) {
-            const radius = 10;
-            if (Math.abs(from.y - to.y) < radius * 2) {
-                return `M ${from.x} ${from.y} L ${to.x} ${to.y}`;
-            }
-            return `M ${from.x} ${from.y} L ${from.x} ${midY - radius} Q ${from.x} ${midY} ${from.x + radius} ${midY} L ${to.x - radius} ${midY} Q ${to.x} ${midY} ${to.x} ${midY + radius} L ${to.x} ${to.y}`;
-        } else {
+        if (!rounded) {
+            const midY = (from.y + to.y) / 2;
             return `M ${from.x} ${from.y} L ${from.x} ${midY} L ${to.x} ${midY} L ${to.x} ${to.y}`;
         }
+
+        const radius = Math.min(10, startToMid / 2, midToEnd / 2, verticalRun / 2);
+        if (!Number.isFinite(radius) || radius < 1) {
+            const midY = (from.y + to.y) / 2;
+            return `M ${from.x} ${from.y} L ${from.x} ${midY} L ${to.x} ${midY} L ${to.x} ${to.y}`;
+        }
+
+        const dirX1 = Math.sign(midX - from.x) || 1;
+        const dirX2 = Math.sign(to.x - midX) || 1;
+        const dirY = Math.sign(to.y - from.y) || 1;
+
+        return `M ${from.x} ${from.y} L ${midX - dirX1 * radius} ${from.y} Q ${midX} ${from.y} ${midX} ${from.y + dirY * radius} L ${midX} ${to.y - dirY * radius} Q ${midX} ${to.y} ${midX + dirX2 * radius} ${to.y} L ${to.x} ${to.y}`;
     }
 
     /**
