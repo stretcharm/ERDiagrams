@@ -27,99 +27,53 @@
         <h1>ER Diagram Viewer</h1>
 
         <div class="controls">
-            <!-- File Controls -->
             <div class="control-group">
-                <button id="loadYamlBtn" class="btn" aria-label="Load YAML data">
-                    📁 Load YAML
-                </button>
-                <button id="importSQLBtn" class="btn" aria-label="Import SQL DDL">
-                    🗄️ Import SQL
-                </button>
-                <button id="sampleBtn" class="btn btn-secondary" aria-label="Load sample data">
-                    📋 Sample
+                <button id="settingsBtn" class="btn btn-secondary" aria-label="Open settings">
+                    ⚙️ Settings
                 </button>
             </div>
+            <div class="control-group menu-wrapper">
+                <button id="menuBtn" class="btn btn-secondary" aria-label="Open actions menu" aria-expanded="false" aria-controls="actionsMenu">
+                    ☰ Menu
+                </button>
+                <div id="actionsMenu" class="actions-menu" role="menu" aria-label="Actions menu">
+                    <div class="actions-menu-section">
+                        <div class="actions-menu-title">Data</div>
+                        <button id="loadYamlBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Load YAML data" role="menuitem">📁 Load YAML</button>
+                        <button id="importSQLBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Import SQL DDL" role="menuitem">🗄️ Import SQL</button>
+                        <button id="sampleBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Load sample data" role="menuitem">📋 Sample</button>
+                        <button id="toggleEditorBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Toggle YAML editor panel" role="menuitem">📝 Toggle Editor</button>
+                    </div>
 
-            <!-- Theme Selection -->
-            <div class="control-group">
-                <label for="themeSelect">Theme:</label>
-                <select id="themeSelect" aria-label="Select theme">
-                    <option value="dark">Dark</option>
-                    <option value="light">Light</option>
-                    <option value="forest">Forest</option>
-                    <option value="ocean">Ocean</option>
-                    <option value="sunset">Sunset</option>
-                </select>
-            </div>
+                    <div class="actions-menu-section">
+                        <div class="actions-menu-title">Layout</div>
+                        <div class="actions-menu-row">
+                            <label for="layoutSelect">Layout:</label>
+                            <select id="layoutSelect" aria-label="Select layout type">
+                                <option value="grid">Grid</option>
+                                <option value="circular">Circular</option>
+                                <option value="hierarchical">Hierarchical</option>
+                            </select>
+                        </div>
+                        <div class="actions-menu-row">
+                            <label for="spacingSelect">Spacing:</label>
+                            <select id="spacingSelect" aria-label="Select spacing">
+                                <option value="compact">Compact</option>
+                                <option value="normal" selected>Normal</option>
+                                <option value="wide">Wide</option>
+                            </select>
+                        </div>
+                        <button id="optimizeBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Optimize layout" role="menuitem">⚡ Optimize</button>
+                        <button id="resetBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Reset view" role="menuitem">🔄 Reset</button>
+                    </div>
 
-            <!-- View Controls -->
-            <div class="control-group">
-                <label for="lineStyleSelect">Lines:</label>
-                <select id="lineStyleSelect" aria-label="Select line style">
-                    <option value="curved">Curved</option>
-                    <option value="orthogonal">Orthogonal (Round)</option>
-                    <option value="orthogonal-sharp">Orthogonal (Sharp)</option>
-                    <option value="straight">Straight</option>
-                </select>
-                <button id="viewBtn" class="btn btn-small" aria-label="Toggle view mode">
-                    View: Detailed
-                </button>
-                <button id="panHelpBtn" class="btn btn-small btn-secondary" aria-label="Show pan controls help" title="Show pan controls">
-                    Pan?
-                </button>
-            </div>
-
-            <!-- Layout Controls -->
-            <div class="control-group">
-                <label for="layoutSelect">Layout:</label>
-                <select id="layoutSelect" aria-label="Select layout type">
-                    <option value="grid">Grid</option>
-                    <option value="circular">Circular</option>
-                    <option value="hierarchical">Hierarchical</option>
-                </select>
-                <label for="spacingSelect">Spacing:</label>
-                <select id="spacingSelect" aria-label="Select spacing">
-                    <option value="compact">Compact</option>
-                    <option value="normal" selected>Normal</option>
-                    <option value="wide">Wide</option>
-                </select>
-            </div>
-
-            <!-- Column Visibility Controls -->
-            <div class="control-group">
-                <label for="columnDisplayModeSelect">Columns:</label>
-                <select id="columnDisplayModeSelect" aria-label="Select column visibility mode">
-                    <option value="all">All</option>
-                    <option value="key-ref-only">Key/Ref Only</option>
-                </select>
-                <label for="maxVisibleColumnsInput">Top:</label>
-                <input id="maxVisibleColumnsInput" type="number" min="1" max="200" value="10" aria-label="Set maximum visible columns before scrolling">
-            </div>
-
-            <!-- Action Buttons -->
-            <div class="control-group">
-                <button id="optimizeBtn" class="btn btn-secondary" aria-label="Optimize layout">
-                    ⚡ Optimize
-                </button>
-                <button id="resetBtn" class="btn btn-secondary" aria-label="Reset view">
-                    🔄 Reset
-                </button>
-            </div>
-
-            <!-- Export Controls -->
-            <div class="control-group">
-                <button id="exportPNGBtn" class="btn btn-secondary" aria-label="Export as PNG">
-                    🖼️ PNG
-                </button>
-                <button id="exportSVGBtn" class="btn btn-secondary" aria-label="Export as SVG">
-                    📐 SVG
-                </button>
-                <button id="exportSQLBtn" class="btn btn-secondary" aria-label="Export as SQL">
-                    💾 SQL
-                </button>
-                <button id="toggleEditorBtn" class="btn btn-secondary" aria-label="Toggle YAML editor panel">
-                    📝 Editor
-                </button>
+                    <div class="actions-menu-section">
+                        <div class="actions-menu-title">Export</div>
+                        <button id="exportPNGBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as PNG" role="menuitem">🖼️ PNG</button>
+                        <button id="exportSVGBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as SVG" role="menuitem">📐 SVG</button>
+                        <button id="exportSQLBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as SQL" role="menuitem">💾 SQL</button>
+                    </div>
+                </div>
             </div>
         </div>
     </header>
@@ -203,7 +157,7 @@
             </div>
             <div class="shortcut-item">
                 <span>Pan</span>
-                <span class="shortcut-key">Drag / Space</span>
+                <span class="shortcut-key">Drag / Space+Drag / Middle</span>
             </div>
             <div class="shortcut-item">
                 <span>Toggle Editor</span>
@@ -286,6 +240,54 @@ CREATE TABLE posts (
             <div style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end;">
                 <button id="cancelSQLBtn" class="btn btn-secondary">Cancel</button>
                 <button id="loadSQLBtn" class="btn">Import & Generate Diagram</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settingsModal" class="modal" role="dialog" aria-labelledby="settingsModalTitle" aria-modal="true">
+        <div class="modal-content">
+            <span class="close-btn" onclick="document.getElementById('settingsModal').style.display='none'" aria-label="Close modal">&times;</span>
+            <h3 id="settingsModalTitle">Settings</h3>
+
+            <div class="settings-stack">
+                <div class="control-group">
+                    <label for="themeSelect">Theme:</label>
+                    <select id="themeSelect" aria-label="Select theme">
+                        <option value="dark">Dark</option>
+                        <option value="light">Light</option>
+                        <option value="forest">Forest</option>
+                        <option value="ocean">Ocean</option>
+                        <option value="sunset">Sunset</option>
+                    </select>
+                </div>
+
+                <div class="control-group">
+                    <label for="lineStyleSelect">Lines:</label>
+                    <select id="lineStyleSelect" aria-label="Select line style">
+                        <option value="curved">Curved</option>
+                        <option value="orthogonal">Orthogonal (Round)</option>
+                        <option value="orthogonal-sharp">Orthogonal (Sharp)</option>
+                        <option value="straight">Straight</option>
+                    </select>
+                    <button id="viewBtn" class="btn btn-small" aria-label="Toggle view mode">
+                        View: Detailed
+                    </button>
+                </div>
+
+                <div class="control-group">
+                    <label for="columnDisplayModeSelect">Columns:</label>
+                    <select id="columnDisplayModeSelect" aria-label="Select column visibility mode">
+                        <option value="all">All</option>
+                        <option value="key-ref-only">Key/Ref Only</option>
+                    </select>
+                    <label for="maxVisibleColumnsInput">Top:</label>
+                    <input id="maxVisibleColumnsInput" type="number" min="1" max="200" value="10" aria-label="Set maximum visible columns before scrolling">
+                </div>
+            </div>
+
+            <div style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end;">
+                <button id="closeSettingsBtn" class="btn btn-secondary">Close</button>
             </div>
         </div>
     </div>

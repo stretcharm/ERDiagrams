@@ -99,7 +99,13 @@ class ERDiagramApp {
             sqlDialectBadge: document.getElementById('sqlDialectDetected'),
             sqlParseErrors: document.getElementById('sqlParseErrors'),
             // Drop overlay
-            dropOverlay: document.getElementById('dropOverlay')
+            dropOverlay: document.getElementById('dropOverlay'),
+            // Settings modal/button
+            settingsModal: document.getElementById('settingsModal'),
+            settingsBtn: document.getElementById('settingsBtn'),
+            closeSettingsBtn: document.getElementById('closeSettingsBtn'),
+            menuBtn: document.getElementById('menuBtn'),
+            actionsMenu: document.getElementById('actionsMenu')
         };
 
         if (this.elements.viewport) {
@@ -142,6 +148,23 @@ class ERDiagramApp {
         document.getElementById('exportSVGBtn').addEventListener('click', () => this.exportAsSVG());
         document.getElementById('exportSQLBtn').addEventListener('click', () => this.exportAsSQL());
 
+        // Settings modal
+        const settingsBtn = document.getElementById('settingsBtn');
+        if (settingsBtn) {
+            settingsBtn.addEventListener('click', () => this.showSettingsModal());
+        }
+        const closeSettingsBtn = document.getElementById('closeSettingsBtn');
+        if (closeSettingsBtn) {
+            closeSettingsBtn.addEventListener('click', () => this.hideSettingsModal());
+        }
+
+        if (this.elements.menuBtn) {
+            this.elements.menuBtn.addEventListener('click', (event) => {
+                event.stopPropagation();
+                this.toggleActionsMenu();
+            });
+        }
+
         // SQL Import
         document.getElementById('importSQLBtn').addEventListener('click', () => this.showSQLModal());
         document.getElementById('loadSQLBtn').addEventListener('click', () => this.importSQL());
@@ -181,11 +204,6 @@ class ERDiagramApp {
         document.getElementById('zoomOutBtn').addEventListener('click', () => this.zoomOut());
         document.getElementById('resetZoomBtn').addEventListener('click', () => this.resetZoom());
         document.getElementById('fitScreenBtn').addEventListener('click', () => this.fitToScreen());
-        const panHelpBtn = document.getElementById('panHelpBtn');
-        if (panHelpBtn) {
-            panHelpBtn.addEventListener('click', () => this.showPanHelp());
-        }
-
         // Select changes
         this.elements.themeSelect.addEventListener('change', (e) => this.changeTheme(e.target.value));
         this.elements.lineStyleSelect.addEventListener('change', (e) => this.changeLineStyle(e.target.value));
@@ -222,6 +240,8 @@ class ERDiagramApp {
                 this.hideYamlModal();
                 this.hideSampleModal();
                 this.hideSQLModal();
+                this.hideSettingsModal();
+                this.hideActionsMenu();
                 this.elements.keyboardHelp.classList.remove('show');
             }
         });
@@ -242,6 +262,34 @@ class ERDiagramApp {
         this.elements.sqlModal.addEventListener('click', (e) => {
             if (e.target === this.elements.sqlModal) {
                 this.hideSQLModal();
+            }
+        });
+
+        if (this.elements.settingsModal) {
+            this.elements.settingsModal.addEventListener('click', (e) => {
+                if (e.target === this.elements.settingsModal) {
+                    this.hideSettingsModal();
+                }
+            });
+        }
+
+        if (this.elements.actionsMenu) {
+            this.elements.actionsMenu.addEventListener('click', (event) => {
+                event.stopPropagation();
+                if (event.target && event.target.closest('[data-menu-action="true"]')) {
+                    this.hideActionsMenu();
+                }
+            });
+        }
+
+        document.addEventListener('click', (event) => {
+            if (!this.elements.actionsMenu || !this.elements.menuBtn) return;
+
+            const clickedMenu = this.elements.actionsMenu.contains(event.target);
+            const clickedButton = this.elements.menuBtn.contains(event.target);
+
+            if (!clickedMenu && !clickedButton) {
+                this.hideActionsMenu();
             }
         });
     }
@@ -340,6 +388,49 @@ class ERDiagramApp {
     hideSampleModal() {
         this.elements.sampleModal.classList.remove('show');
         this.elements.sampleModal.style.display = 'none';
+    }
+
+    /**
+     * Show settings modal
+     */
+    showSettingsModal() {
+        if (!this.elements.settingsModal) return;
+        this.elements.settingsModal.classList.add('show');
+        this.elements.settingsModal.style.display = 'flex';
+    }
+
+    /**
+     * Hide settings modal
+     */
+    hideSettingsModal() {
+        if (!this.elements.settingsModal) return;
+        this.elements.settingsModal.classList.remove('show');
+        this.elements.settingsModal.style.display = 'none';
+    }
+
+    /**
+     * Toggle actions menu.
+     */
+    toggleActionsMenu() {
+        if (!this.elements.actionsMenu || !this.elements.menuBtn) return;
+
+        const isOpen = this.elements.actionsMenu.classList.contains('show');
+        if (isOpen) {
+            this.hideActionsMenu();
+            return;
+        }
+
+        this.elements.actionsMenu.classList.add('show');
+        this.elements.menuBtn.setAttribute('aria-expanded', 'true');
+    }
+
+    /**
+     * Hide actions menu.
+     */
+    hideActionsMenu() {
+        if (!this.elements.actionsMenu || !this.elements.menuBtn) return;
+        this.elements.actionsMenu.classList.remove('show');
+        this.elements.menuBtn.setAttribute('aria-expanded', 'false');
     }
 
     /**

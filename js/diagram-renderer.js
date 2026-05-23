@@ -820,7 +820,8 @@ export class DiagramRenderer {
      */
     createOrthogonalPath(from, to, rounded = true, fromEl = null, toEl = null, canvasRect = null) {
         const obstacles = this.getRoutingObstacles(fromEl, toEl, canvasRect);
-        const points = this.findObstacleAwareOrthogonalRoute(from, to, obstacles);
+        const softObstacles = this.getRoutingSoftObstacles(fromEl, toEl);
+        const points = this.findObstacleAwareOrthogonalRoute(from, to, obstacles, softObstacles);
 
         if (rounded) {
             return this.createRoundedOrthogonalPath(points, 9);
@@ -856,31 +857,88 @@ export class DiagramRenderer {
     }
 
     /**
+     * Build soft routing obstacles from group boxes so paths avoid skimming borders.
+     * @param {HTMLElement|null} fromEl - Source table element
+     * @param {HTMLElement|null} toEl - Target table element
+     * @returns {Array} Soft obstacle rectangles
+     */
+    getRoutingSoftObstacles(fromEl, toEl) {
+        const groupPadding = 12;
+        const softObstacles = [];
+        const fromTableName = fromEl ? fromEl.getAttribute('data-table-name') : null;
+        const toTableName = toEl ? toEl.getAttribute('data-table-name') : null;
+
+        this.tableGroups.forEach(groupInfo => {
+            const el = groupInfo.element;
+            if (!el) return;
+            const groupTables = Array.isArray(groupInfo.data?.tables) ? groupInfo.data.tables : [];
+            const containsEndpoint = groupTables.includes(fromTableName) || groupTables.includes(toTableName);
+
+            const x1 = el.offsetLeft - groupPadding;
+            const y1 = el.offsetTop - groupPadding;
+            const x2 = x1 + el.offsetWidth + groupPadding * 2;
+            const y2 = y1 + el.offsetHeight + groupPadding * 2;
+
+            softObstacles.push({
+                x1,
+                y1,
+                x2,
+                y2,
+                boundaryBand: 26,
+                borderWeight: containsEndpoint ? 300 : 520,
+                interiorWeight: containsEndpoint ? 110 : 220
+            });
+        });
+
+        return softObstacles;
+    }
+
+    /**
      * Find an orthogonal route that avoids obstacles via waypoint graph search.
      * @param {Object} from - Start point
      * @param {Object} to - End point
      * @param {Array} obstacles - Obstacle rectangles
      * @returns {Array} Route points
      */
-    findObstacleAwareOrthogonalRoute(from, to, obstacles) {
+    findObstacleAwareOrthogonalRoute(from, to, obstacles, softObstacles = []) {
         const directCandidates = [
             [from, { x: to.x, y: from.y }, to],
             [from, { x: from.x, y: to.y }, to]
         ];
 
+        let bestDirect = null;
+        let bestDirectCost = Infinity;
+
         for (const candidate of directCandidates) {
             if (this.isPathClear(candidate, obstacles)) {
-                return this.normalizeOrthogonalPoints(candidate);
+                const normalized = this.normalizeOrthogonalPoints(candidate);
+                const cost = this.calculatePathCost(normalized, softObstacles);
+
+                if (cost < bestDirectCost) {
+                    bestDirect = normalized;
+                    bestDirectCost = cost;
+                }
             }
         }
 
         const points = this.buildOrthogonalWaypoints(from, to, obstacles);
-        const graph = this.buildOrthogonalGraph(points, obstacles);
-        const route = this.shortestPath(graph, 'start', 'end');
+        const graph = this.buildOrthogonalGraph(points, obstacles, softObstacles);
+        const routeResult = this.shortestPath(graph, 'start', 'end');
 
-        if (route && route.length > 1) {
-            const routePoints = route.map(id => graph.nodes[id]);
-            return this.normalizeOrthogonalPoints(routePoints);
+        if (routeResult && routeResult.route.length > 1) {
+            const routePoints = routeResult.route.map(id => graph.nodes[id]);
+            const normalizedRoute = this.normalizeOrthogonalPoints(routePoints);
+            const graphCost = this.calculatePathCost(normalizedRoute, softObstacles);
+
+            if (bestDirect && bestDirectCost <= graphCost) {
+                return bestDirect;
+            }
+
+            return normalizedRoute;
+        }
+
+        if (bestDirect) {
+            return bestDirect;
         }
 
         // Safe fallback when no valid obstacle-aware path exists.
@@ -967,7 +1025,7 @@ export class DiagramRenderer {
      * @param {Array} obstacles - Obstacles
      * @returns {Object} Graph structure
      */
-    buildOrthogonalGraph(points, obstacles) {
+    buildOrthogonalGraph(points, obstacles, softObstacles = []) {
         const nodes = {};
         const edges = {};
 
@@ -984,7 +1042,9 @@ export class DiagramRenderer {
 
                 if (!this.isSegmentClear(a, b, obstacles)) continue;
 
-                const cost = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+                const baseCost = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+                const softPenalty = this.calculateSoftObstaclePenalty(a, b, softObstacles);
+                const cost = baseCost + softPenalty;
                 edges[a.id].push({ to: b.id, cost });
                 edges[b.id].push({ to: a.id, cost });
             }
@@ -998,7 +1058,7 @@ export class DiagramRenderer {
      * @param {Object} graph - Graph object
      * @param {string} startId - Start node id
      * @param {string} endId - End node id
-     * @returns {Array|null} Node id route
+     * @returns {Object|null} Route result
      */
     shortestPath(graph, startId, endId) {
         const distances = {};
@@ -1045,7 +1105,99 @@ export class DiagramRenderer {
             step = previous[step];
         }
 
-        return path;
+        return {
+            route: path,
+            cost: distances[endId]
+        };
+    }
+
+    /**
+     * Calculate full path cost including soft-obstacle penalties.
+     * @param {Array} points - Polyline points
+     * @param {Array} softObstacles - Soft obstacles
+     * @returns {number} Total cost
+     */
+    calculatePathCost(points, softObstacles = []) {
+        if (!points || points.length < 2) {
+            return Infinity;
+        }
+
+        let total = 0;
+        for (let i = 0; i < points.length - 1; i++) {
+            const a = points[i];
+            const b = points[i + 1];
+            total += Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+            total += this.calculateSoftObstaclePenalty(a, b, softObstacles);
+        }
+
+        return total;
+    }
+
+    /**
+     * Penalize segments that run close to group boundaries or through group interiors.
+     * @param {Object} a - Segment start point
+     * @param {Object} b - Segment end point
+     * @param {Array} softObstacles - Soft obstacles
+     * @returns {number} Additional segment cost
+     */
+    calculateSoftObstaclePenalty(a, b, softObstacles = []) {
+        if (!softObstacles.length) {
+            return 0;
+        }
+
+        const epsilon = 0.1;
+        const isVertical = Math.abs(a.x - b.x) <= epsilon;
+        const isHorizontal = Math.abs(a.y - b.y) <= epsilon;
+
+        if (!isVertical && !isHorizontal) {
+            return 0;
+        }
+
+        const minX = Math.min(a.x, b.x);
+        const maxX = Math.max(a.x, b.x);
+        const minY = Math.min(a.y, b.y);
+        const maxY = Math.max(a.y, b.y);
+        const segmentLength = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), 1);
+
+        let penalty = 0;
+
+        for (const rect of softObstacles) {
+            const boundaryBand = Number.isFinite(rect.boundaryBand) ? rect.boundaryBand : 22;
+            const borderWeight = Number.isFinite(rect.borderWeight) ? rect.borderWeight : 450;
+            const interiorWeight = Number.isFinite(rect.interiorWeight) ? rect.interiorWeight : 180;
+
+            if (isVertical) {
+                const x = a.x;
+                const overlapY = Math.max(0, Math.min(maxY, rect.y2) - Math.max(minY, rect.y1));
+                if (overlapY <= 0) continue;
+
+                const borderDistance = Math.min(Math.abs(x - rect.x1), Math.abs(x - rect.x2));
+                if (borderDistance < boundaryBand) {
+                    const closeness = (boundaryBand - borderDistance) / boundaryBand;
+                    penalty += closeness * borderWeight * (overlapY / segmentLength);
+                }
+
+                if (x > rect.x1 + epsilon && x < rect.x2 - epsilon) {
+                    penalty += interiorWeight * (overlapY / segmentLength);
+                }
+            } else if (isHorizontal) {
+                const y = a.y;
+                const overlapX = Math.max(0, Math.min(maxX, rect.x2) - Math.max(minX, rect.x1));
+                if (overlapX <= 0) continue;
+
+                const borderDistance = Math.min(Math.abs(y - rect.y1), Math.abs(y - rect.y2));
+                if (borderDistance < boundaryBand) {
+                    const closeness = (boundaryBand - borderDistance) / boundaryBand;
+                    penalty += closeness * borderWeight * (overlapX / segmentLength);
+                }
+
+                if (y > rect.y1 + epsilon && y < rect.y2 - epsilon) {
+                    penalty += interiorWeight * (overlapX / segmentLength);
+                }
+            }
+        }
+
+        return penalty;
     }
 
     /**
