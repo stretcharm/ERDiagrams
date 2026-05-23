@@ -634,18 +634,16 @@ export class DiagramRenderer {
      * @returns {SVGElement} Path element
      */
     createConnectionPath(fromEl, toEl, relationship, lineStyle) {
-        const canvasRect = this.canvas.getBoundingClientRect();
-
         // Find the specific field elements
         const fromField = fromEl.querySelector(`.field[data-field="${relationship.fromField}"]`);
         const toField = toEl.querySelector(`.field[data-field="${relationship.toField}"]`);
 
-        const fromRect = fromEl.getBoundingClientRect();
-        const toRect = toEl.getBoundingClientRect();
+        const fromRect = this.getElementCanvasRect(fromEl);
+        const toRect = this.getElementCanvasRect(toEl);
 
         // Calculate connection points at field level
         const points = this.calculateFieldConnectionPoints(
-            fromRect, toRect, fromField, toField, canvasRect
+            fromRect, toRect, fromField, toField
         );
 
         // Create path based on style
@@ -656,7 +654,7 @@ export class DiagramRenderer {
                 break;
             case 'orthogonal':
             case 'orthogonal-sharp':
-                pathData = this.createOrthogonalPath(points.from, points.to, lineStyle === 'orthogonal', fromEl, toEl, canvasRect);
+                pathData = this.createOrthogonalPath(points.from, points.to, lineStyle === 'orthogonal', fromEl, toEl);
                 break;
             case 'curved':
             default:
@@ -706,19 +704,13 @@ export class DiagramRenderer {
      * @returns {Object} Connection points {from, to}
      */
     calculateFieldConnectionPoints(fromTableRect, toTableRect, fromField, toField, canvasRect) {
-        // Get Y center of each field, falling back to table center
-        const fromFieldY = fromField
-            ? (fromField.getBoundingClientRect().top + fromField.getBoundingClientRect().height / 2) - canvasRect.top
-            : (fromTableRect.top - canvasRect.top + fromTableRect.height / 2);
-
-        const toFieldY = toField
-            ? (toField.getBoundingClientRect().top + toField.getBoundingClientRect().height / 2) - canvasRect.top
-            : (toTableRect.top - canvasRect.top + toTableRect.height / 2);
+        const fromFieldY = this.getFieldCenterY(fromField, fromTableRect);
+        const toFieldY = this.getFieldCenterY(toField, toTableRect);
 
         // Table edges in canvas coordinates
-        const fromLeft = fromTableRect.left - canvasRect.left;
+        const fromLeft = fromTableRect.x;
         const fromRight = fromLeft + fromTableRect.width;
-        const toLeft = toTableRect.left - canvasRect.left;
+        const toLeft = toTableRect.x;
         const toRight = toLeft + toTableRect.width;
 
         // Determine which side to connect from (left or right edge of each table)
@@ -728,16 +720,77 @@ export class DiagramRenderer {
         let fromPoint, toPoint;
 
         if (fromCenterX < toCenterX) {
-            // From table is to the left → connect right edge to left edge
+            // From table is to the left -> connect right edge to left edge
             fromPoint = { x: fromRight, y: fromFieldY };
             toPoint = { x: toLeft, y: toFieldY };
         } else {
-            // From table is to the right → connect left edge to right edge
+            // From table is to the right -> connect left edge to right edge
             fromPoint = { x: fromLeft, y: fromFieldY };
             toPoint = { x: toRight, y: toFieldY };
         }
 
         return { from: fromPoint, to: toPoint };
+    }
+
+    /**
+     * Return an element rectangle in canvas-local coordinates.
+     * @param {HTMLElement} element - Element to measure
+     * @returns {Object} Rectangle {x, y, width, height}
+     */
+    getElementCanvasRect(element) {
+        return {
+            x: element.offsetLeft,
+            y: element.offsetTop,
+            width: element.offsetWidth,
+            height: element.offsetHeight
+        };
+    }
+
+    /**
+     * Return field row center Y in canvas-local coordinates.
+     * @param {HTMLElement|null} field - Field element
+     * @param {Object} tableRect - Table rect in canvas coordinates
+     * @returns {number} Center Y coordinate
+     */
+    getFieldCenterY(field, tableRect) {
+        if (!field) {
+            return tableRect.y + tableRect.height / 2;
+        }
+
+        return tableRect.y + field.offsetTop + field.offsetHeight / 2;
+    }
+
+    /**
+     * Calculate connection points anchored to specific field rows
+     * @param {Object} fromTableRect - Source table rect
+     * @param {Object} toTableRect - Target table rect
+     * @param {HTMLElement|null} fromField - Source field element
+     * @param {HTMLElement|null} toField - Target field element
+     * @returns {Object} Connection points {from, to}
+     */
+    calculateFieldConnectionPoints(fromTableRect, toTableRect, fromField, toField) {
+        const fromFieldY = this.getFieldCenterY(fromField, fromTableRect);
+        const toFieldY = this.getFieldCenterY(toField, toTableRect);
+
+        const fromLeft = fromTableRect.x;
+        const fromRight = fromTableRect.x + fromTableRect.width;
+        const toLeft = toTableRect.x;
+        const toRight = toTableRect.x + toTableRect.width;
+
+        const fromCenterX = fromLeft + fromTableRect.width / 2;
+        const toCenterX = toLeft + toTableRect.width / 2;
+
+        if (fromCenterX < toCenterX) {
+            return {
+                from: { x: fromRight, y: fromFieldY },
+                to: { x: toLeft, y: toFieldY }
+            };
+        }
+
+        return {
+            from: { x: fromLeft, y: fromFieldY },
+            to: { x: toRight, y: toFieldY }
+        };
     }
 
     /**
@@ -784,10 +837,6 @@ export class DiagramRenderer {
      * @returns {Array} Obstacle rectangles
      */
     getRoutingObstacles(fromEl, toEl, canvasRect) {
-        if (!canvasRect) {
-            return [];
-        }
-
         const inflate = 8;
         const obstacles = [];
 
@@ -795,11 +844,10 @@ export class DiagramRenderer {
             const el = tableInfo.element;
             if (!el || el === fromEl || el === toEl) return;
 
-            const rect = el.getBoundingClientRect();
-            const x1 = rect.left - canvasRect.left - inflate;
-            const y1 = rect.top - canvasRect.top - inflate;
-            const x2 = x1 + rect.width + inflate * 2;
-            const y2 = y1 + rect.height + inflate * 2;
+            const x1 = el.offsetLeft - inflate;
+            const y1 = el.offsetTop - inflate;
+            const x2 = x1 + el.offsetWidth + inflate * 2;
+            const y2 = y1 + el.offsetHeight + inflate * 2;
 
             obstacles.push({ x1, y1, x2, y2 });
         });
