@@ -273,41 +273,161 @@ export class LayoutEngine {
     }
 
     /**
-     * Calculate hierarchical layout based on relationships
+     * Calculate hierarchical layout using a Sugiyama-style algorithm:
+     *   1. Extract FK edges and tolerate cycles (back-edges frozen in place)
+     *   2. Assign layers via longest-path from source nodes
+     *   3. Minimize edge crossings with the barycentric heuristic (4 passes)
+     *   4. Assign coordinates, centering each layer under the widest layer
      * @param {Array} tableNames - Array of table names
      * @param {Object} tablesData - Table data object
      * @returns {Object} Map of table names to positions
      */
     calculateHierarchicalLayout(tableNames, tablesData) {
-        const positions = {};
         const multiplier = SPACING_MULTIPLIERS[this.spacing];
-        const horizontalSpacing = (CONFIG.TABLE.DEFAULT_WIDTH + CONFIG.TABLE.PADDING) * multiplier;
+        const hGap = (CONFIG.TABLE.DEFAULT_WIDTH + CONFIG.TABLE.PADDING) * multiplier;
+        const vGap = CONFIG.TABLE.PADDING * multiplier;
 
-        // Build dependency graph
-        const graph = this.buildDependencyGraph(tableNames, tablesData);
-
-        // Perform topological sort to determine levels
-        const levels = this.topologicalSort(graph, tableNames);
-
-        // Compute per-level max height for proper vertical spacing
-        let cumulativeY = 100;
-        levels.forEach((level, levelIndex) => {
-            const startX = 100;
-            let maxHeight = 0;
-
-            level.forEach((tableName, index) => {
-                const dim = this.getTableDimensions(tableName, tablesData?.[tableName]);
-                maxHeight = Math.max(maxHeight, dim.height);
-                positions[tableName] = {
-                    x: startX + index * horizontalSpacing,
-                    y: cumulativeY
-                };
+        // Extract directed FK edges: FK-owner → referenced table
+        const edges = [];
+        tableNames.forEach(name => {
+            tablesData[name]?.columns?.forEach(col => {
+                const target = col.foreign_key?.table;
+                if (target && tableNames.includes(target) && target !== name) {
+                    edges.push({ from: name, to: target });
+                }
             });
+        });
 
-            cumulativeY += maxHeight + CONFIG.TABLE.PADDING * multiplier;
+        // Phase 1+2: layer assignment with cycle tolerance
+        const layers = this._assignSugiyamaLayers(tableNames, edges);
+
+        // Phase 3: crossing minimisation
+        this._minimizeCrossings(layers, edges);
+
+        // Phase 4: coordinate assignment — center narrower layers
+        const maxLayerLen = Math.max(...layers.map(l => l.length));
+        const positions = {};
+        let cumulativeY = 80;
+
+        layers.forEach(layer => {
+            let layerMaxH = 0;
+            const offset = ((maxLayerLen - layer.length) * hGap) / 2;
+            layer.forEach((name, i) => {
+                const dim = this.getTableDimensions(name, tablesData[name]);
+                layerMaxH = Math.max(layerMaxH, dim.height);
+                positions[name] = { x: 80 + offset + i * hGap, y: cumulativeY };
+            });
+            cumulativeY += layerMaxH + vGap;
         });
 
         return positions;
+    }
+
+    /**
+     * Assign Sugiyama layers using longest-path from source nodes.
+     * Cycles are broken by ignoring back-edges detected via DFS.
+     * @param {Array} tableNames
+     * @param {Array} edges - [{from, to}]
+     * @returns {Array} Array of layers (each layer is an array of table names)
+     */
+    _assignSugiyamaLayers(tableNames, edges) {
+        // Detect back-edges via DFS to break cycles
+        const visited = new Set();
+        const inStack = new Set();
+        const backEdges = new Set();
+
+        const dfs = (node, adjOut) => {
+            visited.add(node);
+            inStack.add(node);
+            for (const nb of (adjOut.get(node) || [])) {
+                if (inStack.has(nb)) {
+                    backEdges.add(`${node}→${nb}`);
+                } else if (!visited.has(nb)) {
+                    dfs(nb, adjOut);
+                }
+            }
+            inStack.delete(node);
+        };
+
+        const adjOut = new Map(tableNames.map(n => [n, []]));
+        edges.forEach(({ from, to }) => adjOut.get(from)?.push(to));
+        tableNames.forEach(n => { if (!visited.has(n)) dfs(n, adjOut); });
+
+        // Build clean incoming-edge map (skip back-edges)
+        const incoming = new Map(tableNames.map(n => [n, []]));
+        edges.forEach(({ from, to }) => {
+            if (!backEdges.has(`${from}→${to}`)) {
+                incoming.get(to)?.push(from);
+            }
+        });
+
+        // Longest-path layer assignment (memoised DFS from each node)
+        const layerOf = new Map();
+        const assignLayer = (node) => {
+            if (layerOf.has(node)) return layerOf.get(node);
+            const preds = incoming.get(node) || [];
+            const l = preds.length === 0
+                ? 0
+                : 1 + Math.max(...preds.map(p => assignLayer(p)));
+            layerOf.set(node, l);
+            return l;
+        };
+        tableNames.forEach(n => assignLayer(n));
+
+        // Bucket nodes into layer arrays
+        const maxL = Math.max(...layerOf.values(), 0);
+        const layers = Array.from({ length: maxL + 1 }, () => []);
+        tableNames.forEach(n => layers[layerOf.get(n) ?? 0].push(n));
+        return layers;
+    }
+
+    /**
+     * Barycentric crossing-minimisation heuristic (4 passes: 2 top-down + 2 bottom-up).
+     * Reorders nodes within each layer in-place.
+     * @param {Array} layers - Array of layer arrays (modified in place)
+     * @param {Array} edges - [{from, to}]
+     */
+    _minimizeCrossings(layers, edges) {
+        // Pre-build neighbor lists per direction
+        const upNbrs = new Map();   // node → [nodes one layer above pointing to it]
+        const downNbrs = new Map(); // node → [nodes one layer below it points to]
+        layers.forEach(layer => layer.forEach(n => {
+            upNbrs.set(n, []);
+            downNbrs.set(n, []);
+        }));
+        edges.forEach(({ from, to }) => {
+            downNbrs.get(from)?.push(to);
+            upNbrs.get(to)?.push(from);
+        });
+
+        // Position-within-layer map for barycentre calculation
+        const pos = new Map();
+        const refreshPos = (layer) => layer.forEach((n, i) => pos.set(n, i));
+        layers.forEach(refreshPos);
+
+        const bary = (n, nbrs) => {
+            const list = nbrs.get(n) || [];
+            if (list.length === 0) return pos.get(n) ?? 0;
+            return list.reduce((s, nb) => s + (pos.get(nb) ?? 0), 0) / list.length;
+        };
+
+        for (let pass = 0; pass < 4; pass++) {
+            if (pass % 2 === 0) {
+                // Top-down: fix layer l-1, sort layer l by barycentre of upNbrs
+                for (let l = 1; l < layers.length; l++) {
+                    refreshPos(layers[l - 1]);
+                    layers[l].sort((a, b) => bary(a, upNbrs) - bary(b, upNbrs));
+                    refreshPos(layers[l]);
+                }
+            } else {
+                // Bottom-up: fix layer l+1, sort layer l by barycentre of downNbrs
+                for (let l = layers.length - 2; l >= 0; l--) {
+                    refreshPos(layers[l + 1]);
+                    layers[l].sort((a, b) => bary(a, downNbrs) - bary(b, downNbrs));
+                    refreshPos(layers[l]);
+                }
+            }
+        }
     }
 
     /**
