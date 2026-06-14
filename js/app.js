@@ -10,9 +10,9 @@ import {
     prefersDarkMode,
     copyToClipboard
 } from './utils.js?v=20260523-4';
-import { stateManager } from './state.js?v=20260523-4';
+import { stateManager } from './state.js?v=20260614-1';
 import { layoutEngine } from './layout-engine.js?v=20260614-2';
-import { diagramRenderer } from './diagram-renderer.js?v=20260523-4';
+import { diagramRenderer } from './diagram-renderer.js?v=20260614-1';
 import { exportManager } from './export.js?v=20260523-4';
 import { sqlParser } from './sql-parser.js?v=20260523-4';
 
@@ -42,6 +42,9 @@ class ERDiagramApp {
         this._searchMatches = [];
         this._searchMatchIndex = 0;
         this._neighbourFilterActive = false;
+
+        // Focus/solo mode state
+        this._focusedGroup = null;
     }
 
     /**
@@ -225,6 +228,20 @@ class ERDiagramApp {
         // Per-table view controls emitted by renderer
         this.elements.canvas.addEventListener('er:table-view-change', (event) => {
             this.applyTableViewSettingChange(event.detail);
+        });
+
+        // Group focus button (delegated from canvas)
+        this.elements.canvas.addEventListener('click', (e) => {
+            const focusBtn = e.target.closest('.group-focus-btn');
+            if (!focusBtn) return;
+            const groupEl = focusBtn.closest('[data-group-key]');
+            const groupKey = groupEl?.getAttribute('data-group-key');
+            if (groupKey) this.enterFocusMode(groupKey);
+        });
+
+        // Focus mode exit button (delegated from document)
+        document.addEventListener('click', (e) => {
+            if (e.target.id === 'focusModeExitBtn') this.exitFocusMode();
         });
 
         // Keyboard shortcuts and pan modifier key state
@@ -1508,6 +1525,80 @@ class ERDiagramApp {
      */
     exportAsSVG() {
         exportManager.exportAsSVG('er-diagram.svg');
+    }
+
+    // ──────────────────────────────────────────────
+    // Group focus / solo mode
+    // ──────────────────────────────────────────────
+
+    enterFocusMode(groupKey) {
+        if (!this.yamlData?.groups?.[groupKey]) return;
+
+        // Save zoom/pan so we can restore on exit
+        const zoom = stateManager.get('zoom');
+        const pan = stateManager.get('pan') || { x: 0, y: 0 };
+        stateManager.setState({ focusedGroup: groupKey, preFocusTransform: { zoom, pan } }, undefined, false);
+        this._focusedGroup = groupKey;
+
+        // Layout only the focused group's tables
+        const groupData = this.yamlData.groups[groupKey];
+        const groupTableKeys = (groupData.tables || []).filter(t => this.yamlData.tables[t]);
+        const focusedTablesData = {};
+        groupTableKeys.forEach(t => { focusedTablesData[t] = this.yamlData.tables[t]; });
+
+        const activeSettings = stateManager.get('settings');
+        layoutEngine.setRenderSettings(activeSettings);
+
+        const positions = layoutEngine.calculatePositions(groupTableKeys, focusedTablesData, null);
+        stateManager.setState({ tablePositions: positions }, undefined, false);
+
+        diagramRenderer.render(this.yamlData, positions, { ...activeSettings, focusedGroup: groupKey });
+        this.makeDraggable();
+
+        this.showFocusBanner(groupData.name || groupKey);
+        setTimeout(() => this.fitToScreen(false, 0.25), 150);
+    }
+
+    exitFocusMode() {
+        const preFocus = stateManager.get('preFocusTransform');
+        stateManager.setState({ focusedGroup: null, preFocusTransform: null }, undefined, false);
+        this._focusedGroup = null;
+        this.hideFocusBanner();
+
+        if (!this.yamlData) return;
+
+        const activeSettings = stateManager.get('settings');
+        layoutEngine.setRenderSettings(activeSettings);
+        const positions = layoutEngine.calculatePositions(
+            Object.keys(this.yamlData.tables),
+            this.yamlData.tables,
+            this.yamlData.groups
+        );
+        stateManager.setState({ tablePositions: positions }, undefined, false);
+        this.renderDiagram(this.yamlData, positions);
+
+        if (preFocus) {
+            setTimeout(() => this.setViewTransform(preFocus.zoom, preFocus.pan), 50);
+        } else {
+            setTimeout(() => this.fitToScreen(false, 0.25), 150);
+        }
+    }
+
+    showFocusBanner(groupName) {
+        let banner = document.getElementById('focusModeBanner');
+        if (!banner) {
+            banner = document.createElement('div');
+            banner.id = 'focusModeBanner';
+            banner.className = 'focus-mode-banner';
+            document.querySelector('.diagram-container').appendChild(banner);
+        }
+        banner.innerHTML = `<span class="focus-mode-label">Focused: <strong>${groupName}</strong></span><button id="focusModeExitBtn" class="btn btn-secondary btn-small focus-mode-exit-btn">← Back to full diagram</button>`;
+        banner.style.display = 'flex';
+    }
+
+    hideFocusBanner() {
+        const banner = document.getElementById('focusModeBanner');
+        if (banner) banner.style.display = 'none';
     }
 
     /**
