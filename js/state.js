@@ -30,6 +30,7 @@ export class StateManager {
             // Data
             yamlData: null,
             tablePositions: {},
+            collapsedGroups: {},
 
             // Focus/solo mode
             focusedGroup: null,
@@ -259,7 +260,8 @@ export class StateManager {
                 tablePositions: this.state.tablePositions,
                 yamlData: this.state.yamlData,
                 zoom: this.state.zoom,
-                pan: this.state.pan
+                pan: this.state.pan,
+                collapsedGroups: this.state.collapsedGroups
             };
 
             saveToStorage(CONFIG.STORAGE.SETTINGS, stateToSave);
@@ -289,7 +291,8 @@ export class StateManager {
                     tablePositions: savedState.tablePositions || {},
                     yamlData: savedState.yamlData || null,
                     zoom: savedState.zoom || CONFIG.CANVAS.DEFAULT_ZOOM,
-                    pan: savedState.pan || { x: 0, y: 0 }
+                    pan: savedState.pan || { x: 0, y: 0 },
+                    collapsedGroups: savedState.collapsedGroups || {}
                 }, null, false); // Don't save to history when loading
                 return true;
             }
@@ -361,6 +364,7 @@ export class StateManager {
             tablePositions: {},
             focusedGroup: null,
             preFocusTransform: null,
+            collapsedGroups: {},
             tableDimensions: new Map()
         };
 

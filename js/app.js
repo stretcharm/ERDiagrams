@@ -244,6 +244,16 @@ class ERDiagramApp {
             if (e.target.id === 'focusModeExitBtn') this.exitFocusMode();
         });
 
+        // Group collapse / expand toggle
+        this.elements.canvas.addEventListener('click', (e) => {
+            const btn = e.target.closest('.group-collapse-btn');
+            if (!btn) return;
+            const groupEl = btn.closest('[data-group-key]');
+            const groupKey = groupEl?.getAttribute('data-group-key');
+            if (groupKey && this.yamlData?.groups?.[groupKey]) {
+                this.toggleGroupCollapse(groupKey);
+        });
+
         // Keyboard shortcuts and pan modifier key state
         document.addEventListener('keydown', (e) => this.handleKeyboard(e));
         document.addEventListener('keyup', (e) => this.handleKeyboard(e));
@@ -975,7 +985,8 @@ class ERDiagramApp {
      */
     renderDiagram(data, positions) {
         const settings = stateManager.get('settings');
-        diagramRenderer.render(data, positions, settings);
+        const collapsedGroups = stateManager.get('collapsedGroups') || {};
+        diagramRenderer.render(data, positions, { ...settings, collapsedGroups });
 
         stateManager.setState({
             tables: Array.from(diagramRenderer.tables.values()),
@@ -1599,6 +1610,22 @@ class ERDiagramApp {
     hideFocusBanner() {
         const banner = document.getElementById('focusModeBanner');
         if (banner) banner.style.display = 'none';
+    }
+
+    // ──────────────────────────────────────────────
+    // Group collapse / expand
+    // ──────────────────────────────────────────────
+
+    toggleGroupCollapse(groupKey) {
+        const collapsed = stateManager.get('collapsedGroups') || {};
+        const isNowCollapsed = !collapsed[groupKey];
+        stateManager.setState({ collapsedGroups: { [groupKey]: isNowCollapsed } }, undefined, false);
+
+        const positions = stateManager.get('tablePositions') || {};
+        this.renderDiagram(this.yamlData, positions);
+
+        const groupName = this.yamlData.groups[groupKey].name || groupKey;
+        showToast(isNowCollapsed ? `"${groupName}" collapsed` : `"${groupName}" expanded`, 'info', 1500);
     }
 
     /**

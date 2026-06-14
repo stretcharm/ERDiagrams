@@ -21,6 +21,7 @@ export class DiagramRenderer {
             maxVisibleColumns: 10
         };
         this.connectorEgressGap = 20;
+        this._collapsedTableToGroup = {};
     }
 
     /**
@@ -117,6 +118,7 @@ export class DiagramRenderer {
         this.tables.clear();
         this.relationships = [];
         this.tableGroups.clear();
+        this._collapsedTableToGroup = {};
     }
 
     /**
@@ -139,24 +141,43 @@ export class DiagramRenderer {
             return;
         }
 
-        // Render groups first (behind tables)
+        const collapsedGroups = settings.collapsedGroups || {};
+
+        // Build collapsed-table lookup for renderRelationships to filter intra-group edges
         if (data.groups) {
-            this.renderGroups(data.groups, positions, data.tables);
+            Object.keys(data.groups).forEach(gKey => {
+                if (collapsedGroups[gKey]) {
+                    (data.groups[gKey].tables || []).forEach(t => {
+                        this._collapsedTableToGroup[t] = gKey;
+                    });
+                }
+            });
         }
 
-        // Render tables
+        // Render groups (collapsed → compact node; expanded → full box)
+        if (data.groups) {
+            this.renderGroups(data.groups, positions, data.tables, collapsedGroups);
+        }
+
+        // Render tables, skipping those inside collapsed groups
         Object.keys(data.tables).forEach(tableName => {
+            if (this._collapsedTableToGroup[tableName]) return;
             const tableData = data.tables[tableName];
             const position = positions[tableName] || { x: 0, y: 0 };
             this.renderTable(tableName, tableData, position);
         });
 
-        // After tables are rendered, refit group boxes to actual DOM sizes
+        // Refit only expanded group boxes
         if (data.groups) {
-            setTimeout(() => this.refitGroups(data.groups, positions), 50);
+            const expandedGroups = {};
+            Object.keys(data.groups).forEach(gKey => {
+                if (!collapsedGroups[gKey]) expandedGroups[gKey] = data.groups[gKey];
+            });
+            if (Object.keys(expandedGroups).length > 0) {
+                setTimeout(() => this.refitGroups(expandedGroups, positions), 50);
+            }
         }
 
-        // Render relationships respecting line style and cardinality settings
         setTimeout(() => {
             this.renderRelationships(this.renderSettings.lineStyle, this.renderSettings.showCardinality);
         }, 100);
@@ -344,16 +365,19 @@ export class DiagramRenderer {
      * @param {Object} positions - Table positions
      * @param {Object} tablesData - Tables data
      */
-    renderGroups(groups, positions, tablesData) {
+    renderGroups(groups, positions, tablesData, collapsedGroups = {}) {
         Object.keys(groups).forEach(groupKey => {
             const groupData = groups[groupKey];
-            if (groupData.tables && groupData.tables.length > 0) {
+            if (!groupData.tables || groupData.tables.length === 0) return;
+
+            if (collapsedGroups[groupKey]) {
+                this.renderCollapsedGroupNode(groupKey, groupData, positions);
+            } else {
                 const bounds = layoutEngine.calculateGroupBounds(
                     groupData.tables,
                     positions,
                     tablesData
                 );
-
                 const groupElement = this.createGroupElement(groupData, bounds);
                 groupElement.setAttribute('data-group-key', groupKey);
                 this.canvas.appendChild(groupElement);
@@ -363,6 +387,68 @@ export class DiagramRenderer {
                     bounds
                 });
             }
+        });
+    }
+
+    renderCollapsedGroupNode(groupKey, groupData, positions) {
+        const memberTables = groupData.tables || [];
+
+        // Position at the top-left corner of where member tables sit
+        let minX = Infinity, minY = Infinity;
+        memberTables.forEach(t => {
+            const p = positions[t];
+            if (p) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); }
+        });
+        const pos = { x: Number.isFinite(minX) ? minX : 100, y: Number.isFinite(minY) ? minY : 100 };
+
+        const node = document.createElement('div');
+        node.className = 'table-group table-group-collapsed';
+        node.style.left = `${pos.x}px`;
+        node.style.top = `${pos.y}px`;
+        node.style.borderColor = groupData.color || 'var(--group-border)';
+        node.setAttribute('data-group-key', groupKey);
+        node.setAttribute('data-group-name', groupData.name || groupKey);
+
+        const titleColor = groupData.color || 'var(--group-border)';
+        const textColor = this.getContrastingTextColor(titleColor);
+
+        const header = document.createElement('div');
+        header.className = 'group-title group-collapsed-header';
+        header.style.backgroundColor = titleColor;
+        header.style.color = textColor;
+
+        const expandBtn = document.createElement('button');
+        expandBtn.className = 'group-collapse-btn';
+        expandBtn.type = 'button';
+        expandBtn.textContent = '▶';
+        expandBtn.title = 'Expand group';
+        expandBtn.setAttribute('aria-label', `Expand group ${groupData.name || groupKey}`);
+        expandBtn.style.color = textColor;
+        header.appendChild(expandBtn);
+
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = groupData.name || groupKey;
+        header.appendChild(nameSpan);
+
+        const badge = document.createElement('span');
+        badge.className = 'group-collapsed-badge';
+        badge.textContent = String(memberTables.length);
+        badge.title = `${memberTables.length} table${memberTables.length === 1 ? '' : 's'}`;
+        header.appendChild(badge);
+
+        node.appendChild(header);
+        this.canvas.appendChild(node);
+
+        this.tableGroups.set(groupKey, {
+            element: node,
+            data: groupData,
+            bounds: { x: pos.x, y: pos.y, width: 240, height: 48 },
+            collapsed: true
+        });
+
+        // Register member tables → collapsed node so renderRelationships routes correctly
+        memberTables.forEach(tableName => {
+            this.tables.set(tableName, { element: node, data: {}, position: pos });
         });
     }
 
@@ -444,6 +530,15 @@ export class DiagramRenderer {
         focusBtn.setAttribute('aria-label', `Focus on group ${groupData.name}`);
         focusBtn.style.color = title.style.color;
         title.appendChild(focusBtn);
+
+        const collapseBtn = document.createElement('button');
+        collapseBtn.className = 'group-collapse-btn';
+        collapseBtn.type = 'button';
+        collapseBtn.textContent = '▼';
+        collapseBtn.title = 'Collapse group';
+        collapseBtn.setAttribute('aria-label', `Collapse group ${groupData.name}`);
+        collapseBtn.style.color = title.style.color;
+        title.appendChild(collapseBtn);
 
         group.appendChild(title);
 
@@ -727,6 +822,11 @@ export class DiagramRenderer {
             const toTable = this.tables.get(rel.to);
 
             if (!fromTable || !toTable) return;
+
+            // Skip edges between tables in the same collapsed group
+            const fromGroup = this._collapsedTableToGroup[rel.from];
+            const toGroup = this._collapsedTableToGroup[rel.to];
+            if (fromGroup && fromGroup === toGroup) return;
 
             const path = this.createConnectionPath(
                 fromTable.element,
