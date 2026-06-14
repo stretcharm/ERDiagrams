@@ -555,39 +555,71 @@ export class LayoutEngine {
     }
 
     /**
-     * Detect and resolve collisions between tables
+     * Detect and resolve collisions between tables.
+     * Uses a spatial grid to reduce from O(n²) per iteration to O(n·k)
+     * where k is the average number of tables per grid cell neighbourhood.
      * @param {Object} positions - Initial positions
      * @param {Object} tablesData - Table data object
      * @returns {Object} Adjusted positions
      */
     resolveCollisions(positions, tablesData) {
         const tableNames = Object.keys(positions);
-        const maxIterations = 140;
-        let iteration = 0;
+        if (tableNames.length <= 1) return positions;
 
-        while (iteration < maxIterations) {
+        const maxIterations = 140;
+        const multiplier = SPACING_MULTIPLIERS[this.spacing];
+        const padding = CONFIG.TABLE.PADDING * multiplier;
+
+        // Pre-compute dimensions once — they don't change during collision resolution
+        const dims = {};
+        let maxDim = 0;
+        tableNames.forEach(name => {
+            dims[name] = this.getTableDimensions(name, tablesData[name]);
+            maxDim = Math.max(maxDim, dims[name].width, dims[name].height);
+        });
+        // Cell size must be >= maxDim + padding so colliding pairs are always in
+        // adjacent cells (3×3 neighbourhood is sufficient to find all candidates)
+        const cellSize = maxDim + padding + 20;
+
+        for (let iteration = 0; iteration < maxIterations; iteration++) {
             let hasCollision = false;
 
-            for (let i = 0; i < tableNames.length; i++) {
-                for (let j = i + 1; j < tableNames.length; j++) {
-                    const table1 = tableNames[i];
-                    const table2 = tableNames[j];
+            // Rebuild grid each iteration because positions change
+            const grid = new Map();
+            tableNames.forEach(name => {
+                const pos = positions[name];
+                const dim = dims[name];
+                const col = Math.floor((pos.x + dim.width / 2) / cellSize);
+                const row = Math.floor((pos.y + dim.height / 2) / cellSize);
+                const key = `${col},${row}`;
+                if (!grid.has(key)) grid.set(key, []);
+                grid.get(key).push(name);
+            });
 
-                    const pos1 = positions[table1];
-                    const pos2 = positions[table2];
+            for (const name1 of tableNames) {
+                const pos1 = positions[name1];
+                const dim1 = dims[name1];
+                const col = Math.floor((pos1.x + dim1.width / 2) / cellSize);
+                const row = Math.floor((pos1.y + dim1.height / 2) / cellSize);
 
-                    const dim1 = this.getTableDimensions(table1, tablesData[table1]);
-                    const dim2 = this.getTableDimensions(table2, tablesData[table2]);
-
-                    if (this.checkCollision(pos1, dim1, pos2, dim2)) {
-                        hasCollision = true;
-                        this.separateTables(table1, table2, pos1, dim1, pos2, dim2, positions[table1], positions[table2]);
+                for (let dc = -1; dc <= 1; dc++) {
+                    for (let dr = -1; dr <= 1; dr++) {
+                        const cell = grid.get(`${col + dc},${row + dr}`);
+                        if (!cell) continue;
+                        for (const name2 of cell) {
+                            if (name2 <= name1) continue; // each pair once (lexicographic order)
+                            const pos2 = positions[name2];
+                            const dim2 = dims[name2];
+                            if (this.checkCollision(pos1, dim1, pos2, dim2)) {
+                                hasCollision = true;
+                                this.separateTables(name1, name2, pos1, dim1, pos2, dim2, positions[name1], positions[name2]);
+                            }
+                        }
                     }
                 }
             }
 
             if (!hasCollision) break;
-            iteration++;
         }
 
         return positions;
@@ -715,6 +747,19 @@ export class LayoutEngine {
         const springBack = 0.08;
         const maxStep = 14;
 
+        // Pre-compute dims for the whole force pass
+        const fdDims = {};
+        tableNames.forEach(name => {
+            fdDims[name] = this.getTableDimensions(name, tablesData[name]);
+        });
+
+        // Only apply repulsion between tables closer than this threshold.
+        // Beyond this distance repulsion is negligible and skipping saves O(n²) → O(n·k).
+        const repulsionCutoff = 700;
+        const repulsionCutoffSq = repulsionCutoff * repulsionCutoff;
+        // Cell size = cutoff so 3×3 neighbourhood covers all pairs within threshold
+        const repCellSize = repulsionCutoff;
+
         for (let iter = 0; iter < iterations; iter++) {
             const forces = {};
 
@@ -729,8 +774,8 @@ export class LayoutEngine {
                     const from = positions[rel.from];
                     const to = positions[rel.to];
 
-                    const dim1 = this.getTableDimensions(rel.from, tablesData[rel.from]);
-                    const dim2 = this.getTableDimensions(rel.to, tablesData[rel.to]);
+                    const dim1 = fdDims[rel.from];
+                    const dim2 = fdDims[rel.to];
 
                     const center1 = { x: from.x + dim1.width / 2, y: from.y + dim1.height / 2 };
                     const center2 = { x: to.x + dim2.width / 2, y: to.y + dim2.height / 2 };
@@ -748,31 +793,53 @@ export class LayoutEngine {
                 }
             });
 
-            // Calculate repulsive forces between all tables
-            for (let i = 0; i < tableNames.length; i++) {
-                for (let j = i + 1; j < tableNames.length; j++) {
-                    const table1 = tableNames[i];
-                    const table2 = tableNames[j];
+            // Build spatial grid for repulsive force candidates
+            const repGrid = new Map();
+            tableNames.forEach(name => {
+                const pos = positions[name];
+                const dim = fdDims[name];
+                const col = Math.floor((pos.x + dim.width / 2) / repCellSize);
+                const row = Math.floor((pos.y + dim.height / 2) / repCellSize);
+                const key = `${col},${row}`;
+                if (!repGrid.has(key)) repGrid.set(key, []);
+                repGrid.get(key).push(name);
+            });
 
-                    const pos1 = positions[table1];
-                    const pos2 = positions[table2];
+            // Calculate repulsive forces — only within repulsionCutoff
+            for (const table1 of tableNames) {
+                const pos1 = positions[table1];
+                const dim1 = fdDims[table1];
+                const col = Math.floor((pos1.x + dim1.width / 2) / repCellSize);
+                const row = Math.floor((pos1.y + dim1.height / 2) / repCellSize);
 
-                    const dim1 = this.getTableDimensions(table1, tablesData[table1]);
-                    const dim2 = this.getTableDimensions(table2, tablesData[table2]);
+                for (let dc = -1; dc <= 1; dc++) {
+                    for (let dr = -1; dr <= 1; dr++) {
+                        const cell = repGrid.get(`${col + dc},${row + dr}`);
+                        if (!cell) continue;
+                        for (const table2 of cell) {
+                            if (table2 <= table1) continue; // each pair once
 
-                    const center1 = { x: pos1.x + dim1.width / 2, y: pos1.y + dim1.height / 2 };
-                    const center2 = { x: pos2.x + dim2.width / 2, y: pos2.y + dim2.height / 2 };
+                            const pos2 = positions[table2];
+                            const dim2 = fdDims[table2];
 
-                    const dx = center2.x - center1.x;
-                    const dy = center2.y - center1.y;
-                    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+                            const center1x = pos1.x + dim1.width / 2;
+                            const center1y = pos1.y + dim1.height / 2;
+                            const center2x = pos2.x + dim2.width / 2;
+                            const center2y = pos2.y + dim2.height / 2;
 
-                    // Repulsive force inversely proportional to distance
-                    const force = 10000 / (dist * dist);
-                    forces[table1].x -= (dx / dist) * force;
-                    forces[table1].y -= (dy / dist) * force;
-                    forces[table2].x += (dx / dist) * force;
-                    forces[table2].y += (dy / dist) * force;
+                            const dx = center2x - center1x;
+                            const dy = center2y - center1y;
+                            const distSq = dx * dx + dy * dy;
+                            if (distSq > repulsionCutoffSq) continue;
+                            const dist = Math.sqrt(distSq) || 1;
+
+                            const force = 10000 / distSq;
+                            forces[table1].x -= (dx / dist) * force;
+                            forces[table1].y -= (dy / dist) * force;
+                            forces[table2].x += (dx / dist) * force;
+                            forces[table2].y += (dy / dist) * force;
+                        }
+                    }
                 }
             }
 
