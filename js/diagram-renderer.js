@@ -4,6 +4,40 @@ import { CONFIG } from './config.js?v=20260523-4';
 import { createSVGElement, escapeHtml } from './utils.js?v=20260523-4';
 import { layoutEngine } from './layout-engine.js?v=20260614-2';
 
+// Binary min-heap keyed on `f` (A* f-score). Used by shortestPath.
+class MinHeap {
+    constructor() { this.h = []; }
+    push(item) {
+        this.h.push(item);
+        let i = this.h.length - 1;
+        while (i > 0) {
+            const p = (i - 1) >> 1;
+            if (this.h[p].f <= this.h[i].f) break;
+            [this.h[p], this.h[i]] = [this.h[i], this.h[p]];
+            i = p;
+        }
+    }
+    pop() {
+        const top = this.h[0];
+        const last = this.h.pop();
+        if (this.h.length > 0) {
+            this.h[0] = last;
+            let i = 0;
+            for (;;) {
+                let s = i;
+                const l = 2 * i + 1, r = 2 * i + 2;
+                if (l < this.h.length && this.h[l].f < this.h[s].f) s = l;
+                if (r < this.h.length && this.h[r].f < this.h[s].f) s = r;
+                if (s === i) break;
+                [this.h[i], this.h[s]] = [this.h[s], this.h[i]];
+                i = s;
+            }
+        }
+        return top;
+    }
+    get size() { return this.h.length; }
+}
+
 /**
  * Diagram Renderer class for creating and managing visual elements
  */
@@ -22,6 +56,9 @@ export class DiagramRenderer {
         };
         this.connectorEgressGap = 20;
         this._collapsedTableToGroup = {};
+        // Routing caches built once per renderRelationships call
+        this._routingObstacles = null;
+        this._routingSoftObstacles = null;
     }
 
     /**
@@ -119,6 +156,8 @@ export class DiagramRenderer {
         this.relationships = [];
         this.tableGroups.clear();
         this._collapsedTableToGroup = {};
+        this._routingObstacles = null;
+        this._routingSoftObstacles = null;
     }
 
     /**
@@ -824,6 +863,9 @@ export class DiagramRenderer {
         const existingPaths = this.svgLayer.querySelectorAll('path, text, line');
         existingPaths.forEach(el => el.remove());
 
+        // Build obstacle caches once for all connections this render pass
+        this._buildRoutingCache();
+
         this.relationships.forEach(rel => {
             const fromTable = this.tables.get(rel.from);
             const toTable = this.tables.get(rel.to);
@@ -1052,65 +1094,76 @@ export class DiagramRenderer {
     }
 
     /**
-     * Build strict routing obstacles from rendered tables, excluding source/target.
-     * @param {HTMLElement|null} fromEl - Source table element
-    * @param {HTMLElement|null} toEl - Target table element
-     * @returns {Array} Obstacle rectangles
+     * Pre-compute obstacle and soft-obstacle arrays once per render pass.
+     * Subsequent per-connection calls filter from the cached arrays.
      */
-    getRoutingObstacles(fromEl, toEl) {
+    _buildRoutingCache() {
         const inflate = 8;
-        const obstacles = [];
-
+        this._routingObstacles = [];
         this.tables.forEach(tableInfo => {
             const el = tableInfo.element;
-            if (!el || el === fromEl || el === toEl) return;
-
-            const x1 = el.offsetLeft - inflate;
-            const y1 = el.offsetTop - inflate;
-            const x2 = x1 + el.offsetWidth + inflate * 2;
-            const y2 = y1 + el.offsetHeight + inflate * 2;
-
-            obstacles.push({ x1, y1, x2, y2 });
+            if (!el) return;
+            this._routingObstacles.push({
+                el,
+                x1: el.offsetLeft - inflate,
+                y1: el.offsetTop - inflate,
+                x2: el.offsetLeft + el.offsetWidth + inflate,
+                y2: el.offsetTop + el.offsetHeight + inflate,
+            });
         });
 
-        return obstacles;
+        const groupPadding = 12;
+        this._routingSoftObstacles = [];
+        this.tableGroups.forEach(groupInfo => {
+            const el = groupInfo.element;
+            if (!el) return;
+            const groupTables = Array.isArray(groupInfo.data?.tables) ? groupInfo.data.tables : [];
+            this._routingSoftObstacles.push({
+                el,
+                groupTables,
+                x1: el.offsetLeft - groupPadding,
+                y1: el.offsetTop - groupPadding,
+                x2: el.offsetLeft + el.offsetWidth + groupPadding,
+                y2: el.offsetTop + el.offsetHeight + groupPadding,
+                boundaryBand: 26,
+                borderWeightBase: 520,
+                interiorWeightBase: 220
+            });
+        });
     }
 
     /**
-     * Build soft routing obstacles from group boxes so paths avoid skimming borders.
+     * Return strict routing obstacles excluding source/target tables.
+     * Filters from the shared cache built by _buildRoutingCache().
+     * @param {HTMLElement|null} fromEl - Source table element
+     * @param {HTMLElement|null} toEl - Target table element
+     * @returns {Array} Obstacle rectangles
+     */
+    getRoutingObstacles(fromEl, toEl) {
+        return (this._routingObstacles || [])
+            .filter(o => o.el !== fromEl && o.el !== toEl)
+            .map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 }));
+    }
+
+    /**
+     * Return soft routing obstacles (group boxes) with endpoint-adjusted weights.
+     * Filters from the shared cache built by _buildRoutingCache().
      * @param {HTMLElement|null} fromEl - Source table element
      * @param {HTMLElement|null} toEl - Target table element
      * @returns {Array} Soft obstacle rectangles
      */
     getRoutingSoftObstacles(fromEl, toEl) {
-        const groupPadding = 12;
-        const softObstacles = [];
-        const fromTableName = fromEl ? fromEl.getAttribute('data-table-name') : null;
-        const toTableName = toEl ? toEl.getAttribute('data-table-name') : null;
-
-        this.tableGroups.forEach(groupInfo => {
-            const el = groupInfo.element;
-            if (!el) return;
-            const groupTables = Array.isArray(groupInfo.data?.tables) ? groupInfo.data.tables : [];
-            const containsEndpoint = groupTables.includes(fromTableName) || groupTables.includes(toTableName);
-
-            const x1 = el.offsetLeft - groupPadding;
-            const y1 = el.offsetTop - groupPadding;
-            const x2 = x1 + el.offsetWidth + groupPadding * 2;
-            const y2 = y1 + el.offsetHeight + groupPadding * 2;
-
-            softObstacles.push({
-                x1,
-                y1,
-                x2,
-                y2,
-                boundaryBand: 26,
-                borderWeight: containsEndpoint ? 300 : 520,
-                interiorWeight: containsEndpoint ? 110 : 220
-            });
+        const fromName = fromEl?.getAttribute('data-table-name') ?? null;
+        const toName = toEl?.getAttribute('data-table-name') ?? null;
+        return (this._routingSoftObstacles || []).map(o => {
+            const containsEndpoint = o.groupTables.includes(fromName) || o.groupTables.includes(toName);
+            return {
+                x1: o.x1, y1: o.y1, x2: o.x2, y2: o.y2,
+                boundaryBand: o.boundaryBand,
+                borderWeight: containsEndpoint ? o.borderWeightBase * 0.58 : o.borderWeightBase,
+                interiorWeight: containsEndpoint ? o.interiorWeightBase * 0.5 : o.interiorWeightBase
+            };
         });
-
-        return softObstacles;
     }
 
     /**
@@ -1274,61 +1327,61 @@ export class DiagramRenderer {
     }
 
     /**
-     * Dijkstra shortest path for routing graph.
-     * @param {Object} graph - Graph object
+     * A* shortest path using a binary min-heap priority queue.
+     * Heuristic: Manhattan distance to the goal node.
+     * Replaces the previous Dijkstra O(k²) linear-scan implementation with O(k log k).
+     * @param {Object} graph - Graph object {nodes, edges}
      * @param {string} startId - Start node id
      * @param {string} endId - End node id
-     * @returns {Object|null} Route result
+     * @returns {Object|null} Route result {route, cost} or null
      */
     shortestPath(graph, startId, endId) {
-        const distances = {};
-        const previous = {};
-        const visited = new Set();
+        const endNode = graph.nodes[endId];
+        if (!endNode) return null;
 
-        Object.keys(graph.nodes).forEach(id => {
-            distances[id] = Infinity;
-            previous[id] = null;
-        });
-        distances[startId] = 0;
+        // Manhattan distance heuristic (admissible for axis-aligned moves)
+        const h = (id) => {
+            const n = graph.nodes[id];
+            return Math.abs(n.x - endNode.x) + Math.abs(n.y - endNode.y);
+        };
 
-        while (visited.size < Object.keys(graph.nodes).length) {
-            let current = null;
-            let best = Infinity;
+        const g = new Map();
+        const prev = new Map();
+        const closed = new Set();
+        const heap = new MinHeap();
 
-            Object.keys(graph.nodes).forEach(id => {
-                if (!visited.has(id) && distances[id] < best) {
-                    best = distances[id];
-                    current = id;
+        for (const id of Object.keys(graph.nodes)) g.set(id, Infinity);
+        g.set(startId, 0);
+        heap.push({ id: startId, f: h(startId) });
+
+        while (heap.size > 0) {
+            const { id: cur } = heap.pop();
+            if (cur === endId) break;
+            if (closed.has(cur)) continue;
+            closed.add(cur);
+
+            for (const edge of (graph.edges[cur] || [])) {
+                if (closed.has(edge.to)) continue;
+                const alt = g.get(cur) + edge.cost;
+                if (alt < (g.get(edge.to) ?? Infinity)) {
+                    g.set(edge.to, alt);
+                    prev.set(edge.to, cur);
+                    heap.push({ id: edge.to, f: alt + h(edge.to) });
                 }
-            });
-
-            if (!current || current === endId) break;
-            visited.add(current);
-
-            graph.edges[current].forEach(edge => {
-                const alt = distances[current] + edge.cost;
-                if (alt < distances[edge.to]) {
-                    distances[edge.to] = alt;
-                    previous[edge.to] = current;
-                }
-            });
+            }
         }
 
-        if (!Number.isFinite(distances[endId])) {
-            return null;
-        }
+        const goalCost = g.get(endId);
+        if (!Number.isFinite(goalCost)) return null;
 
         const path = [];
         let step = endId;
         while (step) {
             path.unshift(step);
-            step = previous[step];
+            step = prev.get(step) ?? null;
         }
 
-        return {
-            route: path,
-            cost: distances[endId]
-        };
+        return { route: path, cost: goalCost };
     }
 
     /**
