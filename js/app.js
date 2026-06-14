@@ -37,6 +37,11 @@ class ERDiagramApp {
 
         // Resize state
         this._isResizing = false;
+
+        // Search state
+        this._searchMatches = [];
+        this._searchMatchIndex = 0;
+        this._neighbourFilterActive = false;
     }
 
     /**
@@ -105,7 +110,12 @@ class ERDiagramApp {
             settingsBtn: document.getElementById('settingsBtn'),
             closeSettingsBtn: document.getElementById('closeSettingsBtn'),
             menuBtn: document.getElementById('menuBtn'),
-            actionsMenu: document.getElementById('actionsMenu')
+            actionsMenu: document.getElementById('actionsMenu'),
+            // Search
+            tableSearchInput: document.getElementById('tableSearchInput'),
+            searchResultCount: document.getElementById('searchResultCount'),
+            searchNeighboursBtn: document.getElementById('searchNeighboursBtn'),
+            clearSearchBtn: document.getElementById('clearSearchBtn'),
         };
 
         if (this.elements.viewport) {
@@ -292,6 +302,29 @@ class ERDiagramApp {
                 this.hideActionsMenu();
             }
         });
+
+        // Table search
+        if (this.elements.tableSearchInput) {
+            this.elements.tableSearchInput.addEventListener('input', debounce(() => {
+                this.onSearchInput();
+            }, 200));
+
+            this.elements.tableSearchInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    this.cycleSearchMatch();
+                } else if (e.key === 'Escape') {
+                    this.clearSearch();
+                }
+            });
+        }
+
+        if (this.elements.clearSearchBtn) {
+            this.elements.clearSearchBtn.addEventListener('click', () => this.clearSearch());
+        }
+
+        if (this.elements.searchNeighboursBtn) {
+            this.elements.searchNeighboursBtn.addEventListener('click', () => this.toggleNeighbourFilter());
+        }
     }
 
     /**
@@ -1486,6 +1519,142 @@ class ERDiagramApp {
             return;
         }
         exportManager.exportAsSQL(this.yamlData, 'postgresql', 'schema.sql');
+    }
+
+    // ──────────────────────────────────────────────
+    // Table Search
+    // ──────────────────────────────────────────────
+
+    onSearchInput() {
+        const query = this.elements.tableSearchInput.value.trim().toLowerCase();
+
+        if (!query) {
+            this.clearSearch();
+            return;
+        }
+
+        const allTables = Array.from(this.elements.canvas.querySelectorAll('.table'));
+        this._searchMatches = allTables.filter(el => {
+            const name = (el.getAttribute('data-table-name') || '').toLowerCase();
+            return name.includes(query);
+        });
+        this._searchMatchIndex = 0;
+
+        const count = this._searchMatches.length;
+        this.elements.searchResultCount.textContent = count === 0 ? 'No results' : `${count} result${count === 1 ? '' : 's'}`;
+        this.elements.clearSearchBtn.style.display = 'inline-flex';
+        this.elements.searchNeighboursBtn.style.display = count > 0 ? 'inline-flex' : 'none';
+
+        if (count > 0) {
+            this.focusSearchMatch(0);
+        } else {
+            diagramRenderer.clearHighlights();
+            if (this._neighbourFilterActive) {
+                this.applyNeighbourFilter(null);
+            }
+        }
+    }
+
+    cycleSearchMatch() {
+        if (this._searchMatches.length === 0) return;
+        this._searchMatchIndex = (this._searchMatchIndex + 1) % this._searchMatches.length;
+        this.focusSearchMatch(this._searchMatchIndex);
+    }
+
+    focusSearchMatch(index) {
+        const el = this._searchMatches[index];
+        if (!el) return;
+
+        const tableName = el.getAttribute('data-table-name');
+        diagramRenderer.highlightTable(tableName);
+
+        if (this._neighbourFilterActive) {
+            this.applyNeighbourFilter(tableName);
+        }
+
+        this.panToTable(el);
+
+        const count = this._searchMatches.length;
+        this.elements.searchResultCount.textContent = `${index + 1}/${count}`;
+    }
+
+    panToTable(tableEl) {
+        const tableX = parseInt(tableEl.style.left, 10) || 0;
+        const tableY = parseInt(tableEl.style.top, 10) || 0;
+        const tableW = tableEl.offsetWidth || 200;
+        const tableH = tableEl.offsetHeight || 100;
+
+        const viewportW = this.elements.viewport.offsetWidth;
+        const viewportH = this.elements.viewport.offsetHeight;
+
+        const currentZoom = stateManager.get('zoom');
+        const zoom = Math.max(currentZoom, 0.6);
+
+        const panX = viewportW / 2 - (tableX + tableW / 2) * zoom;
+        const panY = viewportH / 2 - (tableY + tableH / 2) * zoom;
+
+        this.setViewTransform(zoom, { x: panX, y: panY });
+    }
+
+    toggleNeighbourFilter() {
+        this._neighbourFilterActive = !this._neighbourFilterActive;
+        this.elements.searchNeighboursBtn.classList.toggle('active', this._neighbourFilterActive);
+
+        if (this._neighbourFilterActive && this._searchMatches.length > 0) {
+            const el = this._searchMatches[this._searchMatchIndex];
+            const tableName = el?.getAttribute('data-table-name');
+            this.applyNeighbourFilter(tableName);
+        } else {
+            this.applyNeighbourFilter(null);
+        }
+    }
+
+    applyNeighbourFilter(tableName) {
+        const allTables = this.elements.canvas.querySelectorAll('.table');
+        const svgEl = document.getElementById('connections');
+        const paths = svgEl ? svgEl.querySelectorAll('path') : [];
+
+        if (!tableName) {
+            allTables.forEach(el => el.classList.remove('search-dimmed'));
+            paths.forEach(p => p.classList.remove('search-dimmed'));
+            return;
+        }
+
+        const neighbourSet = new Set([tableName]);
+        paths.forEach(path => {
+            const from = path.getAttribute('data-from');
+            const to = path.getAttribute('data-to');
+            if (from === tableName || to === tableName) {
+                neighbourSet.add(from);
+                neighbourSet.add(to);
+            }
+        });
+
+        allTables.forEach(el => {
+            const name = el.getAttribute('data-table-name');
+            el.classList.toggle('search-dimmed', !neighbourSet.has(name));
+        });
+
+        paths.forEach(path => {
+            const from = path.getAttribute('data-from');
+            const to = path.getAttribute('data-to');
+            path.classList.toggle('search-dimmed', !neighbourSet.has(from) || !neighbourSet.has(to));
+        });
+    }
+
+    clearSearch() {
+        this.elements.tableSearchInput.value = '';
+        this.elements.searchResultCount.textContent = '';
+        this.elements.clearSearchBtn.style.display = 'none';
+        this.elements.searchNeighboursBtn.style.display = 'none';
+        this.elements.searchNeighboursBtn.classList.remove('active');
+
+        this._searchMatches = [];
+        this._searchMatchIndex = 0;
+        this._neighbourFilterActive = false;
+
+        diagramRenderer.clearHighlights();
+        this.applyNeighbourFilter(null);
     }
 }
 
