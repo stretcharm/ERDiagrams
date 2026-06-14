@@ -31,6 +31,10 @@ export class StateManager {
             yamlData: null,
             tablePositions: {},
 
+            // Focus/solo mode
+            focusedGroup: null,
+            preFocusTransform: null,
+
             // Dimensions cache
             tableDimensions: new Map()
         };
@@ -355,6 +359,8 @@ export class StateManager {
             searchQuery: '',
             yamlData: null,
             tablePositions: {},
+            focusedGroup: null,
+            preFocusTransform: null,
             tableDimensions: new Map()
         };
 

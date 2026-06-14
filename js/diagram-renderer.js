@@ -133,6 +133,12 @@ export class DiagramRenderer {
         // Extract relationships first
         this.extractRelationships(data.tables);
 
+        // Focus/solo mode: render only the selected group
+        if (settings.focusedGroup && data.groups?.[settings.focusedGroup]) {
+            this.renderFocusMode(data, positions, settings.focusedGroup);
+            return;
+        }
+
         // Render groups first (behind tables)
         if (data.groups) {
             this.renderGroups(data.groups, positions, data.tables);
@@ -154,6 +160,91 @@ export class DiagramRenderer {
         setTimeout(() => {
             this.renderRelationships(this.renderSettings.lineStyle, this.renderSettings.showCardinality);
         }, 100);
+    }
+
+    renderFocusMode(data, positions, focusedGroupKey) {
+        const groupData = data.groups[focusedGroupKey];
+        const groupTables = new Set(groupData.tables || []);
+
+        // Build a map of table → group name for stub labels
+        const tableToGroupName = {};
+        if (data.groups) {
+            Object.keys(data.groups).forEach(gKey => {
+                (data.groups[gKey].tables || []).forEach(tName => {
+                    tableToGroupName[tName] = data.groups[gKey].name || gKey;
+                });
+            });
+        }
+
+        // Render just the focused group box
+        const singleGroup = { [focusedGroupKey]: groupData };
+        this.renderGroups(singleGroup, positions, data.tables);
+
+        // Render focused group's tables
+        groupTables.forEach(tableName => {
+            if (!data.tables[tableName]) return;
+            this.renderTable(tableName, data.tables[tableName], positions[tableName] || { x: 0, y: 0 });
+        });
+
+        setTimeout(() => this.refitGroups(singleGroup, positions), 50);
+
+        // Collect outside tables referenced by cross-group relationships
+        const stubsNeeded = new Set();
+        this.relationships.forEach(rel => {
+            const fromIn = groupTables.has(rel.from);
+            const toIn = groupTables.has(rel.to);
+            if (fromIn && !toIn) stubsNeeded.add(rel.to);
+            if (!fromIn && toIn) stubsNeeded.add(rel.from);
+        });
+
+        // Place stub nodes to the right of focused tables
+        let maxX = 0, minY = Infinity;
+        groupTables.forEach(t => {
+            const p = positions[t] || { x: 0, y: 0 };
+            maxX = Math.max(maxX, p.x + 280);
+            minY = Math.min(minY, p.y);
+        });
+        if (!Number.isFinite(minY)) minY = 100;
+
+        let stubY = minY;
+        stubsNeeded.forEach(tableName => {
+            const groupName = tableToGroupName[tableName];
+            const label = groupName ? `${tableName}\n(${groupName})` : tableName;
+            this.renderStubNode(tableName, label, { x: maxX + 80, y: stubY });
+            stubY += 76;
+        });
+
+        setTimeout(() => {
+            this.renderRelationships(this.renderSettings.lineStyle, this.renderSettings.showCardinality);
+        }, 100);
+    }
+
+    renderStubNode(tableName, label, position) {
+        const stub = document.createElement('div');
+        stub.className = 'table stub-node';
+        stub.style.left = `${position.x}px`;
+        stub.style.top = `${position.y}px`;
+        stub.setAttribute('data-table-name', tableName);
+
+        const lines = label.split('\n');
+        const header = document.createElement('div');
+        header.className = 'table-header stub-header';
+        const nameEl = document.createElement('strong');
+        nameEl.textContent = lines[0];
+        header.appendChild(nameEl);
+        if (lines[1]) {
+            const sub = document.createElement('div');
+            sub.className = 'table-header-description';
+            sub.style.fontSize = '0.75rem';
+            sub.style.opacity = '0.8';
+            sub.textContent = lines[1];
+            header.appendChild(sub);
+        }
+        stub.appendChild(header);
+        this.canvas.appendChild(stub);
+
+        // Register under real name so renderRelationships can draw lines to it
+        this.tables.set(tableName, { element: stub, data: {}, position });
     }
 
     /**
@@ -264,6 +355,7 @@ export class DiagramRenderer {
                 );
 
                 const groupElement = this.createGroupElement(groupData, bounds);
+                groupElement.setAttribute('data-group-key', groupKey);
                 this.canvas.appendChild(groupElement);
                 this.tableGroups.set(groupKey, {
                     element: groupElement,
@@ -343,6 +435,15 @@ export class DiagramRenderer {
         dragHandle.textContent = '⋮⋮';
         dragHandle.style.color = title.style.color;
         title.appendChild(dragHandle);
+
+        const focusBtn = document.createElement('button');
+        focusBtn.className = 'group-focus-btn';
+        focusBtn.type = 'button';
+        focusBtn.textContent = '⊙';
+        focusBtn.title = 'Focus on this group';
+        focusBtn.setAttribute('aria-label', `Focus on group ${groupData.name}`);
+        focusBtn.style.color = title.style.color;
+        title.appendChild(focusBtn);
 
         group.appendChild(title);
 
