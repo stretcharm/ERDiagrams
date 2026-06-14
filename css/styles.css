@@ -1463,6 +1463,7 @@ input:focus {
     font-weight: 600;
 }
 
+<<<<<<< HEAD
 /* ===== Table Search ===== */
 .search-control-group {
     gap: 0.35rem;
@@ -1579,4 +1580,57 @@ path.search-dimmed {
     border-radius: 0.375rem !important;
     background: var(--bg-secondary) !important;
     color: var(--text-secondary) !important;
+}
+
+/* ===== Group Collapse Toggle ===== */
+.group-collapse-btn {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 0.7rem;
+    color: inherit;
+    padding: 0 0.2rem;
+    border-radius: 0.2rem;
+    line-height: 1;
+    opacity: 0.8;
+    flex-shrink: 0;
+    transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.group-collapse-btn:hover {
+    opacity: 1;
+    background: rgba(0, 0, 0, 0.25);
+}
+
+/* ===== Collapsed Group Node ===== */
+.table-group-collapsed {
+    width: auto !important;
+    height: auto !important;
+    min-width: 180px;
+    border-radius: 0.5rem;
+    border: 2px solid;
+    background: var(--bg-secondary);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    cursor: default;
+}
+
+.group-collapsed-header {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.45rem 0.6rem;
+    border-radius: 0.375rem;
+    font-weight: 600;
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+
+.group-collapsed-badge {
+    margin-left: auto;
+    background: rgba(0, 0, 0, 0.2);
+    border-radius: 1rem;
+    padding: 0.1rem 0.5rem;
+    font-size: 0.72rem;
+    font-weight: 500;
+    opacity: 0.85;
 }
