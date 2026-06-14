@@ -11,7 +11,7 @@ import {
     copyToClipboard
 } from './utils.js?v=20260523-4';
 import { stateManager } from './state.js?v=20260523-4';
-import { layoutEngine } from './layout-engine.js?v=20260523-4';
+import { layoutEngine } from './layout-engine.js?v=20260614-2';
 import { diagramRenderer } from './diagram-renderer.js?v=20260523-4';
 import { exportManager } from './export.js?v=20260523-4';
 import { sqlParser } from './sql-parser.js?v=20260523-4';

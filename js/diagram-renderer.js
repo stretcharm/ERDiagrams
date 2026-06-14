@@ -2,7 +2,7 @@
 
 import { CONFIG } from './config.js?v=20260523-4';
 import { createSVGElement, escapeHtml } from './utils.js?v=20260523-4';
-import { layoutEngine } from './layout-engine.js?v=20260523-4';
+import { layoutEngine } from './layout-engine.js?v=20260614-2';
 
 /**
  * Diagram Renderer class for creating and managing visual elements
