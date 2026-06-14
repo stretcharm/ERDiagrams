@@ -1,0 +1,27 @@
+# Dependencies — never useful for coding tasks
+node_modules/
+er-diagram-viewer/node_modules/
+
+# Build / compiled output
+dist/
+out/
+build/
+
+# Test artefacts
+test-results/
+coverage/
+
+# Temp / scratch files (old prototype copies live here)
+tmp/
+
+# Logs
+*.log
+dev.log
+
+# Historical planning & review docs — outdated, not load-bearing for coding tasks
+documentation/archive
+
+# Skill definitions bundled with the repo
+.claude/skills/
+.github/skills/
+
