@@ -51,6 +51,11 @@ class ERDiagramApp {
         this._minimapCtx = null;
         this._minimapDragging = false;
         this._minimapInfo = null;
+
+        // Layout worker
+        this._layoutWorker = null;
+        this._pendingLayouts = new Map();
+        this._layoutRequestId = 0;
     }
 
     /**
@@ -151,6 +156,47 @@ class ERDiagramApp {
         });
 
         this.initMinimap();
+        // Initialize layout web worker (falls back silently to sync if unsupported)
+        this._initLayoutWorker();
+    }
+
+    _initLayoutWorker() {
+        try {
+            this._layoutWorker = new Worker('./js/layout-worker.js', { type: 'module' });
+            this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
+                const resolve = this._pendingLayouts.get(id);
+                if (resolve) {
+                    this._pendingLayouts.delete(id);
+                    resolve(positions);
+                }
+            };
+            this._layoutWorker.onerror = () => {
+                this._layoutWorker = null;
+            };
+        } catch {
+            this._layoutWorker = null;
+        }
+    }
+
+    _calculatePositionsAsync(tableNames, tablesData, groups) {
+        if (!this._layoutWorker) {
+            return Promise.resolve(layoutEngine.calculatePositions(tableNames, tablesData, groups));
+        }
+        const id = ++this._layoutRequestId;
+        return new Promise((resolve) => {
+            this._pendingLayouts.set(id, resolve);
+            this._layoutWorker.postMessage({
+                id,
+                payload: {
+                    spacing: layoutEngine.spacing,
+                    layoutType: layoutEngine.layoutType,
+                    settings: layoutEngine.renderSettings,
+                    tableNames,
+                    tablesData: tablesData || null,
+                    groups: groups || null,
+                },
+            });
+        });
     }
 
     /**
@@ -544,7 +590,7 @@ class ERDiagramApp {
      * @param {string} yamlText
      * @param {boolean} updateEditor - Whether to sync to the editor textarea
      */
-    loadYAMLText(yamlText, updateEditor = true) {
+    async loadYAMLText(yamlText, updateEditor = true) {
         try {
             // Parse YAML
             const data = jsyaml.load(yamlText);
@@ -567,8 +613,8 @@ class ERDiagramApp {
             const activeSettings = stateManager.get('settings');
             layoutEngine.setRenderSettings(activeSettings);
 
-            // Calculate positions
-            const positions = layoutEngine.calculatePositions(
+            // Calculate positions (offloaded to layout worker when available)
+            const positions = await this._calculatePositionsAsync(
                 Object.keys(data.tables),
                 data.tables,
                 data.groups
@@ -713,7 +759,7 @@ class ERDiagramApp {
         clearTimeout(this._editorDebounceTimer);
         this.setEditorStatus('', 'Typing...');
 
-        this._editorDebounceTimer = setTimeout(() => {
+        this._editorDebounceTimer = setTimeout(async () => {
             const yamlText = this.elements.editorTextarea.value.trim();
             if (!yamlText) {
                 this.setEditorStatus('', 'Empty');
@@ -738,7 +784,7 @@ class ERDiagramApp {
                 const activeSettings = stateManager.get('settings');
                 layoutEngine.setRenderSettings(activeSettings);
 
-                const positions = layoutEngine.calculatePositions(
+                const positions = await this._calculatePositionsAsync(
                     Object.keys(data.tables),
                     data.tables,
                     data.groups
@@ -1225,13 +1271,13 @@ class ERDiagramApp {
      * Recompute layout from current YAML and settings, then re-render.
      * @param {boolean} fitAfter - Whether to fit viewport after render
      */
-    relayoutFromData(fitAfter = false) {
+    async relayoutFromData(fitAfter = false) {
         if (!this.yamlData) return;
 
         const settings = stateManager.get('settings');
         layoutEngine.setRenderSettings(settings);
 
-        const positions = layoutEngine.calculatePositions(
+        const positions = await this._calculatePositionsAsync(
             Object.keys(this.yamlData.tables),
             this.yamlData.tables,
             this.yamlData.groups
