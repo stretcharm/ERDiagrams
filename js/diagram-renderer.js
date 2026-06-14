@@ -540,6 +540,13 @@ export class DiagramRenderer {
         collapseBtn.style.color = title.style.color;
         title.appendChild(collapseBtn);
 
+        const fitBtn = document.createElement('button');
+        fitBtn.className = 'group-fit-btn';
+        fitBtn.textContent = '⊡';
+        fitBtn.title = 'Fit view to group';
+        fitBtn.style.color = title.style.color;
+        title.appendChild(fitBtn);
+
         group.appendChild(title);
 
         return group;

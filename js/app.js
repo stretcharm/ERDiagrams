@@ -12,7 +12,7 @@ import {
 } from './utils.js?v=20260523-4';
 import { stateManager } from './state.js?v=20260614-1';
 import { layoutEngine } from './layout-engine.js?v=20260614-2';
-import { diagramRenderer } from './diagram-renderer.js?v=20260614-1';
+import { diagramRenderer } from './diagram-renderer.js?v=20260614-7';
 import { exportManager } from './export.js?v=20260523-4';
 import { sqlParser } from './sql-parser.js?v=20260523-4';
 
@@ -45,6 +45,12 @@ class ERDiagramApp {
 
         // Focus/solo mode state
         this._focusedGroup = null;
+
+        // Minimap state
+        this._minimapCanvas = null;
+        this._minimapCtx = null;
+        this._minimapDragging = false;
+        this._minimapInfo = null;
     }
 
     /**
@@ -119,6 +125,8 @@ class ERDiagramApp {
             searchResultCount: document.getElementById('searchResultCount'),
             searchNeighboursBtn: document.getElementById('searchNeighboursBtn'),
             clearSearchBtn: document.getElementById('clearSearchBtn'),
+            minimapCanvas: document.getElementById('minimapCanvas'),
+            minimapContainer: document.getElementById('minimapContainer')
         };
 
         if (this.elements.viewport) {
@@ -141,6 +149,8 @@ class ERDiagramApp {
         stateManager.subscribe((state, updates) => {
             this.handleStateChange(state, updates);
         });
+
+        this.initMinimap();
     }
 
     /**
@@ -252,6 +262,16 @@ class ERDiagramApp {
             const groupKey = groupEl?.getAttribute('data-group-key');
             if (groupKey && this.yamlData?.groups?.[groupKey]) {
                 this.toggleGroupCollapse(groupKey);
+            }
+        });
+
+        // Fit-to-group button inside group title bars
+        this.elements.canvas.addEventListener('click', (e) => {
+            const fitBtn = e.target.closest('.group-fit-btn');
+            if (!fitBtn) return;
+            e.stopPropagation();
+            const groupEl = fitBtn.closest('[data-group-key]');
+            if (groupEl) this.fitToGroup(groupEl.getAttribute('data-group-key'));
         });
 
         // Keyboard shortcuts and pan modifier key state
@@ -994,6 +1014,211 @@ class ERDiagramApp {
         });
 
         this.makeDraggable();
+        setTimeout(() => this.updateMinimap(), 200);
+    }
+
+    // ──────────────────────────────────────────────
+    // Minimap
+    // ──────────────────────────────────────────────
+
+    initMinimap() {
+        const canvas = this.elements.minimapCanvas;
+        if (!canvas) return;
+
+        this._minimapCanvas = canvas;
+        this._minimapCtx = canvas.getContext('2d');
+
+        canvas.addEventListener('mousedown', (e) => {
+            this._minimapDragging = true;
+            this._panToMinimapPoint(e);
+        });
+        document.addEventListener('mousemove', (e) => {
+            if (this._minimapDragging) this._panToMinimapPoint(e);
+        });
+        document.addEventListener('mouseup', () => {
+            this._minimapDragging = false;
+        });
+
+        const toggleBtn = document.getElementById('minimapToggleBtn');
+        if (toggleBtn) {
+            toggleBtn.addEventListener('click', () => {
+                this.elements.minimapContainer.classList.toggle('minimap-hidden');
+            });
+        }
+    }
+
+    _panToMinimapPoint(e) {
+        if (!this._minimapInfo) return;
+        const rect = this._minimapCanvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+
+        const { scale, offsetX, offsetY, minX, minY } = this._minimapInfo;
+        const worldX = (mx - offsetX) / scale + minX;
+        const worldY = (my - offsetY) / scale + minY;
+
+        const zoom = stateManager.get('zoom');
+        const vw = this.elements.viewport.offsetWidth;
+        const vh = this.elements.viewport.offsetHeight;
+        const panX = vw / 2 - worldX * zoom;
+        const panY = vh / 2 - worldY * zoom;
+
+        this.setViewTransform(zoom, { x: panX, y: panY });
+    }
+
+    updateMinimap() {
+        if (!this._minimapCtx) return;
+
+        const ctx = this._minimapCtx;
+        const canvas = this._minimapCanvas;
+        const W = canvas.width;
+        const H = canvas.height;
+
+        ctx.clearRect(0, 0, W, H);
+
+        const tables = this.elements.canvas.querySelectorAll('.table');
+        if (tables.length === 0) return;
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        tables.forEach(t => {
+            const x = parseInt(t.style.left, 10) || 0;
+            const y = parseInt(t.style.top, 10) || 0;
+            const w = t.offsetWidth || 200;
+            const h = t.offsetHeight || 80;
+            minX = Math.min(minX, x);
+            minY = Math.min(minY, y);
+            maxX = Math.max(maxX, x + w);
+            maxY = Math.max(maxY, y + h);
+        });
+
+        const pad = 8;
+        const contentW = Math.max(maxX - minX, 1);
+        const contentH = Math.max(maxY - minY, 1);
+        const scaleX = (W - pad * 2) / contentW;
+        const scaleY = (H - pad * 2) / contentH;
+        const scale = Math.min(scaleX, scaleY);
+        const offsetX = pad + ((W - pad * 2) - contentW * scale) / 2;
+        const offsetY = pad + ((H - pad * 2) - contentH * scale) / 2;
+
+        this._minimapInfo = { scale, offsetX, offsetY, minX, minY };
+
+        // Draw group backgrounds
+        if (this.yamlData?.groups) {
+            Object.values(this.yamlData.groups).forEach(gData => {
+                if (!gData.tables?.length) return;
+                let gMinX = Infinity, gMinY = Infinity, gMaxX = -Infinity, gMaxY = -Infinity;
+                gData.tables.forEach(tName => {
+                    const el = this.elements.canvas.querySelector(`[data-table-name="${tName}"]`);
+                    if (!el) return;
+                    const x = parseInt(el.style.left, 10) || 0;
+                    const y = parseInt(el.style.top, 10) || 0;
+                    gMinX = Math.min(gMinX, x);
+                    gMinY = Math.min(gMinY, y);
+                    gMaxX = Math.max(gMaxX, x + (el.offsetWidth || 200));
+                    gMaxY = Math.max(gMaxY, y + (el.offsetHeight || 80));
+                });
+                if (!Number.isFinite(gMinX)) return;
+                const color = gData.color || '#4a9eff';
+                ctx.fillStyle = color + '28';
+                ctx.strokeStyle = color + '99';
+                ctx.lineWidth = 0.5;
+                ctx.fillRect(
+                    offsetX + (gMinX - minX - 20) * scale,
+                    offsetY + (gMinY - minY - 20) * scale,
+                    (gMaxX - gMinX + 40) * scale,
+                    (gMaxY - gMinY + 40) * scale,
+                );
+                ctx.strokeRect(
+                    offsetX + (gMinX - minX - 20) * scale,
+                    offsetY + (gMinY - minY - 20) * scale,
+                    (gMaxX - gMinX + 40) * scale,
+                    (gMaxY - gMinY + 40) * scale,
+                );
+            });
+        }
+
+        // Draw table boxes
+        ctx.fillStyle = 'rgba(74, 158, 255, 0.35)';
+        ctx.strokeStyle = 'rgba(74, 158, 255, 0.85)';
+        ctx.lineWidth = 0.5;
+        tables.forEach(t => {
+            const x = parseInt(t.style.left, 10) || 0;
+            const y = parseInt(t.style.top, 10) || 0;
+            const w = t.offsetWidth || 200;
+            const h = t.offsetHeight || 80;
+            const mx = offsetX + (x - minX) * scale;
+            const my = offsetY + (y - minY) * scale;
+            const mw = Math.max(w * scale, 2);
+            const mh = Math.max(h * scale, 2);
+            ctx.fillRect(mx, my, mw, mh);
+            ctx.strokeRect(mx, my, mw, mh);
+        });
+
+        // Draw viewport indicator using live currentTransform
+        const zoom = stateManager.get('zoom');
+        const pan = this.currentTransform || stateManager.get('pan') || { x: 0, y: 0 };
+        const vw = this.elements.viewport.offsetWidth;
+        const vh = this.elements.viewport.offsetHeight;
+
+        const vpLeft = -pan.x / zoom;
+        const vpTop = -pan.y / zoom;
+        const vpW = vw / zoom;
+        const vpH = vh / zoom;
+
+        const vx = offsetX + (vpLeft - minX) * scale;
+        const vy = offsetY + (vpTop - minY) * scale;
+        const vW = vpW * scale;
+        const vH = vpH * scale;
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+        ctx.fillRect(vx, vy, vW, vH);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(vx, vy, vW, vH);
+    }
+
+    /**
+     * Zoom/pan to fit all tables belonging to a group.
+     * @param {string} groupKey
+     */
+    fitToGroup(groupKey) {
+        const groupData = this.yamlData?.groups?.[groupKey];
+        if (!groupData?.tables?.length) return;
+
+        const tableEls = groupData.tables
+            .map(t => this.elements.canvas.querySelector(`[data-table-name="${t}"]`))
+            .filter(Boolean);
+
+        if (tableEls.length === 0) return;
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        tableEls.forEach(el => {
+            const x = parseInt(el.style.left, 10) || 0;
+            const y = parseInt(el.style.top, 10) || 0;
+            minX = Math.min(minX, x);
+            minY = Math.min(minY, y);
+            maxX = Math.max(maxX, x + (el.offsetWidth || 200));
+            maxY = Math.max(maxY, y + (el.offsetHeight || 80));
+        });
+
+        const contentW = Math.max(maxX - minX, 1);
+        const contentH = Math.max(maxY - minY, 1);
+        const vw = this.elements.viewport.offsetWidth;
+        const vh = this.elements.viewport.offsetHeight;
+        const margin = 80;
+        const zoom = Math.max(
+            CONFIG.CANVAS.MIN_ZOOM,
+            Math.min(
+                (vw - margin * 2) / contentW,
+                (vh - margin * 2) / contentH,
+                CONFIG.CANVAS.MAX_ZOOM,
+            ),
+        );
+        const panX = (vw - contentW * zoom) / 2 - minX * zoom;
+        const panY = (vh - contentH * zoom) / 2 - minY * zoom;
+
+        this.setViewTransform(zoom, { x: panX, y: panY });
+        showToast(`Fitted to "${groupData.name || groupKey}"`, 'info', 1500);
     }
 
     /**
@@ -1367,6 +1592,7 @@ class ERDiagramApp {
             pan: { ...pan }
         });
         this.applyCanvasTransform(zoom, pan);
+        this.updateMinimap();
     }
 
     /**
@@ -1438,6 +1664,7 @@ class ERDiagramApp {
         this.currentTransform.y += deltaY;
 
         this.applyCanvasTransform(zoom, this.currentTransform);
+        this.updateMinimap();
 
         this.panStart = { x: e.clientX, y: e.clientY };
     }
