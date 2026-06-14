@@ -431,6 +431,67 @@ export class LayoutEngine {
     }
 
     /**
+     * Sort group keys so that groups with many cross-group FK relationships end up
+     * adjacent in the grid (greedy nearest-neighbour on an edge-weight graph).
+     * Returns a reordered copy of Object.keys(groupedTables).
+     */
+    _sortGroupsByConnectivity(groupedTables, tablesData) {
+        const keys = Object.keys(groupedTables);
+        if (keys.length <= 2) return keys;
+
+        // Build table → group map
+        const tableToGroup = {};
+        keys.forEach(gk => groupedTables[gk].forEach(t => { tableToGroup[t] = gk; }));
+
+        // Count FK edges crossing each pair of groups
+        const edgeWeights = {};
+        keys.forEach(gk => {
+            groupedTables[gk].forEach(tName => {
+                (tablesData?.[tName]?.columns || []).forEach(col => {
+                    const target = tableToGroup[col.foreign_key?.table];
+                    if (target && target !== gk) {
+                        const pairKey = gk < target ? `${gk}|${target}` : `${target}|${gk}`;
+                        edgeWeights[pairKey] = (edgeWeights[pairKey] || 0) + 1;
+                    }
+                });
+            });
+        });
+
+        // Total connectivity per group
+        const totalWeight = {};
+        keys.forEach(g => { totalWeight[g] = 0; });
+        Object.keys(edgeWeights).forEach(pk => {
+            const [g1, g2] = pk.split('|');
+            totalWeight[g1] += edgeWeights[pk];
+            totalWeight[g2] += edgeWeights[pk];
+        });
+
+        // Greedy ordering: start with the most-connected group, then always
+        // add the candidate with highest summed weight to already-placed groups
+        const ordered = [];
+        const remaining = new Set(keys);
+        const start = keys.reduce((best, g) => (totalWeight[g] > totalWeight[best] ? g : best), keys[0]);
+        ordered.push(start);
+        remaining.delete(start);
+
+        while (remaining.size > 0) {
+            let bestNext = null, bestScore = -1;
+            for (const candidate of remaining) {
+                let score = 0;
+                for (const placed of ordered) {
+                    const pk = candidate < placed ? `${candidate}|${placed}` : `${placed}|${candidate}`;
+                    score += edgeWeights[pk] || 0;
+                }
+                if (score > bestScore) { bestScore = score; bestNext = candidate; }
+            }
+            ordered.push(bestNext);
+            remaining.delete(bestNext);
+        }
+
+        return ordered;
+    }
+
+    /**
      * Calculate grouped table positions
      * @param {Array} tableNames - Array of table names
      * @param {Object} tablesData - Table data object
@@ -465,8 +526,8 @@ export class LayoutEngine {
             }
         });
 
-        // Build ordered list of groups (+ ungrouped as final entry)
-        const groupEntries = Object.keys(groupedTables).map(key => ({
+        // Build ordered list of groups sorted by inter-group connectivity (+ ungrouped as final entry)
+        const groupEntries = this._sortGroupsByConnectivity(groupedTables, tablesData).map(key => ({
             key,
             tables: groupedTables[key]
         }));
