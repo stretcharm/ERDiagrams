@@ -1,3 +1,9 @@
+> **Scope note (June 2026):** The sections below ("Technology Stack" through "Migration Path")
+> describe an *aspirational* full-stack rewrite (React/TypeScript/Node/Postgres). The current product is
+> a deliberately zero-build, vanilla-JS app (see `.claude/CLAUDE.md`). For work we actually intend to do
+> against the current codebase, see **[Concrete Improvement Proposals](#concrete-improvement-proposals-june-2026)**
+> at the end of this document, which maps directly to tracked GitHub issues.
+
 Based on your existing ER diagram app, here's a comprehensive design and architecture for a more complete solution:
 
 ## Technology Stack
@@ -237,3 +243,85 @@ services:
 5. **Phase 5**: Implement advanced features
 
 This architecture provides a solid foundation for building a professional-grade ER diagram tool that can scale with user needs while maintaining performance and reliability.
+
+---
+
+# Concrete Improvement Proposals (June 2026)
+
+This section is grounded in the **current** vanilla-JS, zero-build codebase (`index.html` + `js/` + `css/`)
+and is the actionable plan. The dominant theme is **layout quality** and **scaling to large, complex
+databases**. Each proposal links to a tracked GitHub issue.
+
+## Where the current layout falls short
+
+| Area | Current behaviour | File | Problem at scale |
+|------|-------------------|------|------------------|
+| Grid layout | `ceil(sqrt(n))` grid by insertion order; relationships ignored | `js/layout-engine.js:208` | Related tables placed far apart → long, crossing connectors |
+| Hierarchical layout | Topological levels, but no within-level ordering and no parent centering | `js/layout-engine.js:281` | Dense FK graphs become a tangle |
+| Collision resolution | 140 iterations of all-pairs O(n²) checks, 1px nudges | `js/layout-engine.js:563` | Slow + sprawling on big schemas |
+| Force optimization | All-pairs O(n²) repulsion, fixed iterations, main thread | `js/layout-engine.js:704` | Freezes UI on large inputs |
+| Grouped packing | Groups gridded by iteration order; intra-group = `sqrt(n)` grid | `js/layout-engine.js:320` | Connected groups/tables not placed near each other |
+| Connector routing | Per-edge O(obstacles²) waypoints + O(points²) visibility graph + O(V²) Dijkstra, every render | `js/diagram-renderer.js:915` | Effectively unusable for dense diagrams |
+| Rendering | Every table is always a DOM node; full re-render each change | `js/diagram-renderer.js:127` | No virtualization → slow pan/zoom |
+| Navigation | Auto-fit + manual zoom only | — | No minimap, search, or per-group focus |
+
+## Proposals
+
+### 1. Relationship-aware layered layout — [#1](../../issues/1)
+Replace the naive grid/hierarchical placement with a hand-rolled **Sugiyama-style layered layout** as the
+default auto-layout (no Dagre/ELK dependency required to preserve the zero-build constraint):
+layer assignment (reuse `buildDependencyGraph`/`topologicalSort`) → **barycenter/median crossing
+minimization** across layers → coordinate assignment that centers parents over children and respects measured
+table sizes. Break cycles before ranking; place M:N bridge tables between their parents.
+
+### 2. Scalable collision & force optimization — [#2](../../issues/2)
+Introduce a **uniform spatial grid / hash** so overlap and repulsion checks only test neighbours
+(O(n²) → ~O(n)). Separate colliding tables along the minimum-translation vector in one step; bail out on
+convergence instead of a fixed 140/18 iterations.
+
+### 3. Scalable orthogonal routing — [#3](../../issues/3)
+Build **one shared coarse routing grid per render** and run **A\* with a binary heap** per edge against it,
+instead of a fresh O(points²) visibility graph per edge. Add lane/channel offsets for parallel edges, reroute
+only affected edges on drag, and spatially index the bridge/crossing pass.
+
+### 4. Virtualized rendering + Web Worker layout — [#4](../../issues/4)
+Mount only tables/connectors intersecting the viewport (+ margin) and recycle nodes on pan/zoom. Move layout
+and routing into a **Web Worker** so large schemas don't block the main thread.
+
+### 5. View a single group in isolation (focus/solo mode) — [#5](../../issues/5)  ← *explicit request*
+Let the user **focus one group**: render only its tables, re-layout and fit to them, and represent cross-group
+relationships as labeled boundary stubs so they aren't lost. Provide a clear "Show all" exit that restores the
+prior view; optionally encode the focused group in the shareable URL.
+
+### 6. Collapse / expand groups — [#6](../../issues/6)
+Collapse a whole group to a **single node** (name + table count); aggregate inter-group edges onto the collapsed
+node; persist collapsed state. Layout/routing treat a collapsed group as one box. Together with #5 this is the
+primary toolset for taming large schemas.
+
+### 7. Minimap + fit-to-group/selection — [#7](../../issues/7)
+Add a corner **minimap** with a draggable viewport rectangle, plus fit-to-group and fit-to-selection actions.
+Render the minimap from bounding boxes, not full table DOM.
+
+### 8. Table search, filter & relationship highlighting — [#8](../../issues/8)
+A **search box** to find tables (and columns); filter to a table plus its N-hop neighbours; wire results to the
+existing `highlightTable`/`clearHighlights` (`js/diagram-renderer.js:1552`).
+
+### 9. Group-aware packing — [#9](../../issues/9)
+Seed group placement from a **group-level connectivity graph** (edge weight = FK count between groups) before the
+existing force pass, and apply the #1 layered layout **within** each group instead of a `sqrt(n)` grid.
+
+## Suggested sequencing
+
+1. **Foundation / perf:** #2 (spatial grid) and #3 (routing) remove the O(n²) cliffs that block everything else.
+2. **Layout quality:** #1 (layered layout), then #9 (group-aware packing, depends on #1).
+3. **Large-schema UX:** #5 (group focus — the headline request) and #6 (collapse), then #7 (minimap) and #8 (search).
+4. **Polish at scale:** #4 (virtualization + worker) once the algorithms above are in place.
+
+## Additional suggestions (not yet ticketed)
+
+- **Auto-pick the best layout** for the input (e.g. layered when the FK graph is mostly a DAG, packed-grid when sparse) instead of defaulting to grid.
+- **Edge bundling / shared trunks** for tables with many FKs to the same parent, to cut visual clutter.
+- **Manual layout lock** per table/group so hand-tuned positions survive re-layout (positions already persist in state — expose a lock flag).
+- **Export the current viewport / focused group only**, not just the whole diagram (`js/export.js`).
+- **Performance test fixtures**: add large synthetic schemas (50/100/200 tables) under `tests/` as layout/routing benchmarks and regression guards.
+- **Incremental layout on edit** rather than full recompute, to keep large diagrams responsive while editing YAML.
