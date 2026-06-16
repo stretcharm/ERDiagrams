@@ -1,0 +1,363 @@
+settings:
+  detail_mode: detailed
+  column_mode: all
+  max_visible_columns: 10
+
+groups:
+  orders_group:
+    name: "Orders"
+    color: "#3a6a8a"
+    tables:
+      - orders
+      - order_details
+
+  catalog:
+    name: "Product Catalog"
+    color: "#4a7c59"
+    tables:
+      - products
+      - categories
+      - suppliers
+
+  people:
+    name: "People"
+    color: "#8a6a3a"
+    tables:
+      - customers
+      - employees
+      - shippers
+
+  geography:
+    name: "Geography"
+    color: "#6a3a8a"
+    tables:
+      - region
+      - territories
+      - employee_territories
+      - us_states
+
+  demographics:
+    name: "Customer Demographics"
+    color: "#8a3a4a"
+    tables:
+      - customer_demographics
+      - customer_customer_demo
+
+tables:
+  categories:
+    description: "Product categories"
+    columns:
+      - name: category_id
+        type: SMALLINT
+        primary_key: true
+        auto_increment: true
+      - name: category_name
+        type: VARCHAR(15)
+      - name: description
+        type: TEXT
+      - name: picture
+        type: BYTEA
+        description: "Category image"
+
+  suppliers:
+    description: "Product suppliers"
+    columns:
+      - name: supplier_id
+        type: SMALLINT
+        primary_key: true
+        auto_increment: true
+      - name: company_name
+        type: VARCHAR(40)
+      - name: contact_name
+        type: VARCHAR(30)
+      - name: contact_title
+        type: VARCHAR(30)
+      - name: address
+        type: VARCHAR(60)
+      - name: city
+        type: VARCHAR(15)
+      - name: region
+        type: VARCHAR(15)
+      - name: postal_code
+        type: VARCHAR(10)
+      - name: country
+        type: VARCHAR(15)
+      - name: phone
+        type: VARCHAR(24)
+      - name: fax
+        type: VARCHAR(24)
+      - name: homepage
+        type: TEXT
+
+  products:
+    description: "Products available for sale"
+    columns:
+      - name: product_id
+        type: SMALLINT
+        primary_key: true
+        auto_increment: true
+      - name: product_name
+        type: VARCHAR(40)
+      - name: supplier_id
+        type: SMALLINT
+        foreign_key:
+          table: suppliers
+          column: supplier_id
+          cardinality: many-to-one
+      - name: category_id
+        type: SMALLINT
+        foreign_key:
+          table: categories
+          column: category_id
+          cardinality: many-to-one
+      - name: quantity_per_unit
+        type: VARCHAR(20)
+      - name: unit_price
+        type: REAL
+      - name: units_in_stock
+        type: SMALLINT
+      - name: units_on_order
+        type: SMALLINT
+      - name: reorder_level
+        type: SMALLINT
+      - name: discontinued
+        type: INTEGER
+
+  shippers:
+    description: "Freight shipping companies"
+    columns:
+      - name: shipper_id
+        type: SMALLINT
+        primary_key: true
+        auto_increment: true
+      - name: company_name
+        type: VARCHAR(40)
+      - name: phone
+        type: VARCHAR(24)
+
+  customers:
+    description: "Customers who place orders"
+    columns:
+      - name: customer_id
+        type: VARCHAR(5)
+        primary_key: true
+        description: "5-char company code"
+      - name: company_name
+        type: VARCHAR(40)
+      - name: contact_name
+        type: VARCHAR(30)
+      - name: contact_title
+        type: VARCHAR(30)
+      - name: address
+        type: VARCHAR(60)
+      - name: city
+        type: VARCHAR(15)
+      - name: region
+        type: VARCHAR(15)
+      - name: postal_code
+        type: VARCHAR(10)
+      - name: country
+        type: VARCHAR(15)
+      - name: phone
+        type: VARCHAR(24)
+      - name: fax
+        type: VARCHAR(24)
+
+  customer_demographics:
+    description: "Customer segment types"
+    columns:
+      - name: customer_type_id
+        type: VARCHAR(5)
+        primary_key: true
+      - name: customer_desc
+        type: TEXT
+
+  customer_customer_demo:
+    description: "Junction — customers to demographic segments"
+    columns:
+      - name: customer_id
+        type: VARCHAR(5)
+        primary_key: true
+        foreign_key:
+          table: customers
+          column: customer_id
+          cardinality: many-to-one
+      - name: customer_type_id
+        type: VARCHAR(5)
+        primary_key: true
+        foreign_key:
+          table: customer_demographics
+          column: customer_type_id
+          cardinality: many-to-one
+
+  employees:
+    description: "Employees and their manager hierarchy"
+    columns:
+      - name: employee_id
+        type: SMALLINT
+        primary_key: true
+        auto_increment: true
+      - name: last_name
+        type: VARCHAR(20)
+      - name: first_name
+        type: VARCHAR(10)
+      - name: title
+        type: VARCHAR(30)
+      - name: title_of_courtesy
+        type: VARCHAR(25)
+      - name: birth_date
+        type: DATE
+      - name: hire_date
+        type: DATE
+      - name: address
+        type: VARCHAR(60)
+      - name: city
+        type: VARCHAR(15)
+      - name: region
+        type: VARCHAR(15)
+      - name: postal_code
+        type: VARCHAR(10)
+      - name: country
+        type: VARCHAR(15)
+      - name: home_phone
+        type: VARCHAR(24)
+      - name: extension
+        type: VARCHAR(4)
+      - name: photo
+        type: BYTEA
+      - name: notes
+        type: TEXT
+      - name: reports_to
+        type: SMALLINT
+        foreign_key:
+          table: employees
+          column: employee_id
+          cardinality: many-to-one
+      - name: photo_path
+        type: VARCHAR(255)
+
+  orders:
+    description: "Customer orders"
+    columns:
+      - name: order_id
+        type: SMALLINT
+        primary_key: true
+        auto_increment: true
+      - name: customer_id
+        type: VARCHAR(5)
+        foreign_key:
+          table: customers
+          column: customer_id
+          cardinality: many-to-one
+      - name: employee_id
+        type: SMALLINT
+        foreign_key:
+          table: employees
+          column: employee_id
+          cardinality: many-to-one
+      - name: order_date
+        type: DATE
+      - name: required_date
+        type: DATE
+      - name: shipped_date
+        type: DATE
+      - name: ship_via
+        type: SMALLINT
+        foreign_key:
+          table: shippers
+          column: shipper_id
+          cardinality: many-to-one
+      - name: freight
+        type: REAL
+      - name: ship_name
+        type: VARCHAR(40)
+      - name: ship_address
+        type: VARCHAR(60)
+      - name: ship_city
+        type: VARCHAR(15)
+      - name: ship_region
+        type: VARCHAR(15)
+      - name: ship_postal_code
+        type: VARCHAR(10)
+      - name: ship_country
+        type: VARCHAR(15)
+
+  order_details:
+    description: "Line items on an order"
+    columns:
+      - name: order_id
+        type: SMALLINT
+        primary_key: true
+        foreign_key:
+          table: orders
+          column: order_id
+          cardinality: many-to-one
+      - name: product_id
+        type: SMALLINT
+        primary_key: true
+        foreign_key:
+          table: products
+          column: product_id
+          cardinality: many-to-one
+      - name: unit_price
+        type: REAL
+      - name: quantity
+        type: SMALLINT
+      - name: discount
+        type: REAL
+
+  region:
+    description: "Sales regions of the US"
+    columns:
+      - name: region_id
+        type: SMALLINT
+        primary_key: true
+      - name: region_description
+        type: VARCHAR(60)
+
+  territories:
+    description: "Sales territories within a region"
+    columns:
+      - name: territory_id
+        type: VARCHAR(20)
+        primary_key: true
+      - name: territory_description
+        type: VARCHAR(60)
+      - name: region_id
+        type: SMALLINT
+        foreign_key:
+          table: region
+          column: region_id
+          cardinality: many-to-one
+
+  employee_territories:
+    description: "Junction — employees assigned to territories"
+    columns:
+      - name: employee_id
+        type: SMALLINT
+        primary_key: true
+        foreign_key:
+          table: employees
+          column: employee_id
+          cardinality: many-to-one
+      - name: territory_id
+        type: VARCHAR(20)
+        primary_key: true
+        foreign_key:
+          table: territories
+          column: territory_id
+          cardinality: many-to-one
+
+  us_states:
+    description: "US state reference data"
+    columns:
+      - name: state_id
+        type: SMALLINT
+        primary_key: true
+        auto_increment: true
+      - name: state_name
+        type: VARCHAR(100)
+      - name: state_abbr
+        type: VARCHAR(2)
+      - name: state_region
+        type: VARCHAR(50)

@@ -1,0 +1,101 @@
+settings:
+  detail_mode: detailed
+  column_mode: all
+  max_visible_columns: 10
+
+groups:
+  org:
+    name: "Organisation"
+    color: "#8a4a3a"
+    tables:
+      - DEPT
+      - EMP
+
+  payroll:
+    name: "Payroll"
+    color: "#4a6a3a"
+    tables:
+      - SALGRADE
+      - BONUS
+
+tables:
+  DEPT:
+    description: "Company departments"
+    columns:
+      - name: DEPTNO
+        type: NUMBER(2)
+        primary_key: true
+        description: "Department number"
+      - name: DNAME
+        type: VARCHAR2(14)
+        description: "Department name"
+      - name: LOC
+        type: VARCHAR2(13)
+        description: "City location"
+
+  EMP:
+    description: "Employees — self-referencing manager hierarchy"
+    columns:
+      - name: EMPNO
+        type: NUMBER(4)
+        primary_key: true
+        description: "Employee number"
+      - name: ENAME
+        type: VARCHAR2(10)
+        description: "Employee name"
+      - name: JOB
+        type: VARCHAR2(9)
+        description: "Job title"
+      - name: MGR
+        type: NUMBER(4)
+        description: "Manager's employee number"
+        foreign_key:
+          table: EMP
+          column: EMPNO
+          cardinality: many-to-one
+      - name: HIREDATE
+        type: DATE
+        description: "Date hired"
+      - name: SAL
+        type: NUMBER(7,2)
+        description: "Monthly salary"
+      - name: COMM
+        type: NUMBER(7,2)
+        description: "Commission (sales staff only)"
+      - name: DEPTNO
+        type: NUMBER(2)
+        description: "Department the employee belongs to"
+        foreign_key:
+          table: DEPT
+          column: DEPTNO
+          cardinality: many-to-one
+
+  SALGRADE:
+    description: "Salary grade bands"
+    columns:
+      - name: GRADE
+        type: NUMBER
+        primary_key: true
+        description: "Grade level (1–5)"
+      - name: LOSAL
+        type: NUMBER
+        description: "Lowest salary in this grade"
+      - name: HISAL
+        type: NUMBER
+        description: "Highest salary in this grade"
+
+  BONUS:
+    description: "Employee bonus records (no FK — denormalised by design)"
+    columns:
+      - name: ENAME
+        type: VARCHAR2(10)
+        description: "Employee name"
+      - name: JOB
+        type: VARCHAR2(9)
+        description: "Job title"
+      - name: SAL
+        type: NUMBER
+        description: "Salary at time of bonus"
+      - name: COMM
+        type: NUMBER
+        description: "Commission at time of bonus"

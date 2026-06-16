@@ -1,0 +1,271 @@
+settings:
+  detail_mode: detailed
+  column_mode: all
+  max_visible_columns: 10
+
+groups:
+  catalog:
+    name: "Music Catalog"
+    color: "#4a7c59"
+    tables:
+      - Artist
+      - Album
+      - Track
+      - Genre
+      - MediaType
+
+  sales:
+    name: "Sales"
+    color: "#3a6a8a"
+    tables:
+      - Customer
+      - Employee
+      - Invoice
+      - InvoiceLine
+
+  playlists:
+    name: "Playlists"
+    color: "#7a4a8a"
+    tables:
+      - Playlist
+      - PlaylistTrack
+
+tables:
+  Artist:
+    description: "Music artists and bands"
+    columns:
+      - name: ArtistId
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: NVARCHAR(120)
+
+  Album:
+    description: "Albums released by an artist"
+    columns:
+      - name: AlbumId
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Title
+        type: NVARCHAR(160)
+      - name: ArtistId
+        type: INTEGER
+        foreign_key:
+          table: Artist
+          column: ArtistId
+          cardinality: many-to-one
+
+  Genre:
+    description: "Music genres"
+    columns:
+      - name: GenreId
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: NVARCHAR(120)
+
+  MediaType:
+    description: "Media formats (MP3, AAC, etc.)"
+    columns:
+      - name: MediaTypeId
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: NVARCHAR(120)
+
+  Track:
+    description: "Individual music tracks"
+    columns:
+      - name: TrackId
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: NVARCHAR(200)
+      - name: AlbumId
+        type: INTEGER
+        foreign_key:
+          table: Album
+          column: AlbumId
+          cardinality: many-to-one
+      - name: MediaTypeId
+        type: INTEGER
+        foreign_key:
+          table: MediaType
+          column: MediaTypeId
+          cardinality: many-to-one
+      - name: GenreId
+        type: INTEGER
+        foreign_key:
+          table: Genre
+          column: GenreId
+          cardinality: many-to-one
+      - name: Composer
+        type: NVARCHAR(220)
+      - name: Milliseconds
+        type: INTEGER
+      - name: Bytes
+        type: INTEGER
+      - name: UnitPrice
+        type: NUMERIC(10,2)
+
+  Employee:
+    description: "Store employees and support reps"
+    columns:
+      - name: EmployeeId
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: LastName
+        type: NVARCHAR(20)
+      - name: FirstName
+        type: NVARCHAR(20)
+      - name: Title
+        type: NVARCHAR(30)
+      - name: ReportsTo
+        type: INTEGER
+        foreign_key:
+          table: Employee
+          column: EmployeeId
+          cardinality: many-to-one
+      - name: BirthDate
+        type: DATETIME
+      - name: HireDate
+        type: DATETIME
+      - name: Address
+        type: NVARCHAR(70)
+      - name: City
+        type: NVARCHAR(40)
+      - name: State
+        type: NVARCHAR(40)
+      - name: Country
+        type: NVARCHAR(40)
+      - name: PostalCode
+        type: NVARCHAR(10)
+      - name: Phone
+        type: NVARCHAR(24)
+      - name: Fax
+        type: NVARCHAR(24)
+      - name: Email
+        type: NVARCHAR(60)
+
+  Customer:
+    description: "Store customers"
+    columns:
+      - name: CustomerId
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: FirstName
+        type: NVARCHAR(40)
+      - name: LastName
+        type: NVARCHAR(20)
+      - name: Company
+        type: NVARCHAR(80)
+      - name: Address
+        type: NVARCHAR(70)
+      - name: City
+        type: NVARCHAR(40)
+      - name: State
+        type: NVARCHAR(40)
+      - name: Country
+        type: NVARCHAR(40)
+      - name: PostalCode
+        type: NVARCHAR(10)
+      - name: Phone
+        type: NVARCHAR(24)
+      - name: Fax
+        type: NVARCHAR(24)
+      - name: Email
+        type: NVARCHAR(60)
+        unique: true
+      - name: SupportRepId
+        type: INTEGER
+        foreign_key:
+          table: Employee
+          column: EmployeeId
+          cardinality: many-to-one
+
+  Invoice:
+    description: "Customer purchase invoices"
+    columns:
+      - name: InvoiceId
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: CustomerId
+        type: INTEGER
+        foreign_key:
+          table: Customer
+          column: CustomerId
+          cardinality: many-to-one
+      - name: InvoiceDate
+        type: DATETIME
+      - name: BillingAddress
+        type: NVARCHAR(70)
+      - name: BillingCity
+        type: NVARCHAR(40)
+      - name: BillingState
+        type: NVARCHAR(40)
+      - name: BillingCountry
+        type: NVARCHAR(40)
+      - name: BillingPostalCode
+        type: NVARCHAR(10)
+      - name: Total
+        type: NUMERIC(10,2)
+
+  InvoiceLine:
+    description: "Individual line items on an invoice"
+    columns:
+      - name: InvoiceLineId
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: InvoiceId
+        type: INTEGER
+        foreign_key:
+          table: Invoice
+          column: InvoiceId
+          cardinality: many-to-one
+      - name: TrackId
+        type: INTEGER
+        foreign_key:
+          table: Track
+          column: TrackId
+          cardinality: many-to-one
+      - name: UnitPrice
+        type: NUMERIC(10,2)
+      - name: Quantity
+        type: INTEGER
+
+  Playlist:
+    description: "User-created playlists"
+    columns:
+      - name: PlaylistId
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: NVARCHAR(120)
+
+  PlaylistTrack:
+    description: "Junction table — tracks belonging to playlists"
+    columns:
+      - name: PlaylistId
+        type: INTEGER
+        primary_key: true
+        foreign_key:
+          table: Playlist
+          column: PlaylistId
+          cardinality: many-to-one
+      - name: TrackId
+        type: INTEGER
+        primary_key: true
+        foreign_key:
+          table: Track
+          column: TrackId
+          cardinality: many-to-one
