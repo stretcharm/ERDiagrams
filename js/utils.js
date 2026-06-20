@@ -44,6 +44,11 @@ export function deepClone(obj) {
     if (obj === null || typeof obj !== 'object') return obj;
     if (obj instanceof Date) return new Date(obj.getTime());
     if (obj instanceof Array) return obj.map(item => deepClone(item));
+    if (obj instanceof Map) {
+        const clonedMap = new Map();
+        obj.forEach((value, key) => clonedMap.set(key, deepClone(value)));
+        return clonedMap;
+    }
     if (obj instanceof Object) {
         const clonedObj = {};
         for (const key in obj) {

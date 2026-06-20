@@ -1,7 +1,7 @@
 // Diagram Renderer for ER Diagram Viewer
 
 import { CONFIG } from './config.js?v=20260523-4';
-import { createSVGElement, escapeHtml } from './utils.js?v=20260523-4';
+import { createSVGElement, escapeHtml } from './utils.js?v=20260620-1';
 import { layoutEngine } from './layout-engine.js?v=20260614-9';
 
 // Binary min-heap keyed on `f` (A* f-score). Used by shortestPath.
