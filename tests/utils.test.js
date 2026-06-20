@@ -111,6 +111,141 @@ describe('Utility Functions', () => {
             const result = validateYAML(invalidData);
             expect(result.valid).toBe(false);
         });
+
+        test('always returns a warnings array', () => {
+            const data = {
+                tables: { users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] } }
+            };
+            const result = validateYAML(data);
+            expect(Array.isArray(result.warnings)).toBe(true);
+        });
+
+        test('should error on non-existent FK target column', () => {
+            const data = {
+                tables: {
+                    users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+                    posts: {
+                        columns: [{
+                            name: 'user_id', type: 'INTEGER',
+                            foreign_key: { table: 'users', column: 'nonexistent_col' }
+                        }]
+                    }
+                }
+            };
+            const result = validateYAML(data);
+            expect(result.valid).toBe(false);
+            expect(result.errors.some(e => e.includes('non-existent column'))).toBe(true);
+        });
+
+        test('should not error when FK target column exists', () => {
+            const data = {
+                tables: {
+                    users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+                    posts: {
+                        columns: [
+                            { name: 'id', type: 'INTEGER', primary_key: true },
+                            { name: 'user_id', type: 'INTEGER',
+                                foreign_key: { table: 'users', column: 'id' } }
+                        ]
+                    }
+                }
+            };
+            const result = validateYAML(data);
+            expect(result.errors.filter(e => e.includes('column'))).toHaveLength(0);
+        });
+
+        test('should warn on invalid cardinality value', () => {
+            const data = {
+                tables: {
+                    users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+                    posts: {
+                        columns: [
+                            { name: 'id', type: 'INTEGER', primary_key: true },
+                            { name: 'user_id', type: 'INTEGER',
+                                foreign_key: { table: 'users', column: 'id', cardinality: 'bad-value' } }
+                        ]
+                    }
+                }
+            };
+            const result = validateYAML(data);
+            expect(result.valid).toBe(true);
+            expect(result.warnings.some(w => w.includes('cardinality'))).toBe(true);
+        });
+
+        test('should not warn on valid cardinality values', () => {
+            for (const card of ['one-to-one', 'one-to-many', 'many-to-one', 'many-to-many']) {
+                const data = {
+                    tables: {
+                        a: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+                        b: { columns: [
+                            { name: 'id', type: 'INTEGER', primary_key: true },
+                            { name: 'a_id', type: 'INTEGER',
+                                foreign_key: { table: 'a', column: 'id', cardinality: card } }
+                        ]}
+                    }
+                };
+                const result = validateYAML(data);
+                expect(result.warnings.some(w => w.includes('cardinality'))).toBe(false);
+            }
+        });
+
+        test('should error on duplicate column names', () => {
+            const data = {
+                tables: {
+                    users: {
+                        columns: [
+                            { name: 'id', type: 'INTEGER', primary_key: true },
+                            { name: 'id', type: 'VARCHAR(255)' }
+                        ]
+                    }
+                }
+            };
+            const result = validateYAML(data);
+            expect(result.valid).toBe(false);
+            expect(result.errors.some(e => e.includes('Duplicate column'))).toBe(true);
+        });
+
+        test('should warn when table has no primary key', () => {
+            const data = {
+                tables: {
+                    users: { columns: [{ name: 'email', type: 'VARCHAR(255)' }] }
+                }
+            };
+            const result = validateYAML(data);
+            expect(result.valid).toBe(true);
+            expect(result.warnings.some(w => w.includes('no primary key'))).toBe(true);
+        });
+
+        test('should warn when table has multiple primary keys', () => {
+            const data = {
+                tables: {
+                    users: {
+                        columns: [
+                            { name: 'id', type: 'INTEGER', primary_key: true },
+                            { name: 'alt_id', type: 'INTEGER', primary_key: true }
+                        ]
+                    }
+                }
+            };
+            const result = validateYAML(data);
+            expect(result.valid).toBe(true);
+            expect(result.warnings.some(w => w.includes('primary key columns'))).toBe(true);
+        });
+
+        test('should warn when a table belongs to multiple groups', () => {
+            const data = {
+                tables: {
+                    users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] }
+                },
+                groups: {
+                    groupA: { name: 'Group A', tables: ['users'] },
+                    groupB: { name: 'Group B', tables: ['users'] }
+                }
+            };
+            const result = validateYAML(data);
+            expect(result.valid).toBe(true);
+            expect(result.warnings.some(w => w.includes('multiple groups'))).toBe(true);
+        });
     });
 
     describe('debounce', () => {

@@ -2,7 +2,7 @@
 // Parses CREATE TABLE, ALTER TABLE, and CREATE INDEX statements
 // into the YAML schema format used by the diagram tool.
 
-import { showToast } from './utils.js?v=20260620-1';
+import { showToast } from './utils.js?v=20260620-2';
 
 /**
  * SQL DDL Parser class

@@ -9,12 +9,12 @@ import {
     loadFromStorage,
     prefersDarkMode,
     copyToClipboard
-} from './utils.js?v=20260620-1';
-import { stateManager } from './state.js?v=20260620-1';
+} from './utils.js?v=20260620-2';
+import { stateManager } from './state.js?v=20260620-2';
 import { layoutEngine } from './layout-engine.js?v=20260614-9';
 import { diagramRenderer } from './diagram-renderer.js?v=20260614-7';
-import { exportManager } from './export.js?v=20260620-1';
-import { sqlParser } from './sql-parser.js?v=20260620-1';
+import { exportManager } from './export.js?v=20260620-2';
+import { sqlParser } from './sql-parser.js?v=20260620-2';
 
 /**
  * Main Application Class
@@ -632,11 +632,16 @@ class ERDiagramApp {
                 this.editorSyncPaused = false;
             }
 
-            // Show success message
+            // Show success message (surface any validation warnings)
             const tableCount = Object.keys(data.tables).length;
             const relCount = diagramRenderer.relationships.length;
-            showToast(`Loaded ${tableCount} tables and ${relCount} relationships`, 'success');
-            this.setEditorStatus('success', `${tableCount} tables, ${relCount} relationships`);
+            if (validation.warnings.length > 0) {
+                showToast(`Warning: ${validation.warnings[0]}`, 'warning');
+                this.setEditorStatus('warning', `${tableCount} tables — ${validation.warnings.length} warning(s)`);
+            } else {
+                showToast(`Loaded ${tableCount} tables and ${relCount} relationships`, 'success');
+                this.setEditorStatus('success', `${tableCount} tables, ${relCount} relationships`);
+            }
 
             // Ensure default view is centered and fitted after load.
             // Use a readable floor to avoid tiny first-render zoom levels.
@@ -793,7 +798,11 @@ class ERDiagramApp {
 
                 const tableCount = Object.keys(data.tables).length;
                 const relCount = diagramRenderer.relationships.length;
-                this.setEditorStatus('success', `${tableCount} tables, ${relCount} relationships`);
+                if (validation.warnings.length > 0) {
+                    this.setEditorStatus('warning', `${tableCount} tables — ${validation.warnings.length} warning(s)`);
+                } else {
+                    this.setEditorStatus('success', `${tableCount} tables, ${relCount} relationships`);
+                }
 
             } catch (e) {
                 this.setEditorStatus('error', e.message);
