@@ -67,52 +67,39 @@ export class ExportManager {
      */
     exportAsSVG(filename = 'er-diagram.svg') {
         try {
-            // Clone the SVG element
+            const colors = this._resolveThemeColors();
             const svgClone = this.svgElement.cloneNode(true);
 
-            // Get all table elements
-            const tables = this.canvasElement.querySelectorAll('.table');
+            // Resolve var(--*) on cloned connector paths/markers
+            this._inlineColorsOnSVGClone(svgClone, colors);
+
+            const tables = this.canvasElement.querySelectorAll('.table:not(.stub-node)');
+            const stubs = this.canvasElement.querySelectorAll('.table.stub-node');
             const tableGroups = this.canvasElement.querySelectorAll('.table-group');
 
-            // Create a container SVG
             const containerSVG = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
             containerSVG.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-            containerSVG.setAttribute('width', '100%');
-            containerSVG.setAttribute('height', '100%');
 
-            // Get bounding box
-            const bbox = this.calculateBoundingBox();
+            const bbox = this._calculateBoundingBox();
             containerSVG.setAttribute('viewBox', `${bbox.x} ${bbox.y} ${bbox.width} ${bbox.height}`);
+            containerSVG.setAttribute('width', bbox.width);
+            containerSVG.setAttribute('height', bbox.height);
 
-            // Add styles
             const styleElement = document.createElementNS('http://www.w3.org/2000/svg', 'style');
-            styleElement.textContent = this.getInlineStyles();
+            styleElement.textContent = `text { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }`;
             containerSVG.appendChild(styleElement);
 
-            // Add connections
+            // Reuse existing connector paths verbatim (already canvas-local)
             containerSVG.appendChild(svgClone.querySelector('defs').cloneNode(true));
-            const paths = svgClone.querySelectorAll('path, text');
-            paths.forEach(path => containerSVG.appendChild(path.cloneNode(true)));
+            svgClone.querySelectorAll('path, text').forEach(el => containerSVG.appendChild(el.cloneNode(true)));
 
-            // Convert HTML tables to SVG
-            tableGroups.forEach(group => {
-                const groupSVG = this.convertGroupToSVG(group);
-                containerSVG.appendChild(groupSVG);
-            });
+            tableGroups.forEach(group => containerSVG.appendChild(this._convertGroupToSVG(group, colors)));
+            stubs.forEach(stub => containerSVG.appendChild(this._convertStubToSVG(stub, colors)));
+            tables.forEach(table => containerSVG.appendChild(this._convertTableToSVG(table, colors)));
 
-            tables.forEach(table => {
-                const tableSVG = this.convertTableToSVG(table);
-                containerSVG.appendChild(tableSVG);
-            });
-
-            // Serialize and download
-            const serializer = new XMLSerializer();
-            const svgString = serializer.serializeToString(containerSVG);
-            const formatted = this.formatSVG(svgString);
-
-            downloadFile(formatted, filename, 'image/svg+xml');
+            const svgString = new XMLSerializer().serializeToString(containerSVG);
+            downloadFile('<?xml version="1.0" encoding="UTF-8"?>\n' + svgString, filename, 'image/svg+xml');
             showToast('SVG exported successfully!', 'success');
-
             return true;
         } catch (error) {
             console.error('Error exporting SVG:', error);
@@ -121,150 +108,203 @@ export class ExportManager {
         }
     }
 
-    /**
-     * Convert HTML table element to SVG
-     * @param {HTMLElement} table - Table element
-     * @returns {SVGElement} SVG representation
-     */
-    convertTableToSVG(table) {
-        const rect = table.getBoundingClientRect();
-        const canvasRect = this.canvasElement.getBoundingClientRect();
-
-        const x = rect.left - canvasRect.left;
-        const y = rect.top - canvasRect.top;
-
-        const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-        group.setAttribute('transform', `translate(${x}, ${y})`);
-
-        // Table background
-        const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-        bg.setAttribute('width', rect.width);
-        bg.setAttribute('height', rect.height);
-        bg.setAttribute('fill', 'var(--bg-table)');
-        bg.setAttribute('stroke', 'var(--border-color)');
-        bg.setAttribute('stroke-width', '2');
-        bg.setAttribute('rx', '8');
-        group.appendChild(bg);
-
-        // Table name
-        const tableName = table.getAttribute('data-table-name');
-        const nameText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-        nameText.setAttribute('x', '15');
-        nameText.setAttribute('y', '25');
-        nameText.setAttribute('fill', 'var(--text-primary)');
-        nameText.setAttribute('font-weight', 'bold');
-        nameText.setAttribute('font-size', '16');
-        nameText.textContent = tableName;
-        group.appendChild(nameText);
-
-        // Fields
-        const fields = table.querySelectorAll('.field');
-        let yOffset = 50;
-
-        fields.forEach(field => {
-            const fieldName = field.querySelector('.field-name').textContent;
-            const fieldType = field.querySelector('.field-type')?.textContent || '';
-
-            const fieldText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-            fieldText.setAttribute('x', '15');
-            fieldText.setAttribute('y', yOffset);
-            fieldText.setAttribute('fill', 'var(--text-primary)');
-            fieldText.setAttribute('font-size', '13');
-            fieldText.textContent = `${fieldName}: ${fieldType}`;
-            group.appendChild(fieldText);
-
-            yOffset += 25;
-        });
-
-        return group;
-    }
-
-    /**
-     * Convert HTML group element to SVG
-     * @param {HTMLElement} group - Group element
-     * @returns {SVGElement} SVG representation
-     */
-    convertGroupToSVG(group) {
-        const rect = group.getBoundingClientRect();
-        const canvasRect = this.canvasElement.getBoundingClientRect();
-
-        const x = rect.left - canvasRect.left;
-        const y = rect.top - canvasRect.top;
-
-        const svgGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-        svgGroup.setAttribute('transform', `translate(${x}, ${y})`);
-
-        // Group background
-        const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-        bg.setAttribute('width', rect.width);
-        bg.setAttribute('height', rect.height);
-        bg.setAttribute('fill', 'var(--bg-group)');
-        bg.setAttribute('stroke', group.style.borderColor || 'var(--group-border)');
-        bg.setAttribute('stroke-width', '2');
-        bg.setAttribute('stroke-dasharray', '5,5');
-        bg.setAttribute('rx', '12');
-        svgGroup.appendChild(bg);
-
-        // Group title
-        const groupName = group.getAttribute('data-group-name');
-        const titleText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-        titleText.setAttribute('x', '15');
-        titleText.setAttribute('y', '25');
-        titleText.setAttribute('fill', 'var(--text-primary)');
-        titleText.setAttribute('font-weight', 'bold');
-        titleText.setAttribute('font-size', '14');
-        titleText.textContent = groupName;
-        svgGroup.appendChild(titleText);
-
-        return svgGroup;
-    }
-
-    /**
-     * Calculate bounding box of all elements
-     * @returns {Object} Bounding box {x, y, width, height}
-     */
-    calculateBoundingBox() {
-        const tables = this.canvasElement.querySelectorAll('.table, .table-group');
-        if (tables.length === 0) {
-            return { x: 0, y: 0, width: 800, height: 600 };
-        }
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-
-        tables.forEach(table => {
-            const rect = table.getBoundingClientRect();
-            const canvasRect = this.canvasElement.getBoundingClientRect();
-
-            const x = rect.left - canvasRect.left;
-            const y = rect.top - canvasRect.top;
-
-            minX = Math.min(minX, x);
-            minY = Math.min(minY, y);
-            maxX = Math.max(maxX, x + rect.width);
-            maxY = Math.max(maxY, y + rect.height);
-        });
-
-        const padding = 50;
+    /** Resolve all theme CSS custom properties to concrete colour strings. */
+    _resolveThemeColors() {
+        const style = getComputedStyle(document.documentElement);
+        const get = v => style.getPropertyValue(v).trim();
         return {
-            x: minX - padding,
-            y: minY - padding,
-            width: maxX - minX + padding * 2,
-            height: maxY - minY + padding * 2
+            bgTable: get('--bg-table'),
+            bgHeader: get('--bg-header') || get('--bg-table'),
+            bgPrimary: get('--bg-primary'),
+            borderColor: get('--border-color'),
+            textPrimary: get('--text-primary'),
+            textSecondary: get('--text-secondary'),
+            connectionColor: get('--connection-color'),
+            pkColor: get('--pk-color') || get('--accent-color') || '#4a9eff',
+            fkColor: get('--fk-color') || get('--text-secondary'),
         };
     }
 
-    /**
-     * Get inline styles for SVG export
-     * @returns {string} CSS styles
-     */
-    getInlineStyles() {
-        return `
-            text {
-                font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    /** Replace var(--*) attribute values on a cloned SVG in-place. */
+    _inlineColorsOnSVGClone(svgEl, colors) {
+        const varMap = {
+            'var(--connection-color)': colors.connectionColor,
+            'var(--text-primary)': colors.textPrimary,
+            'var(--border-color)': colors.borderColor,
+        };
+        svgEl.querySelectorAll('*').forEach(el => {
+            ['fill', 'stroke'].forEach(attr => {
+                const val = el.getAttribute(attr);
+                if (val && varMap[val]) el.setAttribute(attr, varMap[val]);
+            });
+        });
+    }
+
+    /** Canvas-local position of an element (unaffected by zoom/pan transform). */
+    _canvasLocal(el) {
+        return {
+            x: parseFloat(el.style.left) || 0,
+            y: parseFloat(el.style.top) || 0,
+            w: el.offsetWidth,
+            h: el.offsetHeight,
+        };
+    }
+
+    _convertTableToSVG(table, colors) {
+        const { x, y, w, h } = this._canvasLocal(table);
+        const ns = 'http://www.w3.org/2000/svg';
+        const g = document.createElementNS(ns, 'g');
+        g.setAttribute('transform', `translate(${x},${y})`);
+
+        // Background
+        const bg = document.createElementNS(ns, 'rect');
+        bg.setAttribute('width', w); bg.setAttribute('height', h);
+        bg.setAttribute('fill', colors.bgTable);
+        bg.setAttribute('stroke', colors.borderColor);
+        bg.setAttribute('stroke-width', '2'); bg.setAttribute('rx', '8');
+        g.appendChild(bg);
+
+        // Header bar
+        const headerEl = table.querySelector('.table-header');
+        const headerH = headerEl ? headerEl.offsetHeight : 36;
+        const header = document.createElementNS(ns, 'rect');
+        header.setAttribute('width', w); header.setAttribute('height', headerH);
+        header.setAttribute('fill', colors.bgHeader);
+        header.setAttribute('rx', '8'); header.setAttribute('ry', '8');
+        g.appendChild(header);
+        // square off bottom corners of header
+        const headerFill = document.createElementNS(ns, 'rect');
+        headerFill.setAttribute('y', headerH / 2); headerFill.setAttribute('width', w);
+        headerFill.setAttribute('height', headerH / 2); headerFill.setAttribute('fill', colors.bgHeader);
+        g.appendChild(headerFill);
+
+        // Table name
+        const tableName = table.getAttribute('data-table-name');
+        const nameText = document.createElementNS(ns, 'text');
+        nameText.setAttribute('x', '12'); nameText.setAttribute('y', Math.round(headerH * 0.65));
+        nameText.setAttribute('fill', colors.textPrimary);
+        nameText.setAttribute('font-weight', 'bold'); nameText.setAttribute('font-size', '14');
+        nameText.textContent = tableName || '';
+        g.appendChild(nameText);
+
+        // Fields
+        const fields = table.querySelectorAll('.field');
+        let yOff = headerH;
+        fields.forEach(field => {
+            const isPK = field.classList.contains('primary-key') || field.dataset.isPk === 'true';
+            const isFK = field.classList.contains('foreign-key') || field.dataset.isFk === 'true';
+            const rowH = field.offsetHeight || 24;
+
+            const rowBg = document.createElementNS(ns, 'rect');
+            rowBg.setAttribute('y', yOff); rowBg.setAttribute('width', w); rowBg.setAttribute('height', rowH);
+            rowBg.setAttribute('fill', isPK ? colors.pkColor + '22' : 'transparent');
+            g.appendChild(rowBg);
+
+            // PK/FK badge
+            if (isPK || isFK) {
+                const badge = document.createElementNS(ns, 'text');
+                badge.setAttribute('x', '8'); badge.setAttribute('y', yOff + Math.round(rowH * 0.65));
+                badge.setAttribute('fill', isPK ? colors.pkColor : colors.fkColor);
+                badge.setAttribute('font-size', '10'); badge.setAttribute('font-weight', 'bold');
+                badge.textContent = isPK ? 'PK' : 'FK';
+                g.appendChild(badge);
             }
-            .cardinality-text {
-                font-size: 12px;
+
+            const nameEl = field.querySelector('.field-name');
+            const typeEl = field.querySelector('.field-type');
+            const fieldLabel = document.createElementNS(ns, 'text');
+            fieldLabel.setAttribute('x', isPK || isFK ? '32' : '12');
+            fieldLabel.setAttribute('y', yOff + Math.round(rowH * 0.65));
+            fieldLabel.setAttribute('fill', colors.textPrimary); fieldLabel.setAttribute('font-size', '12');
+            fieldLabel.textContent = nameEl ? nameEl.textContent.trim() : '';
+            g.appendChild(fieldLabel);
+
+            if (typeEl) {
+                const typeLabel = document.createElementNS(ns, 'text');
+                typeLabel.setAttribute('x', w - 8); typeLabel.setAttribute('y', yOff + Math.round(rowH * 0.65));
+                typeLabel.setAttribute('fill', colors.textSecondary); typeLabel.setAttribute('font-size', '11');
+                typeLabel.setAttribute('text-anchor', 'end');
+                typeLabel.textContent = typeEl.textContent.trim();
+                g.appendChild(typeLabel);
             }
-        `;
+
+            // Row separator
+            const sep = document.createElementNS(ns, 'line');
+            sep.setAttribute('x1', '0'); sep.setAttribute('y1', yOff + rowH);
+            sep.setAttribute('x2', w); sep.setAttribute('y2', yOff + rowH);
+            sep.setAttribute('stroke', colors.borderColor); sep.setAttribute('stroke-width', '0.5');
+            g.appendChild(sep);
+
+            yOff += rowH;
+        });
+
+        return g;
+    }
+
+    _convertGroupToSVG(group, colors) {
+        const { x, y, w, h } = this._canvasLocal(group);
+        const ns = 'http://www.w3.org/2000/svg';
+        const g = document.createElementNS(ns, 'g');
+        g.setAttribute('transform', `translate(${x},${y})`);
+
+        const bg = document.createElementNS(ns, 'rect');
+        bg.setAttribute('width', w); bg.setAttribute('height', h);
+        bg.setAttribute('fill', colors.bgTable + '18');
+        bg.setAttribute('stroke', group.style.borderColor || colors.borderColor);
+        bg.setAttribute('stroke-width', '2'); bg.setAttribute('stroke-dasharray', '6,4');
+        bg.setAttribute('rx', '12');
+        g.appendChild(bg);
+
+        const groupName = group.getAttribute('data-group-name');
+        if (groupName) {
+            const title = document.createElementNS(ns, 'text');
+            title.setAttribute('x', '14'); title.setAttribute('y', '24');
+            title.setAttribute('fill', colors.textPrimary);
+            title.setAttribute('font-weight', 'bold'); title.setAttribute('font-size', '13');
+            title.textContent = groupName;
+            g.appendChild(title);
+        }
+
+        return g;
+    }
+
+    _convertStubToSVG(stub, colors) {
+        const { x, y, w, h } = this._canvasLocal(stub);
+        const ns = 'http://www.w3.org/2000/svg';
+        const g = document.createElementNS(ns, 'g');
+        g.setAttribute('transform', `translate(${x},${y})`);
+
+        const bg = document.createElementNS(ns, 'rect');
+        bg.setAttribute('width', w); bg.setAttribute('height', h);
+        bg.setAttribute('fill', colors.bgTable); bg.setAttribute('stroke', colors.borderColor);
+        bg.setAttribute('stroke-width', '1'); bg.setAttribute('stroke-dasharray', '4,3');
+        bg.setAttribute('rx', '6');
+        g.appendChild(bg);
+
+        const label = stub.querySelector('.stub-label, .table-name') || stub;
+        const t = document.createElementNS(ns, 'text');
+        t.setAttribute('x', w / 2); t.setAttribute('y', h / 2 + 4);
+        t.setAttribute('fill', colors.textSecondary); t.setAttribute('font-size', '11');
+        t.setAttribute('text-anchor', 'middle');
+        t.textContent = label.textContent?.trim() || stub.getAttribute('data-table-name') || '';
+        g.appendChild(t);
+
+        return g;
+    }
+
+    _calculateBoundingBox() {
+        const elements = this.canvasElement.querySelectorAll('.table, .table-group');
+        if (elements.length === 0) return { x: 0, y: 0, width: 800, height: 600 };
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        elements.forEach(el => {
+            const { x, y, w, h } = this._canvasLocal(el);
+            minX = Math.min(minX, x); minY = Math.min(minY, y);
+            maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
+        });
+
+        const pad = 50;
+        return { x: minX - pad, y: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
     }
 
     /**
