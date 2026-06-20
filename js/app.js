@@ -12,9 +12,12 @@ import {
 } from './utils.js?v=20260620-2';
 import { stateManager } from './state.js?v=20260620-2';
 import { layoutEngine } from './layout-engine.js?v=20260614-9';
-import { diagramRenderer } from './diagram-renderer.js?v=20260614-7';
+import { diagramRenderer } from './diagram-renderer.js?v=20260620-3';
 import { exportManager } from './export.js?v=20260620-2';
 import { sqlParser } from './sql-parser.js?v=20260620-2';
+
+// Schedule fn after the browser has performed DOM layout (double-rAF).
+const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
 
 /**
  * Main Application Class
@@ -164,6 +167,11 @@ class ERDiagramApp {
         try {
             this._layoutWorker = new Worker('./js/layout-worker.js', { type: 'module' });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
+                // Discard stale results — only the most-recent request wins
+                if (id !== this._layoutRequestId) {
+                    this._pendingLayouts.delete(id);
+                    return;
+                }
                 const resolve = this._pendingLayouts.get(id);
                 if (resolve) {
                     this._pendingLayouts.delete(id);
@@ -645,7 +653,7 @@ class ERDiagramApp {
 
             // Ensure default view is centered and fitted after load.
             // Use a readable floor to avoid tiny first-render zoom levels.
-            setTimeout(() => this.fitToScreen(false, 0.25), 150);
+            afterLayout(() => this.fitToScreen(false, 0.25));
 
         } catch (error) {
             console.error('Error loading YAML:', error);
@@ -750,7 +758,7 @@ class ERDiagramApp {
         }
 
         // Redraw relationships after layout shift
-        setTimeout(() => this.redrawRelationships(), 200);
+        afterLayout(() => this.redrawRelationships());
     }
 
     /**
@@ -870,7 +878,7 @@ class ERDiagramApp {
                 document.body.style.cursor = '';
                 document.body.style.userSelect = '';
                 // Redraw relationships after resize
-                setTimeout(() => this.redrawRelationships(), 100);
+                afterLayout(() => this.redrawRelationships());
             }
         });
     }
@@ -1017,10 +1025,10 @@ class ERDiagramApp {
 
                 // Refit group boxes to account for the moved table
                 if (this.yamlData?.groups) {
-                    setTimeout(() => {
+                    afterLayout(() => {
                         diagramRenderer.refitGroups(this.yamlData.groups, {});
                         this.redrawRelationships();
-                    }, 20);
+                    });
                 }
             }
         });
@@ -1068,7 +1076,7 @@ class ERDiagramApp {
         });
 
         this.makeDraggable();
-        setTimeout(() => this.updateMinimap(), 200);
+        afterLayout(() => this.updateMinimap());
     }
 
     // ──────────────────────────────────────────────
@@ -1870,9 +1878,9 @@ class ERDiagramApp {
         this.renderDiagram(this.yamlData, positions);
 
         if (preFocus) {
-            setTimeout(() => this.setViewTransform(preFocus.zoom, preFocus.pan), 50);
+            afterLayout(() => this.setViewTransform(preFocus.zoom, preFocus.pan));
         } else {
-            setTimeout(() => this.fitToScreen(false, 0.25), 150);
+            afterLayout(() => this.fitToScreen(false, 0.25));
         }
     }
 
