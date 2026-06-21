@@ -4,6 +4,9 @@ import { CONFIG } from './config.js?v=20260523-4';
 import { createSVGElement, escapeHtml } from './utils.js?v=20260620-2';
 import { layoutEngine } from './layout-engine.js?v=20260614-9';
 
+// Schedule fn after the browser has performed DOM layout (double-rAF).
+const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
+
 // Binary min-heap keyed on `f` (A* f-score). Used by shortestPath.
 class MinHeap {
     constructor() { this.h = []; }
@@ -213,13 +216,13 @@ export class DiagramRenderer {
                 if (!collapsedGroups[gKey]) expandedGroups[gKey] = data.groups[gKey];
             });
             if (Object.keys(expandedGroups).length > 0) {
-                setTimeout(() => this.refitGroups(expandedGroups, positions), 50);
+                afterLayout(() => this.refitGroups(expandedGroups, positions));
             }
         }
 
-        setTimeout(() => {
+        afterLayout(() => {
             this.renderRelationships(this.renderSettings.lineStyle, this.renderSettings.showCardinality);
-        }, 100);
+        });
     }
 
     renderFocusMode(data, positions, focusedGroupKey) {
@@ -246,7 +249,7 @@ export class DiagramRenderer {
             this.renderTable(tableName, data.tables[tableName], positions[tableName] || { x: 0, y: 0 });
         });
 
-        setTimeout(() => this.refitGroups(singleGroup, positions), 50);
+        afterLayout(() => this.refitGroups(singleGroup, positions));
 
         // Collect outside tables referenced by cross-group relationships
         const stubsNeeded = new Set();
@@ -274,9 +277,9 @@ export class DiagramRenderer {
             stubY += 76;
         });
 
-        setTimeout(() => {
+        afterLayout(() => {
             this.renderRelationships(this.renderSettings.lineStyle, this.renderSettings.showCardinality);
-        }, 100);
+        });
     }
 
     renderStubNode(tableName, label, position) {
