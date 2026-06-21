@@ -1,6 +1,7 @@
 // Export functionality for ER Diagram Viewer
 
 import { showToast, downloadFile } from './utils.js?v=20260620-2';
+import { diagramRenderer } from './diagram-renderer.js?v=20260620-3';
 
 /**
  * Export Manager class for handling various export formats
@@ -39,7 +40,7 @@ export class ExportManager {
             const canvas = await html2canvas(this.canvasElement, {
                 backgroundColor: getComputedStyle(document.body).getPropertyValue('--bg-primary'),
                 scale: 2, // Higher quality
-                logging: false
+                logging: false,
             });
 
             canvas.toBlob(blob => {
@@ -81,7 +82,10 @@ export class ExportManager {
             containerSVG.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
 
             const bbox = this._calculateBoundingBox();
-            containerSVG.setAttribute('viewBox', `${bbox.x} ${bbox.y} ${bbox.width} ${bbox.height}`);
+            containerSVG.setAttribute(
+                'viewBox',
+                `${bbox.x} ${bbox.y} ${bbox.width} ${bbox.height}`
+            );
             containerSVG.setAttribute('width', bbox.width);
             containerSVG.setAttribute('height', bbox.height);
 
@@ -91,14 +95,24 @@ export class ExportManager {
 
             // Reuse existing connector paths verbatim (already canvas-local)
             containerSVG.appendChild(svgClone.querySelector('defs').cloneNode(true));
-            svgClone.querySelectorAll('path, text').forEach(el => containerSVG.appendChild(el.cloneNode(true)));
+            svgClone
+                .querySelectorAll('path, line, text')
+                .forEach(el => containerSVG.appendChild(el.cloneNode(true)));
 
-            tableGroups.forEach(group => containerSVG.appendChild(this._convertGroupToSVG(group, colors)));
+            tableGroups.forEach(group =>
+                containerSVG.appendChild(this._convertGroupToSVG(group, colors))
+            );
             stubs.forEach(stub => containerSVG.appendChild(this._convertStubToSVG(stub, colors)));
-            tables.forEach(table => containerSVG.appendChild(this._convertTableToSVG(table, colors)));
+            tables.forEach(table =>
+                containerSVG.appendChild(this._convertTableToSVG(table, colors))
+            );
 
             const svgString = new XMLSerializer().serializeToString(containerSVG);
-            downloadFile('<?xml version="1.0" encoding="UTF-8"?>\n' + svgString, filename, 'image/svg+xml');
+            downloadFile(
+                '<?xml version="1.0" encoding="UTF-8"?>\n' + svgString,
+                filename,
+                'image/svg+xml'
+            );
             showToast('SVG exported successfully!', 'success');
             return true;
         } catch (error) {
@@ -131,6 +145,7 @@ export class ExportManager {
             'var(--connection-color)': colors.connectionColor,
             'var(--text-primary)': colors.textPrimary,
             'var(--border-color)': colors.borderColor,
+            'var(--bg-primary)': colors.bgPrimary,
         };
         svgEl.querySelectorAll('*').forEach(el => {
             ['fill', 'stroke'].forEach(attr => {
@@ -142,12 +157,8 @@ export class ExportManager {
 
     /** Canvas-local position of an element (unaffected by zoom/pan transform). */
     _canvasLocal(el) {
-        return {
-            x: parseFloat(el.style.left) || 0,
-            y: parseFloat(el.style.top) || 0,
-            w: el.offsetWidth,
-            h: el.offsetHeight,
-        };
+        const rect = diagramRenderer.getElementCanvasRect(el);
+        return { x: rect.x, y: rect.y, w: rect.width, h: rect.height };
     }
 
     _convertTableToSVG(table, colors) {
@@ -158,32 +169,40 @@ export class ExportManager {
 
         // Background
         const bg = document.createElementNS(ns, 'rect');
-        bg.setAttribute('width', w); bg.setAttribute('height', h);
+        bg.setAttribute('width', w);
+        bg.setAttribute('height', h);
         bg.setAttribute('fill', colors.bgTable);
         bg.setAttribute('stroke', colors.borderColor);
-        bg.setAttribute('stroke-width', '2'); bg.setAttribute('rx', '8');
+        bg.setAttribute('stroke-width', '2');
+        bg.setAttribute('rx', '8');
         g.appendChild(bg);
 
         // Header bar
         const headerEl = table.querySelector('.table-header');
         const headerH = headerEl ? headerEl.offsetHeight : 36;
         const header = document.createElementNS(ns, 'rect');
-        header.setAttribute('width', w); header.setAttribute('height', headerH);
+        header.setAttribute('width', w);
+        header.setAttribute('height', headerH);
         header.setAttribute('fill', colors.bgHeader);
-        header.setAttribute('rx', '8'); header.setAttribute('ry', '8');
+        header.setAttribute('rx', '8');
+        header.setAttribute('ry', '8');
         g.appendChild(header);
         // square off bottom corners of header
         const headerFill = document.createElementNS(ns, 'rect');
-        headerFill.setAttribute('y', headerH / 2); headerFill.setAttribute('width', w);
-        headerFill.setAttribute('height', headerH / 2); headerFill.setAttribute('fill', colors.bgHeader);
+        headerFill.setAttribute('y', headerH / 2);
+        headerFill.setAttribute('width', w);
+        headerFill.setAttribute('height', headerH / 2);
+        headerFill.setAttribute('fill', colors.bgHeader);
         g.appendChild(headerFill);
 
         // Table name
         const tableName = table.getAttribute('data-table-name');
         const nameText = document.createElementNS(ns, 'text');
-        nameText.setAttribute('x', '12'); nameText.setAttribute('y', Math.round(headerH * 0.65));
+        nameText.setAttribute('x', '12');
+        nameText.setAttribute('y', Math.round(headerH * 0.65));
         nameText.setAttribute('fill', colors.textPrimary);
-        nameText.setAttribute('font-weight', 'bold'); nameText.setAttribute('font-size', '14');
+        nameText.setAttribute('font-weight', 'bold');
+        nameText.setAttribute('font-size', '14');
         nameText.textContent = tableName || '';
         g.appendChild(nameText);
 
@@ -191,21 +210,25 @@ export class ExportManager {
         const fields = table.querySelectorAll('.field');
         let yOff = headerH;
         fields.forEach(field => {
-            const isPK = field.classList.contains('primary-key') || field.dataset.isPk === 'true';
-            const isFK = field.classList.contains('foreign-key') || field.dataset.isFk === 'true';
+            const isPK = !!field.querySelector('.pk-icon');
+            const isFK = !!field.querySelector('.fk-icon');
             const rowH = field.offsetHeight || 24;
 
             const rowBg = document.createElementNS(ns, 'rect');
-            rowBg.setAttribute('y', yOff); rowBg.setAttribute('width', w); rowBg.setAttribute('height', rowH);
+            rowBg.setAttribute('y', yOff);
+            rowBg.setAttribute('width', w);
+            rowBg.setAttribute('height', rowH);
             rowBg.setAttribute('fill', isPK ? colors.pkColor + '22' : 'transparent');
             g.appendChild(rowBg);
 
             // PK/FK badge
             if (isPK || isFK) {
                 const badge = document.createElementNS(ns, 'text');
-                badge.setAttribute('x', '8'); badge.setAttribute('y', yOff + Math.round(rowH * 0.65));
+                badge.setAttribute('x', '8');
+                badge.setAttribute('y', yOff + Math.round(rowH * 0.65));
                 badge.setAttribute('fill', isPK ? colors.pkColor : colors.fkColor);
-                badge.setAttribute('font-size', '10'); badge.setAttribute('font-weight', 'bold');
+                badge.setAttribute('font-size', '10');
+                badge.setAttribute('font-weight', 'bold');
                 badge.textContent = isPK ? 'PK' : 'FK';
                 g.appendChild(badge);
             }
@@ -215,14 +238,17 @@ export class ExportManager {
             const fieldLabel = document.createElementNS(ns, 'text');
             fieldLabel.setAttribute('x', isPK || isFK ? '32' : '12');
             fieldLabel.setAttribute('y', yOff + Math.round(rowH * 0.65));
-            fieldLabel.setAttribute('fill', colors.textPrimary); fieldLabel.setAttribute('font-size', '12');
+            fieldLabel.setAttribute('fill', colors.textPrimary);
+            fieldLabel.setAttribute('font-size', '12');
             fieldLabel.textContent = nameEl ? nameEl.textContent.trim() : '';
             g.appendChild(fieldLabel);
 
             if (typeEl) {
                 const typeLabel = document.createElementNS(ns, 'text');
-                typeLabel.setAttribute('x', w - 8); typeLabel.setAttribute('y', yOff + Math.round(rowH * 0.65));
-                typeLabel.setAttribute('fill', colors.textSecondary); typeLabel.setAttribute('font-size', '11');
+                typeLabel.setAttribute('x', w - 8);
+                typeLabel.setAttribute('y', yOff + Math.round(rowH * 0.65));
+                typeLabel.setAttribute('fill', colors.textSecondary);
+                typeLabel.setAttribute('font-size', '11');
                 typeLabel.setAttribute('text-anchor', 'end');
                 typeLabel.textContent = typeEl.textContent.trim();
                 g.appendChild(typeLabel);
@@ -230,9 +256,12 @@ export class ExportManager {
 
             // Row separator
             const sep = document.createElementNS(ns, 'line');
-            sep.setAttribute('x1', '0'); sep.setAttribute('y1', yOff + rowH);
-            sep.setAttribute('x2', w); sep.setAttribute('y2', yOff + rowH);
-            sep.setAttribute('stroke', colors.borderColor); sep.setAttribute('stroke-width', '0.5');
+            sep.setAttribute('x1', '0');
+            sep.setAttribute('y1', yOff + rowH);
+            sep.setAttribute('x2', w);
+            sep.setAttribute('y2', yOff + rowH);
+            sep.setAttribute('stroke', colors.borderColor);
+            sep.setAttribute('stroke-width', '0.5');
             g.appendChild(sep);
 
             yOff += rowH;
@@ -248,19 +277,23 @@ export class ExportManager {
         g.setAttribute('transform', `translate(${x},${y})`);
 
         const bg = document.createElementNS(ns, 'rect');
-        bg.setAttribute('width', w); bg.setAttribute('height', h);
+        bg.setAttribute('width', w);
+        bg.setAttribute('height', h);
         bg.setAttribute('fill', colors.bgTable + '18');
         bg.setAttribute('stroke', group.style.borderColor || colors.borderColor);
-        bg.setAttribute('stroke-width', '2'); bg.setAttribute('stroke-dasharray', '6,4');
+        bg.setAttribute('stroke-width', '2');
+        bg.setAttribute('stroke-dasharray', '6,4');
         bg.setAttribute('rx', '12');
         g.appendChild(bg);
 
         const groupName = group.getAttribute('data-group-name');
         if (groupName) {
             const title = document.createElementNS(ns, 'text');
-            title.setAttribute('x', '14'); title.setAttribute('y', '24');
+            title.setAttribute('x', '14');
+            title.setAttribute('y', '24');
             title.setAttribute('fill', colors.textPrimary);
-            title.setAttribute('font-weight', 'bold'); title.setAttribute('font-size', '13');
+            title.setAttribute('font-weight', 'bold');
+            title.setAttribute('font-size', '13');
             title.textContent = groupName;
             g.appendChild(title);
         }
@@ -275,18 +308,25 @@ export class ExportManager {
         g.setAttribute('transform', `translate(${x},${y})`);
 
         const bg = document.createElementNS(ns, 'rect');
-        bg.setAttribute('width', w); bg.setAttribute('height', h);
-        bg.setAttribute('fill', colors.bgTable); bg.setAttribute('stroke', colors.borderColor);
-        bg.setAttribute('stroke-width', '1'); bg.setAttribute('stroke-dasharray', '4,3');
+        bg.setAttribute('width', w);
+        bg.setAttribute('height', h);
+        bg.setAttribute('fill', colors.bgTable);
+        bg.setAttribute('stroke', colors.borderColor);
+        bg.setAttribute('stroke-width', '1');
+        bg.setAttribute('stroke-dasharray', '4,3');
         bg.setAttribute('rx', '6');
         g.appendChild(bg);
 
-        const label = stub.querySelector('.stub-label, .table-name') || stub;
+        const label = stub.querySelector('.stub-header strong');
         const t = document.createElementNS(ns, 'text');
-        t.setAttribute('x', w / 2); t.setAttribute('y', h / 2 + 4);
-        t.setAttribute('fill', colors.textSecondary); t.setAttribute('font-size', '11');
+        t.setAttribute('x', w / 2);
+        t.setAttribute('y', h / 2 + 4);
+        t.setAttribute('fill', colors.textSecondary);
+        t.setAttribute('font-size', '11');
         t.setAttribute('text-anchor', 'middle');
-        t.textContent = label.textContent?.trim() || stub.getAttribute('data-table-name') || '';
+        t.textContent = label
+            ? label.textContent.trim()
+            : stub.getAttribute('data-table-name') || '';
         g.appendChild(t);
 
         return g;
@@ -296,15 +336,25 @@ export class ExportManager {
         const elements = this.canvasElement.querySelectorAll('.table, .table-group');
         if (elements.length === 0) return { x: 0, y: 0, width: 800, height: 600 };
 
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let minX = Infinity,
+            minY = Infinity,
+            maxX = -Infinity,
+            maxY = -Infinity;
         elements.forEach(el => {
             const { x, y, w, h } = this._canvasLocal(el);
-            minX = Math.min(minX, x); minY = Math.min(minY, y);
-            maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
+            minX = Math.min(minX, x);
+            minY = Math.min(minY, y);
+            maxX = Math.max(maxX, x + w);
+            maxY = Math.max(maxY, y + h);
         });
 
         const pad = 50;
-        return { x: minX - pad, y: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
+        return {
+            x: minX - pad,
+            y: minY - pad,
+            width: maxX - minX + pad * 2,
+            height: maxY - minY + pad * 2,
+        };
     }
 
     /**
@@ -391,7 +441,7 @@ export class ExportManager {
                             table: tableName,
                             column: column.name,
                             refTable: column.foreign_key.table,
-                            refColumn: column.foreign_key.column
+                            refColumn: column.foreign_key.column,
                         });
                     }
                 });
