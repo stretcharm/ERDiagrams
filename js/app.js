@@ -9,12 +9,12 @@ import {
     loadFromStorage,
     prefersDarkMode,
     copyToClipboard
-} from './utils.js?v=20260523-4';
-import { stateManager } from './state.js?v=20260614-1';
+} from './utils.js?v=20260620-1';
+import { stateManager } from './state.js?v=20260620-1';
 import { layoutEngine } from './layout-engine.js?v=20260614-9';
 import { diagramRenderer } from './diagram-renderer.js?v=20260614-7';
-import { exportManager } from './export.js?v=20260523-4';
-import { sqlParser } from './sql-parser.js?v=20260523-4';
+import { exportManager } from './export.js?v=20260620-1';
+import { sqlParser } from './sql-parser.js?v=20260620-1';
 
 /**
  * Main Application Class
@@ -62,7 +62,7 @@ class ERDiagramApp {
      * Initialize the application
      */
     init() {
-        console.log('Initializing ER Diagram Viewer...');
+        console.warn('Initializing ER Diagram Viewer...');
 
         // Initialize DOM references
         this.initDOMReferences();
@@ -84,7 +84,7 @@ class ERDiagramApp {
             this.loadSampleData();
         }
 
-        console.log('ER Diagram Viewer initialized successfully');
+        console.warn('ER Diagram Viewer initialized successfully');
     }
 
     /**
@@ -216,6 +216,7 @@ class ERDiagramApp {
         document.getElementById('exportPNGBtn').addEventListener('click', () => this.exportAsPNG());
         document.getElementById('exportSVGBtn').addEventListener('click', () => this.exportAsSVG());
         document.getElementById('exportSQLBtn').addEventListener('click', () => this.exportAsSQL());
+        document.getElementById('copyShareLinkBtn').addEventListener('click', () => this.copyShareLink());
 
         // Settings modal
         const settingsBtn = document.getElementById('settingsBtn');
@@ -468,8 +469,6 @@ class ERDiagramApp {
      * Handle state changes
      */
     handleStateChange(state, updates) {
-        console.log('State changed:', updates);
-
         // Update zoom level display if it exists
         const zoomDisplay = document.getElementById('zoomLevel');
         if (zoomDisplay) {
@@ -1910,6 +1909,23 @@ class ERDiagramApp {
             return;
         }
         exportManager.exportAsSQL(this.yamlData, 'postgresql', 'schema.sql');
+    }
+
+    copyShareLink() {
+        const yaml = this.elements.yamlInput.value.trim();
+        if (!yaml) {
+            showToast('No diagram to share', 'warning');
+            return;
+        }
+        const url = exportManager.generateShareableURL(yaml);
+        if (!url) {
+            showToast('Failed to generate share link', 'error');
+            return;
+        }
+        navigator.clipboard.writeText(url).then(
+            () => showToast('Share link copied to clipboard', 'success'),
+            () => showToast('Copy failed — share link: ' + url, 'warning', 5000),
+        );
     }
 
     // ──────────────────────────────────────────────
