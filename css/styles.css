@@ -427,6 +427,10 @@ input:focus {
     color: var(--success-color);
 }
 
+.editor-status.warning {
+    color: var(--warning-color);
+}
+
 /* Resize handle between editor and diagram */
 .editor-resize-handle {
     display: none;

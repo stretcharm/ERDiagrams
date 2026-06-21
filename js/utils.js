@@ -74,23 +74,26 @@ export function generateId(prefix = 'id') {
  * @param {Object} data - Parsed YAML data
  * @returns {Object} Validation result {valid: boolean, errors: Array}
  */
+const VALID_CARDINALITIES = new Set(['one-to-one', 'one-to-many', 'many-to-one', 'many-to-many']);
+
 export function validateYAML(data) {
     const errors = [];
+    const warnings = [];
 
     if (!data) {
         errors.push('No data provided');
-        return { valid: false, errors };
+        return { valid: false, errors, warnings };
     }
 
     if (!data.tables || typeof data.tables !== 'object') {
         errors.push('Missing or invalid "tables" property');
-        return { valid: false, errors };
+        return { valid: false, errors, warnings };
     }
 
     const tableNames = Object.keys(data.tables);
     if (tableNames.length === 0) {
         errors.push('No tables defined');
-        return { valid: false, errors };
+        return { valid: false, errors, warnings };
     }
 
     // Validate each table
@@ -104,9 +107,13 @@ export function validateYAML(data) {
 
         if (table.columns.length === 0) {
             errors.push(`Table "${tableName}" has no columns defined`);
+            return;
         }
 
-        // Validate columns
+        // Duplicate column names
+        const seenColumns = new Set();
+        let pkCount = 0;
+
         table.columns.forEach((column, index) => {
             if (!column.name) {
                 errors.push(`Column at index ${index} in table "${tableName}" is missing a name`);
@@ -115,6 +122,16 @@ export function validateYAML(data) {
                 errors.push(`Column "${column.name || index}" in table "${tableName}" is missing a type`);
             }
 
+            if (column.name) {
+                if (seenColumns.has(column.name)) {
+                    errors.push(`Duplicate column name "${column.name}" in table "${tableName}"`);
+                } else {
+                    seenColumns.add(column.name);
+                }
+            }
+
+            if (column.primary_key) pkCount++;
+
             // Validate foreign key references
             if (column.foreign_key) {
                 const fk = column.foreign_key;
@@ -122,16 +139,33 @@ export function validateYAML(data) {
                     errors.push(`Foreign key in column "${column.name}" of table "${tableName}" is missing table reference`);
                 } else if (!tableNames.includes(fk.table)) {
                     errors.push(`Foreign key in column "${column.name}" of table "${tableName}" references non-existent table "${fk.table}"`);
+                } else if (fk.column) {
+                    // Verify FK target column exists on the referenced table
+                    const refTable = data.tables[fk.table];
+                    const refCols = Array.isArray(refTable?.columns) ? refTable.columns : [];
+                    if (!refCols.some(c => c.name === fk.column)) {
+                        errors.push(`Foreign key in column "${column.name}" of table "${tableName}" references non-existent column "${fk.column}" on table "${fk.table}"`);
+                    }
                 }
                 if (!fk.column) {
                     errors.push(`Foreign key in column "${column.name}" of table "${tableName}" is missing column reference`);
                 }
+                if (fk.cardinality && !VALID_CARDINALITIES.has(fk.cardinality)) {
+                    warnings.push(`Invalid cardinality "${fk.cardinality}" in column "${column.name}" of table "${tableName}" — expected one of: ${[...VALID_CARDINALITIES].join(', ')}`);
+                }
             }
         });
+
+        if (pkCount === 0) {
+            warnings.push(`Table "${tableName}" has no primary key column`);
+        } else if (pkCount > 1) {
+            warnings.push(`Table "${tableName}" has ${pkCount} primary key columns`);
+        }
     });
 
     // Validate groups if they exist
     if (data.groups) {
+        const tableToGroups = {};
         Object.keys(data.groups).forEach(groupKey => {
             const group = data.groups[groupKey];
             if (!group.name) {
@@ -140,19 +174,29 @@ export function validateYAML(data) {
             if (!group.tables || !Array.isArray(group.tables)) {
                 errors.push(`Group "${groupKey}" is missing or has invalid tables array`);
             } else {
-                // Check if referenced tables exist
                 group.tables.forEach(tableName => {
                     if (!tableNames.includes(tableName)) {
                         errors.push(`Group "${groupKey}" references non-existent table "${tableName}"`);
+                    } else {
+                        if (!tableToGroups[tableName]) tableToGroups[tableName] = [];
+                        tableToGroups[tableName].push(groupKey);
                     }
                 });
+            }
+        });
+
+        // Warn on tables assigned to more than one group
+        Object.entries(tableToGroups).forEach(([tableName, groups]) => {
+            if (groups.length > 1) {
+                warnings.push(`Table "${tableName}" belongs to multiple groups: ${groups.join(', ')}`);
             }
         });
     }
 
     return {
         valid: errors.length === 0,
-        errors
+        errors,
+        warnings,
     };
 }
 
