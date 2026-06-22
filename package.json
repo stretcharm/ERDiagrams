@@ -69,6 +69,9 @@
     "testEnvironment": "jsdom",
     "moduleFileExtensions": ["js"],
     "testMatch": ["**/tests/**/*.test.js"],
+    "moduleNameMapper": {
+      "^(\\.{1,2}/.*)\\.js\\?.*$": "$1.js"
+    },
     "collectCoverageFrom": [
       "js/**/*.js",
       "!js/config.js",

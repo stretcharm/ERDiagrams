@@ -8,7 +8,7 @@ import { layoutEngine } from './layout-engine.js?v=20260621-1';
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
 
 // Binary min-heap keyed on `f` (A* f-score). Used by shortestPath.
-class MinHeap {
+export class MinHeap {
     constructor() { this.h = []; }
     push(item) {
         this.h.push(item);
