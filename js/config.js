@@ -24,7 +24,9 @@ export const CONFIG = {
         DEBOUNCE_DELAY: 50,
         RENDER_DELAY: 100,
         CACHE_ENABLED: true,
-        VIRTUAL_RENDERING: false // Enable for very large diagrams
+        VIRTUAL_RENDERING: false, // Force virtualization on regardless of table count
+        VIRTUAL_RENDERING_THRESHOLD: 60, // Auto-enable virtualization above this table count
+        VIRTUAL_RENDERING_MARGIN: 400 // World-space px mounted beyond the viewport edge
     },
 
     // Storage keys
