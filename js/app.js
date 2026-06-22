@@ -1,6 +1,6 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, THEMES, DEFAULT_SETTINGS } from './config.js?v=20260523-4';
+import { CONFIG, SAMPLE_DATA, THEMES, DEFAULT_SETTINGS } from './config.js?v=20260621-1';
 import {
     showToast,
     validateYAML,
@@ -11,8 +11,8 @@ import {
     copyToClipboard
 } from './utils.js?v=20260620-2';
 import { stateManager } from './state.js?v=20260620-2';
-import { layoutEngine } from './layout-engine.js?v=20260614-9';
-import { diagramRenderer } from './diagram-renderer.js?v=20260620-3';
+import { layoutEngine } from './layout-engine.js?v=20260621-1';
+import { diagramRenderer } from './diagram-renderer.js?v=20260621-1';
 import { exportManager } from './export.js?v=20260621-2';
 import { sqlParser } from './sql-parser.js?v=20260620-2';
 
@@ -45,6 +45,7 @@ class ERDiagramApp {
         this._searchMatches = [];
         this._searchMatchIndex = 0;
         this._neighbourFilterActive = false;
+        this._activeHighlightTarget = null;
 
         // Focus/solo mode state
         this._focusedGroup = null;
@@ -1035,21 +1036,20 @@ class ERDiagramApp {
     }
 
     /**
+     * Table names currently hidden inside a collapsed group — their stored
+     * position is the group's own compacted position, not their own, so
+     * callers that read positions must leave existing entries untouched.
+     * @returns {Set<string>} Collapsed member table names
+     */
+    getCollapsedMemberTableNames() {
+        return new Set(Object.keys(diagramRenderer._collapsedTableToGroup));
+    }
+
+    /**
      * Save current table positions
      */
     saveTablePositions() {
-        const positions = {};
-        const tables = this.elements.canvas.querySelectorAll('.table');
-
-        tables.forEach(table => {
-            const tableName = table.getAttribute('data-table-name');
-            positions[tableName] = {
-                x: parseInt(table.style.left),
-                y: parseInt(table.style.top)
-            };
-        });
-
-        stateManager.setState({ tablePositions: positions });
+        stateManager.setState({ tablePositions: this.getCurrentTablePositions() });
     }
 
     /**
@@ -1068,7 +1068,10 @@ class ERDiagramApp {
     renderDiagram(data, positions) {
         const settings = stateManager.get('settings');
         const collapsedGroups = stateManager.get('collapsedGroups') || {};
-        diagramRenderer.render(data, positions, { ...settings, collapsedGroups });
+        const zoom = stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM;
+        const pan = this.currentTransform || stateManager.get('pan') || { x: 0, y: 0 };
+        const viewportRect = this.getViewportWorldRect(zoom, pan);
+        diagramRenderer.render(data, positions, { ...settings, collapsedGroups, viewportRect });
 
         stateManager.setState({
             tables: Array.from(diagramRenderer.tables.values()),
@@ -1138,19 +1141,18 @@ class ERDiagramApp {
 
         ctx.clearRect(0, 0, W, H);
 
-        const tables = this.elements.canvas.querySelectorAll('.table');
-        if (tables.length === 0) return;
+        const collapsedMembers = this.getCollapsedMemberTableNames();
+        const tableNames = Array.from(diagramRenderer.tables.keys()).filter(name => !collapsedMembers.has(name));
+        if (tableNames.length === 0) return;
 
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        tables.forEach(t => {
-            const x = parseInt(t.style.left, 10) || 0;
-            const y = parseInt(t.style.top, 10) || 0;
-            const w = t.offsetWidth || 200;
-            const h = t.offsetHeight || 80;
-            minX = Math.min(minX, x);
-            minY = Math.min(minY, y);
-            maxX = Math.max(maxX, x + w);
-            maxY = Math.max(maxY, y + h);
+        tableNames.forEach(name => {
+            const rect = diagramRenderer.getTableRect(name);
+            if (!rect) return;
+            minX = Math.min(minX, rect.x);
+            minY = Math.min(minY, rect.y);
+            maxX = Math.max(maxX, rect.x + rect.width);
+            maxY = Math.max(maxY, rect.y + rect.height);
         });
 
         const pad = 8;
@@ -1170,14 +1172,12 @@ class ERDiagramApp {
                 if (!gData.tables?.length) return;
                 let gMinX = Infinity, gMinY = Infinity, gMaxX = -Infinity, gMaxY = -Infinity;
                 gData.tables.forEach(tName => {
-                    const el = this.elements.canvas.querySelector(`[data-table-name="${tName}"]`);
-                    if (!el) return;
-                    const x = parseInt(el.style.left, 10) || 0;
-                    const y = parseInt(el.style.top, 10) || 0;
-                    gMinX = Math.min(gMinX, x);
-                    gMinY = Math.min(gMinY, y);
-                    gMaxX = Math.max(gMaxX, x + (el.offsetWidth || 200));
-                    gMaxY = Math.max(gMaxY, y + (el.offsetHeight || 80));
+                    const rect = diagramRenderer.getTableRect(tName);
+                    if (!rect) return;
+                    gMinX = Math.min(gMinX, rect.x);
+                    gMinY = Math.min(gMinY, rect.y);
+                    gMaxX = Math.max(gMaxX, rect.x + (rect.width || 200));
+                    gMaxY = Math.max(gMaxY, rect.y + (rect.height || 80));
                 });
                 if (!Number.isFinite(gMinX)) return;
                 const color = gData.color || '#4a9eff';
@@ -1203,15 +1203,13 @@ class ERDiagramApp {
         ctx.fillStyle = 'rgba(74, 158, 255, 0.35)';
         ctx.strokeStyle = 'rgba(74, 158, 255, 0.85)';
         ctx.lineWidth = 0.5;
-        tables.forEach(t => {
-            const x = parseInt(t.style.left, 10) || 0;
-            const y = parseInt(t.style.top, 10) || 0;
-            const w = t.offsetWidth || 200;
-            const h = t.offsetHeight || 80;
-            const mx = offsetX + (x - minX) * scale;
-            const my = offsetY + (y - minY) * scale;
-            const mw = Math.max(w * scale, 2);
-            const mh = Math.max(h * scale, 2);
+        tableNames.forEach(name => {
+            const rect = diagramRenderer.getTableRect(name);
+            if (!rect) return;
+            const mx = offsetX + (rect.x - minX) * scale;
+            const my = offsetY + (rect.y - minY) * scale;
+            const mw = Math.max(rect.width * scale, 2);
+            const mh = Math.max(rect.height * scale, 2);
             ctx.fillRect(mx, my, mw, mh);
             ctx.strokeRect(mx, my, mw, mh);
         });
@@ -1219,18 +1217,12 @@ class ERDiagramApp {
         // Draw viewport indicator using live currentTransform
         const zoom = stateManager.get('zoom');
         const pan = this.currentTransform || stateManager.get('pan') || { x: 0, y: 0 };
-        const vw = this.elements.viewport.offsetWidth;
-        const vh = this.elements.viewport.offsetHeight;
+        const viewportRect = this.getViewportWorldRect(zoom, pan);
 
-        const vpLeft = -pan.x / zoom;
-        const vpTop = -pan.y / zoom;
-        const vpW = vw / zoom;
-        const vpH = vh / zoom;
-
-        const vx = offsetX + (vpLeft - minX) * scale;
-        const vy = offsetY + (vpTop - minY) * scale;
-        const vW = vpW * scale;
-        const vH = vpH * scale;
+        const vx = offsetX + (viewportRect.x - minX) * scale;
+        const vy = offsetY + (viewportRect.y - minY) * scale;
+        const vW = viewportRect.width * scale;
+        const vH = viewportRect.height * scale;
 
         ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
         ctx.fillRect(vx, vy, vW, vH);
@@ -1247,20 +1239,18 @@ class ERDiagramApp {
         const groupData = this.yamlData?.groups?.[groupKey];
         if (!groupData?.tables?.length) return;
 
-        const tableEls = groupData.tables
-            .map(t => this.elements.canvas.querySelector(`[data-table-name="${t}"]`))
+        const tableRects = groupData.tables
+            .map(t => diagramRenderer.getTableRect(t))
             .filter(Boolean);
 
-        if (tableEls.length === 0) return;
+        if (tableRects.length === 0) return;
 
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        tableEls.forEach(el => {
-            const x = parseInt(el.style.left, 10) || 0;
-            const y = parseInt(el.style.top, 10) || 0;
-            minX = Math.min(minX, x);
-            minY = Math.min(minY, y);
-            maxX = Math.max(maxX, x + (el.offsetWidth || 200));
-            maxY = Math.max(maxY, y + (el.offsetHeight || 80));
+        tableRects.forEach(rect => {
+            minX = Math.min(minX, rect.x);
+            minY = Math.min(minY, rect.y);
+            maxX = Math.max(maxX, rect.x + (rect.width || 200));
+            maxY = Math.max(maxY, rect.y + (rect.height || 80));
         });
 
         const contentW = Math.max(maxX - minX, 1);
@@ -1312,15 +1302,19 @@ class ERDiagramApp {
      * @returns {Object} Positions map
      */
     getCurrentTablePositions() {
+        const collapsedMembers = this.getCollapsedMemberTableNames();
+        const previous = stateManager.get('tablePositions') || {};
+        const currentNames = new Set(this.yamlData ? Object.keys(this.yamlData.tables) : []);
         const positions = {};
-        const tables = this.elements.canvas.querySelectorAll('.table');
 
-        tables.forEach(table => {
-            const tableName = table.getAttribute('data-table-name');
-            positions[tableName] = {
-                x: parseInt(table.style.left, 10) || 0,
-                y: parseInt(table.style.top, 10) || 0
-            };
+        currentNames.forEach(tableName => {
+            if (previous[tableName]) positions[tableName] = previous[tableName];
+        });
+
+        diagramRenderer.tables.forEach((entry, tableName) => {
+            if (collapsedMembers.has(tableName) || !currentNames.has(tableName)) return;
+            const rect = diagramRenderer.getTableRect(tableName);
+            if (rect) positions[tableName] = { x: rect.x, y: rect.y };
         });
 
         return positions;
@@ -1588,21 +1582,20 @@ class ERDiagramApp {
      * Fit diagram to screen
      */
     fitToScreen(showNotification = true, minZoomFloor = CONFIG.CANVAS.MIN_ZOOM) {
-        const tables = this.elements.canvas.querySelectorAll('.table');
-        if (tables.length === 0) return;
+        const collapsedMembers = this.getCollapsedMemberTableNames();
+        const tableNames = Array.from(diagramRenderer.tables.keys()).filter(name => !collapsedMembers.has(name));
+        if (tableNames.length === 0) return;
 
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
 
-        tables.forEach(table => {
-            const x = parseInt(table.style.left);
-            const y = parseInt(table.style.top);
-            const width = table.offsetWidth;
-            const height = table.offsetHeight;
+        tableNames.forEach(tableName => {
+            const rect = diagramRenderer.getTableRect(tableName);
+            if (!rect) return;
 
-            minX = Math.min(minX, x);
-            minY = Math.min(minY, y);
-            maxX = Math.max(maxX, x + width);
-            maxY = Math.max(maxY, y + height);
+            minX = Math.min(minX, rect.x);
+            minY = Math.min(minY, rect.y);
+            maxX = Math.max(maxX, rect.x + rect.width);
+            maxY = Math.max(maxY, rect.y + rect.height);
         });
 
         const contentWidth = Math.max(maxX - minX, 1);
@@ -1640,6 +1633,36 @@ class ERDiagramApp {
      */
     applyCanvasTransform(zoom, pan) {
         this.elements.canvas.style.transform = `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
+
+        if (diagramRenderer.virtualizationActive) {
+            const changed = diagramRenderer.updateVirtualViewport(this.getViewportWorldRect(zoom, pan));
+            if (changed) {
+                this.makeDraggable();
+                if (this._activeHighlightTarget) {
+                    diagramRenderer.highlightTable(this._activeHighlightTarget);
+                }
+                if (this._neighbourFilterActive && this._searchMatches.length > 0) {
+                    this.applyNeighbourFilter(this._searchMatches[this._searchMatchIndex]);
+                }
+            }
+        }
+    }
+
+    /**
+     * Visible canvas area in world (unzoomed/unpanned) coordinates.
+     * @param {number} zoom - Zoom factor
+     * @param {Object} pan - Pan offset in pixels
+     * @returns {Object} Rectangle {x, y, width, height}
+     */
+    getViewportWorldRect(zoom, pan) {
+        const vw = this.elements.viewport.offsetWidth;
+        const vh = this.elements.viewport.offsetHeight;
+        return {
+            x: -pan.x / zoom,
+            y: -pan.y / zoom,
+            width: vw / zoom,
+            height: vh / zoom
+        };
     }
 
     /**
@@ -1674,10 +1697,12 @@ class ERDiagramApp {
 
         // Apply optimized positions
         Object.keys(optimized).forEach(tableName => {
-            const table = this.elements.canvas.querySelector(`[data-table-name="${tableName}"]`);
-            if (table) {
-                table.style.left = optimized[tableName].x + 'px';
-                table.style.top = optimized[tableName].y + 'px';
+            const entry = diagramRenderer.tables.get(tableName);
+            if (!entry) return;
+            entry.position = optimized[tableName];
+            if (entry.element) {
+                entry.element.style.left = optimized[tableName].x + 'px';
+                entry.element.style.top = optimized[tableName].y + 'px';
             }
         });
 
@@ -1957,11 +1982,8 @@ class ERDiagramApp {
             return;
         }
 
-        const allTables = Array.from(this.elements.canvas.querySelectorAll('.table'));
-        this._searchMatches = allTables.filter(el => {
-            const name = (el.getAttribute('data-table-name') || '').toLowerCase();
-            return name.includes(query);
-        });
+        const allNames = this.yamlData ? Object.keys(this.yamlData.tables) : [];
+        this._searchMatches = allNames.filter(name => name.toLowerCase().includes(query));
         this._searchMatchIndex = 0;
 
         const count = this._searchMatches.length;
@@ -1972,6 +1994,7 @@ class ERDiagramApp {
         if (count > 0) {
             this.focusSearchMatch(0);
         } else {
+            this._activeHighlightTarget = null;
             diagramRenderer.clearHighlights();
             if (this._neighbourFilterActive) {
                 this.applyNeighbourFilter(null);
@@ -1986,27 +2009,25 @@ class ERDiagramApp {
     }
 
     focusSearchMatch(index) {
-        const el = this._searchMatches[index];
-        if (!el) return;
+        const tableName = this._searchMatches[index];
+        if (!tableName) return;
 
-        const tableName = el.getAttribute('data-table-name');
+        this._activeHighlightTarget = tableName;
         diagramRenderer.highlightTable(tableName);
 
         if (this._neighbourFilterActive) {
             this.applyNeighbourFilter(tableName);
         }
 
-        this.panToTable(el);
+        this.panToTable(tableName);
 
         const count = this._searchMatches.length;
         this.elements.searchResultCount.textContent = `${index + 1}/${count}`;
     }
 
-    panToTable(tableEl) {
-        const tableX = parseInt(tableEl.style.left, 10) || 0;
-        const tableY = parseInt(tableEl.style.top, 10) || 0;
-        const tableW = tableEl.offsetWidth || 200;
-        const tableH = tableEl.offsetHeight || 100;
+    panToTable(tableName) {
+        const rect = diagramRenderer.getTableRect(tableName);
+        if (!rect) return;
 
         const viewportW = this.elements.viewport.offsetWidth;
         const viewportH = this.elements.viewport.offsetHeight;
@@ -2014,8 +2035,8 @@ class ERDiagramApp {
         const currentZoom = stateManager.get('zoom');
         const zoom = Math.max(currentZoom, 0.6);
 
-        const panX = viewportW / 2 - (tableX + tableW / 2) * zoom;
-        const panY = viewportH / 2 - (tableY + tableH / 2) * zoom;
+        const panX = viewportW / 2 - (rect.x + rect.width / 2) * zoom;
+        const panY = viewportH / 2 - (rect.y + rect.height / 2) * zoom;
 
         this.setViewTransform(zoom, { x: panX, y: panY });
     }
@@ -2025,9 +2046,7 @@ class ERDiagramApp {
         this.elements.searchNeighboursBtn.classList.toggle('active', this._neighbourFilterActive);
 
         if (this._neighbourFilterActive && this._searchMatches.length > 0) {
-            const el = this._searchMatches[this._searchMatchIndex];
-            const tableName = el?.getAttribute('data-table-name');
-            this.applyNeighbourFilter(tableName);
+            this.applyNeighbourFilter(this._searchMatches[this._searchMatchIndex]);
         } else {
             this.applyNeighbourFilter(null);
         }
@@ -2044,13 +2063,13 @@ class ERDiagramApp {
             return;
         }
 
+        // Derive neighbours from the full relationship list (not rendered paths) so
+        // a neighbour that's currently off-screen/unmounted is still included.
         const neighbourSet = new Set([tableName]);
-        paths.forEach(path => {
-            const from = path.getAttribute('data-from');
-            const to = path.getAttribute('data-to');
-            if (from === tableName || to === tableName) {
-                neighbourSet.add(from);
-                neighbourSet.add(to);
+        diagramRenderer.relationships.forEach(rel => {
+            if (rel.from === tableName || rel.to === tableName) {
+                neighbourSet.add(rel.from);
+                neighbourSet.add(rel.to);
             }
         });
 
@@ -2076,6 +2095,7 @@ class ERDiagramApp {
         this._searchMatches = [];
         this._searchMatchIndex = 0;
         this._neighbourFilterActive = false;
+        this._activeHighlightTarget = null;
 
         diagramRenderer.clearHighlights();
         this.applyNeighbourFilter(null);

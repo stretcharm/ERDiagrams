@@ -1,8 +1,8 @@
 // Diagram Renderer for ER Diagram Viewer
 
-import { CONFIG } from './config.js?v=20260523-4';
-import { createSVGElement, escapeHtml } from './utils.js?v=20260620-2';
-import { layoutEngine } from './layout-engine.js?v=20260614-9';
+import { CONFIG } from './config.js?v=20260621-1';
+import { createSVGElement, escapeHtml, rectanglesOverlap } from './utils.js?v=20260620-2';
+import { layoutEngine } from './layout-engine.js?v=20260621-1';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -62,6 +62,9 @@ export class DiagramRenderer {
         // Routing caches built once per renderRelationships call
         this._routingObstacles = null;
         this._routingSoftObstacles = null;
+        // Virtualization: when active, this.tables holds metadata for every
+        // table but only mounts a DOM element for those near the viewport.
+        this.virtualizationActive = false;
     }
 
     /**
@@ -179,9 +182,15 @@ export class DiagramRenderer {
 
         // Focus/solo mode: render only the selected group
         if (settings.focusedGroup && data.groups?.[settings.focusedGroup]) {
+            this.virtualizationActive = false;
             this.renderFocusMode(data, positions, settings.focusedGroup);
             return;
         }
+
+        const tableCount = Object.keys(data.tables).length;
+        this.virtualizationActive = CONFIG.PERFORMANCE.VIRTUAL_RENDERING ||
+            tableCount > CONFIG.PERFORMANCE.VIRTUAL_RENDERING_THRESHOLD;
+        const viewportRect = this.virtualizationActive ? settings.viewportRect : null;
 
         const collapsedGroups = settings.collapsedGroups || {};
 
@@ -206,6 +215,17 @@ export class DiagramRenderer {
             if (this._collapsedTableToGroup[tableName]) return;
             const tableData = data.tables[tableName];
             const position = positions[tableName] || { x: 0, y: 0 };
+
+            if (viewportRect) {
+                const dimensions = layoutEngine.getTableDimensions(tableName, tableData);
+                const tableRect = { x: position.x, y: position.y, width: dimensions.width, height: dimensions.height };
+                if (!rectanglesOverlap(tableRect, this._expandRect(viewportRect))) {
+                    // Off-screen: register metadata only, defer DOM mount until it pans into view
+                    this.tables.set(tableName, { element: null, data: tableData, position, dimensions });
+                    return;
+                }
+            }
+
             this.renderTable(tableName, tableData, position);
         });
 
@@ -509,13 +529,12 @@ export class DiagramRenderer {
 
             let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
             groupData.tables.forEach(tableName => {
-                const tableInfo = this.tables.get(tableName);
-                if (!tableInfo) return;
-                const el = tableInfo.element;
-                const x = el.offsetLeft;
-                const y = el.offsetTop;
-                const w = el.offsetWidth || 280;
-                const h = el.offsetHeight || 120;
+                const rect = this.getTableRect(tableName);
+                if (!rect) return;
+                const x = rect.x;
+                const y = rect.y;
+                const w = rect.width || 280;
+                const h = rect.height || 120;
                 if (!Number.isFinite(x) || !Number.isFinite(y)) return;
                 minX = Math.min(minX, x);
                 minY = Math.min(minY, y);
@@ -751,10 +770,88 @@ export class DiagramRenderer {
         this.tables.set(tableName, {
             element: table,
             data: tableData,
-            position
+            position,
+            dimensions: layoutEngine.getTableDimensions(tableName, tableData)
         });
 
         return table;
+    }
+
+    /**
+     * Expand a world-space rect by the configured virtualization margin.
+     * @param {Object} rect - Rectangle {x, y, width, height}
+     * @returns {Object} Expanded rectangle
+     */
+    _expandRect(rect) {
+        const margin = CONFIG.PERFORMANCE.VIRTUAL_RENDERING_MARGIN;
+        return {
+            x: rect.x - margin,
+            y: rect.y - margin,
+            width: rect.width + margin * 2,
+            height: rect.height + margin * 2
+        };
+    }
+
+    /**
+     * Get a table's current rect regardless of mount state.
+     * @param {string} tableName - Table name
+     * @returns {Object|null} Rectangle {x, y, width, height}, or null if unknown
+     */
+    getTableRect(tableName) {
+        const entry = this.tables.get(tableName);
+        if (!entry) return null;
+        if (entry.element) {
+            return {
+                x: entry.element.offsetLeft,
+                y: entry.element.offsetTop,
+                width: entry.element.offsetWidth || entry.dimensions.width,
+                height: entry.element.offsetHeight || entry.dimensions.height
+            };
+        }
+        return {
+            x: entry.position.x,
+            y: entry.position.y,
+            width: entry.dimensions.width,
+            height: entry.dimensions.height
+        };
+    }
+
+    /**
+     * Mount/unmount tables as the viewport moves, keeping a bounded set of live DOM nodes.
+     * @param {Object} viewportRect - Visible world-space rect {x, y, width, height}
+     * @returns {boolean} True if any table was mounted or unmounted
+     */
+    updateVirtualViewport(viewportRect) {
+        if (!this.virtualizationActive || !viewportRect) return false;
+
+        const expanded = this._expandRect(viewportRect);
+        let changed = false;
+
+        this.tables.forEach((entry, tableName) => {
+            if (this._collapsedTableToGroup[tableName]) return;
+
+            // Use the live rect when mounted — entry.position is only refreshed on unmount,
+            // so a table dragged to a new spot would otherwise be tested against its stale pre-drag position.
+            const tableRect = this.getTableRect(tableName);
+            const shouldBeMounted = rectanglesOverlap(tableRect, expanded);
+            const isMounted = !!entry.element;
+
+            if (shouldBeMounted && !isMounted) {
+                this.renderTable(tableName, entry.data, entry.position);
+                changed = true;
+            } else if (!shouldBeMounted && isMounted) {
+                entry.position = { x: entry.element.offsetLeft, y: entry.element.offsetTop };
+                entry.element.remove();
+                entry.element = null;
+                changed = true;
+            }
+        });
+
+        if (changed) {
+            this.renderRelationships(this.renderSettings.lineStyle, this.renderSettings.showCardinality);
+        }
+
+        return changed;
     }
 
     /**
@@ -873,7 +970,8 @@ export class DiagramRenderer {
             const fromTable = this.tables.get(rel.from);
             const toTable = this.tables.get(rel.to);
 
-            if (!fromTable || !toTable) return;
+            // Both endpoints must be mounted — an unmounted (virtualized off-screen) table has no rect to anchor to
+            if (!fromTable?.element || !toTable?.element) return;
 
             // Skip edges between tables in the same collapsed group
             const fromGroup = this._collapsedTableToGroup[rel.from];
@@ -1801,6 +1899,7 @@ export class DiagramRenderer {
     setViewMode(isDetailed) {
         this.isDetailedView = isDetailed;
         this.tables.forEach(table => {
+            if (!table.element) return;
             if (isDetailed) {
                 table.element.classList.remove('simple-view');
             } else {
@@ -1816,7 +1915,7 @@ export class DiagramRenderer {
     highlightTable(tableName) {
         // Reset all highlights
         this.tables.forEach(table => {
-            table.element.style.opacity = '0.3';
+            if (table.element) table.element.style.opacity = '0.3';
         });
 
         const paths = this.svgLayer.querySelectorAll('path');
@@ -1826,7 +1925,7 @@ export class DiagramRenderer {
 
         // Highlight selected table
         const selectedTable = this.tables.get(tableName);
-        if (selectedTable) {
+        if (selectedTable?.element) {
             selectedTable.element.style.opacity = '1';
 
             // Highlight related tables and connections
@@ -1853,7 +1952,7 @@ export class DiagramRenderer {
      */
     clearHighlights() {
         this.tables.forEach(table => {
-            table.element.style.opacity = '1';
+            if (table.element) table.element.style.opacity = '1';
         });
 
         const paths = this.svgLayer.querySelectorAll('path');
