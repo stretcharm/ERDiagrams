@@ -7,6 +7,22 @@ import { layoutEngine } from './layout-engine.js?v=20260621-1';
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
 
+// Coarse routing-grid cell size, in px: fine enough to find gaps between
+// tables, coarse enough to keep the lattice small for 100+ table diagrams.
+const ROUTING_GRID_CELL = 14;
+// Target cell count across the diagram's longer dimension. The actual cell
+// size is whichever of this or ROUTING_GRID_CELL is coarser, so small/normal
+// diagrams keep full 14px precision while very large ones scale the grid
+// down to keep A* search work bounded.
+const ROUTING_GRID_TARGET_SPAN_CELLS = 220;
+// Surcharge added when a candidate lattice edge was already used by an
+// earlier connection this render pass, so parallel edges between the same
+// tables fan out into adjacent lanes instead of overlapping exactly.
+const LANE_PENALTY = 24;
+// How far (in px) a dock point is allowed to search for an alternate grid
+// cell with a clear connector bend, when the nearest cell's bend is blocked.
+const DOCK_SEARCH_REACH_PX = 600;
+
 // Binary min-heap keyed on `f` (A* f-score). Used by shortestPath.
 export class MinHeap {
     constructor() { this.h = []; }
@@ -62,6 +78,10 @@ export class DiagramRenderer {
         // Routing caches built once per renderRelationships call
         this._routingObstacles = null;
         this._routingSoftObstacles = null;
+        this._routingGrid = null;
+        // Lattice edges already used by a connection this render pass, so
+        // later parallel connections get nudged onto an adjacent lane.
+        this._usedGridEdges = new Set();
         // Virtualization: when active, this.tables holds metadata for every
         // table but only mounts a DOM element for those near the viewport.
         this.virtualizationActive = false;
@@ -164,6 +184,8 @@ export class DiagramRenderer {
         this._collapsedTableToGroup = {};
         this._routingObstacles = null;
         this._routingSoftObstacles = null;
+        this._routingGrid = null;
+        this._usedGridEdges = new Set();
     }
 
     /**
@@ -957,16 +979,37 @@ export class DiagramRenderer {
      * Render all relationships
      * @param {string} lineStyle - Line style (curved, orthogonal, straight)
      * @param {boolean} showCardinality - Show cardinality labels
+     * @param {Object} options - { onlyTable } - when set, only the connections
+     *   touching this table are removed/recreated; every other connection's DOM
+     *   is left untouched. Used during table drag so each mousemove only pays
+     *   for the edges that actually moved, instead of a full re-render.
      */
-    renderRelationships(lineStyle = 'curved', showCardinality = true) {
-        // Clear existing connections and bridge overlays
-        const existingPaths = this.svgLayer.querySelectorAll('path, text, line');
-        existingPaths.forEach(el => el.remove());
-
+    renderRelationships(lineStyle = 'curved', showCardinality = true, { onlyTable } = {}) {
         // Build obstacle caches once for all connections this render pass
         this._buildRoutingCache();
 
-        this.relationships.forEach(rel => {
+        const relationshipsToRender = onlyTable
+            ? this.relationships.filter(rel => rel.from === onlyTable || rel.to === onlyTable)
+            : this.relationships;
+
+        if (onlyTable) {
+            // Bridges depend on every currently-rendered path, so always clear
+            // them; only the affected paths/labels are removed and rebuilt.
+            // Scoped to .bridge-line, not every <line> — svgLayer also holds
+            // the cardinality marker defs' <line> glyphs, which a bare 'line'
+            // selector would strip on every drag frame.
+            this.svgLayer.querySelectorAll('line.bridge-line').forEach(el => el.remove());
+            this.svgLayer.querySelectorAll('path.connection-line, text.cardinality-text').forEach(el => {
+                if (el.getAttribute('data-from') === onlyTable || el.getAttribute('data-to') === onlyTable) {
+                    el.remove();
+                }
+            });
+        } else {
+            // Clear existing connections and bridge overlays
+            this.svgLayer.querySelectorAll('path, text, line').forEach(el => el.remove());
+        }
+
+        relationshipsToRender.forEach(rel => {
             const fromTable = this.tables.get(rel.from);
             const toTable = this.tables.get(rel.to);
 
@@ -1231,6 +1274,15 @@ export class DiagramRenderer {
                 interiorWeightBase: 220
             });
         });
+
+        // Built once per render and reused by every edge below — this is what
+        // replaces the old per-edge O(obstacles^2) visibility graph. Includes
+        // every table (not per-edge-filtered) since the connectorEgressGap
+        // (20px) already clears each edge's own departure/arrival table past
+        // the obstacle inflate margin (8px), so a table never blocks its own
+        // dock point on the shared grid.
+        this._routingGrid = this._buildRoutingGrid(this._routingObstacles);
+        this._usedGridEdges = new Set();
     }
 
     /**
@@ -1268,7 +1320,8 @@ export class DiagramRenderer {
     }
 
     /**
-     * Find an orthogonal route that avoids obstacles via waypoint graph search.
+     * Find an orthogonal route that avoids obstacles via a shared coarse
+     * routing grid (A*), falling back to a direct L-shaped route when cheaper.
      * @param {Object} from - Start point
      * @param {Object} to - End point
      * @param {Array} obstacles - Obstacle rectangles
@@ -1295,16 +1348,26 @@ export class DiagramRenderer {
             }
         }
 
-        const points = this.buildOrthogonalWaypoints(from, to, obstacles);
-        const graph = this.buildOrthogonalGraph(points, obstacles, softObstacles);
-        const routeResult = this.shortestPath(graph, 'start', 'end');
+        // Reuse the shared per-render grid when available; otherwise (e.g. a
+        // standalone call with no prior _buildRoutingCache()) build a one-off
+        // grid scoped to this call's own obstacles.
+        const grid = this._routingGrid || this._buildRoutingGrid(obstacles);
+        // The connector bend (inside _routeOnGrid) must be checked against
+        // the SAME obstacle set the grid itself was rasterized from. The
+        // shared grid is built from the full unfiltered table list
+        // (_buildRoutingCache passes this._routingObstacles, not this call's
+        // own per-edge-filtered `obstacles`, which excludes this edge's own
+        // source/destination table) — using the filtered list here would let
+        // a bend clip straight through the edge's own table while looking
+        // "clear" to a check that excluded it.
+        const bendObstacles = this._routingGrid ? this._routingObstacles : obstacles;
+        const gridRoute = this._routeOnGrid(grid, from, to, bendObstacles, softObstacles);
 
-        if (routeResult && routeResult.route.length > 1) {
-            const routePoints = routeResult.route.map(id => graph.nodes[id]);
-            const normalizedRoute = this.normalizeOrthogonalPoints(routePoints);
-            const graphCost = this.calculatePathCost(normalizedRoute, softObstacles);
+        if (gridRoute) {
+            const normalizedRoute = this.normalizeOrthogonalPoints(gridRoute);
+            const gridCost = this.calculatePathCost(normalizedRoute, softObstacles);
 
-            if (bestDirect && bestDirectCost <= graphCost) {
+            if (bestDirect && bestDirectCost <= gridCost) {
                 return bestDirect;
             }
 
@@ -1321,110 +1384,309 @@ export class DiagramRenderer {
     }
 
     /**
-     * Build candidate waypoints for orthogonal routing.
-     * @param {Object} from - Start point
-     * @param {Object} to - End point
-     * @param {Array} obstacles - Obstacle rectangles
-     * @returns {Array} Unique waypoint list
+     * Build a shared coarse lattice graph covering every hard obstacle, once
+     * per render pass. Reused by every edge — this is what replaces the old
+     * per-edge O(obstacles^2) waypoint/visibility-graph construction.
+     * @param {Array} obstacles - Hard obstacle rectangles
+     * @returns {Object} Grid {cellSize, minX, minY, cols, rows, nodes, edges}
      */
-    buildOrthogonalWaypoints(from, to, obstacles) {
-        const points = [];
-        const addPoint = (x, y, id = null) => {
-            const px = Math.round(x);
-            const py = Math.round(y);
-            points.push({ x: px, y: py, id });
+    _buildRoutingGrid(obstacles) {
+        if (!obstacles.length) {
+            return { cellSize: ROUTING_GRID_CELL, minX: 0, minY: 0, cols: 0, rows: 0, nodes: () => undefined, edges: () => [] };
+        }
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        obstacles.forEach(o => {
+            minX = Math.min(minX, o.x1);
+            minY = Math.min(minY, o.y1);
+            maxX = Math.max(maxX, o.x2);
+            maxY = Math.max(maxY, o.y2);
+        });
+
+        // Scale resolution to the diagram's own size: a fixed fine cell size
+        // works (and is needed) for typical diagrams, but a very large one
+        // (e.g. a wide synthetic stress-test schema) would otherwise force
+        // every long edge through thousands of fine-grained steps. Coarsening
+        // keeps total A* work roughly bounded regardless of diagram scale —
+        // a connector spanning thousands of px doesn't need 14px precision
+        // to look clean.
+        const span = Math.max(maxX - minX, maxY - minY);
+        const cellSize = Math.max(ROUTING_GRID_CELL, span / ROUTING_GRID_TARGET_SPAN_CELLS);
+
+        const margin = cellSize * 4;
+        minX -= margin;
+        minY -= margin;
+        maxX += margin;
+        maxY += margin;
+
+        const cols = Math.max(1, Math.ceil((maxX - minX) / cellSize));
+        const rows = Math.max(1, Math.ceil((maxY - minY) / cellSize));
+        const epsilon = 0.1;
+
+        // Rasterize each obstacle onto only the cells its own bounding box
+        // overlaps — O(total obstacle area / cellSize^2), not O(grid area).
+        const halfCell = cellSize / 2;
+        const blocked = new Set();
+        obstacles.forEach(o => {
+            // Search bounds are expanded by halfCell too — a cell just
+            // outside the obstacle's raw bbox can still have its square
+            // overlap the obstacle, and must be reachable by this loop to be
+            // correctly marked blocked below.
+            const gxMin = Math.max(0, Math.floor((o.x1 - halfCell - minX) / cellSize));
+            const gxMax = Math.min(cols - 1, Math.ceil((o.x2 + halfCell - minX) / cellSize));
+            const gyMin = Math.max(0, Math.floor((o.y1 - halfCell - minY) / cellSize));
+            const gyMax = Math.min(rows - 1, Math.ceil((o.y2 + halfCell - minY) / cellSize));
+
+            for (let gy = gyMin; gy <= gyMax; gy++) {
+                for (let gx = gxMin; gx <= gxMax; gx++) {
+                    const cx = minX + gx * cellSize;
+                    const cy = minY + gy * cellSize;
+                    // Block if the cell's own square overlaps the obstacle's
+                    // interior, not just its center point — correct even when
+                    // an obstacle is narrower than one cell (which a bare
+                    // center-sample would silently route straight through),
+                    // and stays correct as cellSize scales up adaptively for
+                    // large diagrams (see ROUTING_GRID_TARGET_SPAN_CELLS).
+                    // Border-permissive, matching isSegmentClear's interior test.
+                    if (cx + halfCell > o.x1 + epsilon && cx - halfCell < o.x2 - epsilon &&
+                        cy + halfCell > o.y1 + epsilon && cy - halfCell < o.y2 - epsilon) {
+                        blocked.add(gy * cols + gx);
+                    }
+                }
+            }
+        });
+
+        // Diagrams can be very elongated (e.g. a wide single-row hierarchical
+        // layout), making cols*rows far larger than the cell count any single
+        // route actually needs. Rather than eagerly materializing a {nodes,
+        // edges} entry for every open cell (which alone cost ~450ms on a
+        // 150-table synthetic schema — most of it on cells no edge ever
+        // visits), nodes/edges are functions that compute a cell's point/
+        // neighbors on demand from its "gx,gy" id (shortestPath supports both
+        // function and plain-object graphs). Cost becomes proportional to the
+        // cells A* actually touches, not the grid's bounding-box area.
+        const isOpen = (gx, gy) => gx >= 0 && gx < cols && gy >= 0 && gy < rows && !blocked.has(gy * cols + gx);
+        const pointFor = (gx, gy) => ({ x: minX + gx * cellSize, y: minY + gy * cellSize });
+        const NEIGHBOR_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+        const nodes = (id) => {
+            const [gx, gy] = id.split(',').map(Number);
+            return isOpen(gx, gy) ? pointFor(gx, gy) : undefined;
         };
 
-        addPoint(from.x, from.y, 'start');
-        addPoint(to.x, to.y, 'end');
+        const edges = (id) => {
+            const [gx, gy] = id.split(',').map(Number);
+            if (!isOpen(gx, gy)) return [];
+            const neighbors = [];
+            for (const [dx, dy] of NEIGHBOR_DIRS) {
+                if (isOpen(gx + dx, gy + dy)) {
+                    neighbors.push({ to: `${gx + dx},${gy + dy}`, cost: cellSize });
+                }
+            }
+            return neighbors;
+        };
 
-        const interestingXs = [from.x, to.x];
-        const interestingYs = [from.y, to.y];
+        return { cellSize, minX, minY, cols, rows, nodes, edges };
+    }
 
-        obstacles.forEach(rect => {
-            interestingXs.push(rect.x1, rect.x2);
-            interestingYs.push(rect.y1, rect.y2);
-        });
+    /**
+     * Find candidate open lattice nodes near a point, nearest ring first.
+     * Several candidates (not just the nearest) are returned because the
+     * nearest one isn't always reachable from the point by a clear bend —
+     * see _connectorBend/_pickGridDock. Kept cheap/local (a small fixed cell
+     * radius): the rare case where even this isn't enough is handled by
+     * _localConnectorRoute's bounded fallback instead of widening this scan.
+     * @param {Object} grid - Grid from _buildRoutingGrid()
+     * @param {Object} point - Point to snap
+     * @returns {Array<string>} Lattice node ids, nearest-ring first
+     */
+    _snapToGridNodeCandidates(grid, point) {
+        if (!grid.cols || !grid.rows) return [];
+        const gx = Math.round((point.x - grid.minX) / grid.cellSize);
+        const gy = Math.round((point.y - grid.minY) / grid.cellSize);
+        const candidates = [];
 
-        obstacles.forEach(rect => {
-            addPoint(rect.x1, rect.y1);
-            addPoint(rect.x1, rect.y2);
-            addPoint(rect.x2, rect.y1);
-            addPoint(rect.x2, rect.y2);
+        for (let radius = 0; radius <= 3 && candidates.length < 8; radius++) {
+            for (let dy = -radius; dy <= radius; dy++) {
+                for (let dx = -radius; dx <= radius; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+                    const id = `${gx + dx},${gy + dy}`;
+                    if (grid.nodes(id)) candidates.push(id);
+                }
+            }
+        }
+        return candidates;
+    }
 
-            addPoint(from.x, rect.y1);
-            addPoint(from.x, rect.y2);
-            addPoint(to.x, rect.y1);
-            addPoint(to.x, rect.y2);
+    /**
+     * Connector bend between an exact point and a lattice node, picking
+     * whichever axis-aligned L-shaped bend is unobstructed.
+     * @param {Object} a - Exact point (from/to)
+     * @param {Object} b - Lattice node point
+     * @param {Array} obstacles - Obstacle rectangles
+     * @returns {Array|null} Zero or one intermediate bend point, or null if
+     *   neither candidate bend is clear
+     */
+    _connectorBend(a, b, obstacles) {
+        if (a.x === b.x || a.y === b.y) return [];
 
-            addPoint(rect.x1, from.y);
-            addPoint(rect.x2, from.y);
-            addPoint(rect.x1, to.y);
-            addPoint(rect.x2, to.y);
-        });
+        const bendA = { x: b.x, y: a.y };
+        if (this.isSegmentClear(a, bendA, obstacles) && this.isSegmentClear(bendA, b, obstacles)) {
+            return [bendA];
+        }
 
-        // Add cross-product intersections for richer routing channels.
-        for (const x of interestingXs) {
-            for (const y of interestingYs) {
-                addPoint(x, y);
+        const bendB = { x: a.x, y: b.y };
+        if (this.isSegmentClear(a, bendB, obstacles) && this.isSegmentClear(bendB, b, obstacles)) {
+            return [bendB];
+        }
+
+        return null;
+    }
+
+    /**
+     * Pick the nearest grid-node candidate that a point can actually reach
+     * with a clear connector bend, instead of always committing to the
+     * single nearest cell (which is often blocked-adjacent in dense layouts
+     * and would otherwise force a bend straight through an obstacle).
+     * @param {Object} grid - Grid from _buildRoutingGrid()
+     * @param {Object} point - Exact point (from/to)
+     * @param {Array} obstacles - Obstacle rectangles
+     * @returns {Object|null} {id, bend} or null if no candidate works
+     */
+    _pickGridDock(grid, point, obstacles) {
+        const candidates = this._snapToGridNodeCandidates(grid, point);
+
+        for (const id of candidates) {
+            const bend = this._connectorBend(point, grid.nodes(id), obstacles);
+            if (bend !== null) {
+                return { id, bend };
             }
         }
 
-        return this.uniquePoints(points);
+        // Rare case: a tightly-packed cluster of obstacles surrounds the dock
+        // point and none of the nearby candidates offer a clear straight
+        // L-shaped bend. Fall back to a small local visibility search instead
+        // of giving up — see _localConnectorRoute.
+        for (const id of candidates) {
+            const bend = this._localConnectorRoute(point, grid.nodes(id), obstacles);
+            if (bend !== null) {
+                return { id, bend };
+            }
+        }
+
+        return null;
     }
 
     /**
-     * Remove duplicate waypoints.
-     * @param {Array} points - Input points
-     * @returns {Array} Unique points
+     * Last-resort connector bend for when no nearby grid candidate offers a
+     * clear straight L-shaped bend: build a small waypoint/visibility graph
+     * from just the obstacles near `point`/`gridNode` (bounded by
+     * DOCK_SEARCH_REACH_PX, not the whole diagram) and search it directly —
+     * the same technique the old per-edge algorithm used everywhere, scoped
+     * down here to only the rare cases that actually need it.
+     * @param {Object} point - Exact point (from/to)
+     * @param {Object} gridNode - Target lattice node point
+     * @param {Array} obstacles - Obstacle rectangles
+     * @returns {Array|null} Intermediate bend points (point -> ... -> gridNode), or null
      */
-    uniquePoints(points) {
-        const map = new Map();
-        points.forEach((point, index) => {
-            const key = `${point.x}:${point.y}`;
-            if (!map.has(key)) {
-                map.set(key, { ...point, id: point.id || `n${index}` });
-            } else if (point.id) {
-                const existing = map.get(key);
-                existing.id = point.id;
-                map.set(key, existing);
+    _localConnectorRoute(point, gridNode, obstacles) {
+        const reach = DOCK_SEARCH_REACH_PX;
+        const minX = Math.min(point.x, gridNode.x) - reach;
+        const maxX = Math.max(point.x, gridNode.x) + reach;
+        const minY = Math.min(point.y, gridNode.y) - reach;
+        const maxY = Math.max(point.y, gridNode.y) + reach;
+        const nearby = obstacles.filter(o => o.x2 > minX && o.x1 < maxX && o.y2 > minY && o.y1 < maxY);
+        if (!nearby.length) return null;
+
+        const points = [];
+        const addPoint = (x, y, id = null) => points.push({ x: Math.round(x), y: Math.round(y), id });
+        addPoint(point.x, point.y, 'start');
+        addPoint(gridNode.x, gridNode.y, 'end');
+        nearby.forEach(o => {
+            addPoint(o.x1, o.y1);
+            addPoint(o.x1, o.y2);
+            addPoint(o.x2, o.y1);
+            addPoint(o.x2, o.y2);
+            addPoint(point.x, o.y1);
+            addPoint(point.x, o.y2);
+            addPoint(gridNode.x, o.y1);
+            addPoint(gridNode.x, o.y2);
+            addPoint(o.x1, point.y);
+            addPoint(o.x2, point.y);
+            addPoint(o.x1, gridNode.y);
+            addPoint(o.x2, gridNode.y);
+        });
+
+        const uniqueByKey = new Map();
+        points.forEach((p, i) => {
+            const key = `${p.x}:${p.y}`;
+            if (!uniqueByKey.has(key)) {
+                uniqueByKey.set(key, { ...p, id: p.id || `n${i}` });
+            } else if (p.id) {
+                uniqueByKey.get(key).id = p.id;
             }
         });
-        return Array.from(map.values());
-    }
+        const waypoints = Array.from(uniqueByKey.values());
 
-    /**
-     * Build axis-aligned visibility graph between waypoints.
-     * @param {Array} points - Waypoints
-     * @param {Array} obstacles - Obstacles
-     * @returns {Object} Graph structure
-     */
-    buildOrthogonalGraph(points, obstacles, softObstacles = []) {
         const nodes = {};
         const edges = {};
-
-        points.forEach(point => {
-            nodes[point.id] = { x: point.x, y: point.y };
-            edges[point.id] = [];
+        waypoints.forEach(p => {
+            nodes[p.id] = { x: p.x, y: p.y };
+            edges[p.id] = [];
         });
-
-        for (let i = 0; i < points.length; i++) {
-            for (let j = i + 1; j < points.length; j++) {
-                const a = points[i];
-                const b = points[j];
+        for (let i = 0; i < waypoints.length; i++) {
+            for (let j = i + 1; j < waypoints.length; j++) {
+                const a = waypoints[i];
+                const b = waypoints[j];
                 if (a.x !== b.x && a.y !== b.y) continue;
-
-                if (!this.isSegmentClear(a, b, obstacles)) continue;
-
-                const baseCost = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
-                const softPenalty = this.calculateSoftObstaclePenalty(a, b, softObstacles);
-                const cost = baseCost + softPenalty;
+                if (!this.isSegmentClear(a, b, nearby)) continue;
+                const cost = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
                 edges[a.id].push({ to: b.id, cost });
                 edges[b.id].push({ to: a.id, cost });
             }
         }
 
-        return { nodes, edges };
+        const result = this.shortestPath({ nodes, edges }, 'start', 'end');
+        if (!result) return null;
+        return result.route.slice(1, -1).map(id => nodes[id]);
+    }
+
+    /**
+     * Route a single edge through the shared coarse grid lattice with A*.
+     * @param {Object} grid - Grid from _buildRoutingGrid()
+     * @param {Object} from - Exact start point
+     * @param {Object} to - Exact end point
+     * @param {Array} obstacles - Obstacle rectangles (for connector bends)
+     * @param {Array} softObstacles - Soft obstacles for per-edge penalties
+     * @returns {Array|null} Route points (from -> ... -> to), or null
+     */
+    _routeOnGrid(grid, from, to, obstacles, softObstacles) {
+        const startDock = this._pickGridDock(grid, from, obstacles);
+        const endDock = this._pickGridDock(grid, to, obstacles);
+        if (!startDock || !endDock) return null;
+
+        const usedGridEdges = this._usedGridEdges;
+        const extraCost = (curId, nextId, curPt, nextPt) => {
+            const penalty = this.calculateSoftObstaclePenalty(curPt, nextPt, softObstacles);
+            const laneKey = curId < nextId ? `${curId}|${nextId}` : `${nextId}|${curId}`;
+            return penalty + (usedGridEdges.has(laneKey) ? LANE_PENALTY : 0);
+        };
+
+        const result = this.shortestPath(grid, startDock.id, endDock.id, extraCost);
+        if (!result) return null;
+
+        // Mark this route's lattice edges as used so later parallel
+        // connections this render pass get nudged onto an adjacent lane.
+        for (let i = 0; i < result.route.length - 1; i++) {
+            const a = result.route[i];
+            const b = result.route[i + 1];
+            usedGridEdges.add(a < b ? `${a}|${b}` : `${b}|${a}`);
+        }
+
+        const gridPoints = result.route.map(id => grid.nodes(id));
+        const exitBend = [...endDock.bend].reverse();
+
+        return [from, ...startDock.bend, ...gridPoints, ...exitBend, to];
     }
 
     /**
@@ -1434,15 +1696,27 @@ export class DiagramRenderer {
      * @param {Object} graph - Graph object {nodes, edges}
      * @param {string} startId - Start node id
      * @param {string} endId - End node id
+     * @param {Function} extraCost - Optional (curId, nextId, curPt, nextPt) => number,
+     *   added on top of each edge's base cost. Lets callers layer per-call costs
+     *   (e.g. soft-obstacle penalties, lane surcharges) onto a graph shared across
+     *   many calls, without rebuilding it. Defaults to no extra cost.
      * @returns {Object|null} Route result {route, cost} or null
      */
-    shortestPath(graph, startId, endId) {
-        const endNode = graph.nodes[endId];
+    shortestPath(graph, startId, endId, extraCost = () => 0) {
+        // graph.nodes/edges may be plain lookup objects (small hand-built
+        // graphs, e.g. in tests) or functions that compute a cell on demand
+        // (the routing grid — see _buildRoutingGrid; a Proxy was tried here
+        // first but its per-access trap overhead roughly doubled total A*
+        // time on a 150-table schema, so plain functions are used instead).
+        const getNode = typeof graph.nodes === 'function' ? graph.nodes : (id => graph.nodes[id]);
+        const getEdges = typeof graph.edges === 'function' ? graph.edges : (id => graph.edges[id] || []);
+
+        const endNode = getNode(endId);
         if (!endNode) return null;
 
         // Manhattan distance heuristic (admissible for axis-aligned moves)
         const h = (id) => {
-            const n = graph.nodes[id];
+            const n = getNode(id);
             return Math.abs(n.x - endNode.x) + Math.abs(n.y - endNode.y);
         };
 
@@ -1451,7 +1725,10 @@ export class DiagramRenderer {
         const closed = new Set();
         const heap = new MinHeap();
 
-        for (const id of Object.keys(graph.nodes)) g.set(id, Infinity);
+        // Note: g-values are looked up with `?? Infinity` below rather than
+        // pre-initialized for every node — important once `graph` is the
+        // shared routing-grid lattice (tens of thousands of nodes); A* only
+        // ever touches a small fraction of them.
         g.set(startId, 0);
         heap.push({ id: startId, f: h(startId) });
 
@@ -1461,9 +1738,10 @@ export class DiagramRenderer {
             if (closed.has(cur)) continue;
             closed.add(cur);
 
-            for (const edge of (graph.edges[cur] || [])) {
+            for (const edge of getEdges(cur)) {
                 if (closed.has(edge.to)) continue;
-                const alt = g.get(cur) + edge.cost;
+                const cost = edge.cost + extraCost(cur, edge.to, getNode(cur), getNode(edge.to));
+                const alt = g.get(cur) + cost;
                 if (alt < (g.get(edge.to) ?? Infinity)) {
                     g.set(edge.to, alt);
                     prev.set(edge.to, cur);
@@ -1765,42 +2043,63 @@ export class DiagramRenderer {
         const gapR = 7;
         const seen = new Set();
 
+        // Bucket vertical segments by x-position so each horizontal segment
+        // only checks the verticals that could plausibly share its x-range,
+        // instead of every vertical segment in the diagram (was O(h * v)).
+        const BRIDGE_BUCKET = 40;
+        const vBuckets = new Map();
+        vSegs.forEach(vSeg => {
+            const bucket = Math.floor(vSeg.x1 / BRIDGE_BUCKET);
+            if (!vBuckets.has(bucket)) vBuckets.set(bucket, []);
+            vBuckets.get(bucket).push(vSeg);
+        });
+
         hSegs.forEach(hSeg => {
-            vSegs.forEach(vSeg => {
-                if (hSeg.pathIdx === vSeg.pathIdx) return;
+            const xMin = Math.min(hSeg.x1, hSeg.x2);
+            const xMax = Math.max(hSeg.x1, hSeg.x2);
+            const bucketMin = Math.floor(xMin / BRIDGE_BUCKET);
+            const bucketMax = Math.floor(xMax / BRIDGE_BUCKET);
 
-                const cx = vSeg.x1;
-                const cy = hSeg.y1;
-                const xMin = Math.min(hSeg.x1, hSeg.x2);
-                const xMax = Math.max(hSeg.x1, hSeg.x2);
-                const yMin = Math.min(vSeg.y1, vSeg.y2);
-                const yMax = Math.max(vSeg.y1, vSeg.y2);
+            for (let bucket = bucketMin; bucket <= bucketMax; bucket++) {
+                const candidates = vBuckets.get(bucket);
+                if (!candidates) continue;
 
-                // Only count as a crossing if well inside both segments (not at endpoints)
-                if (cx <= xMin + 5 || cx >= xMax - 5 || cy <= yMin + 5 || cy >= yMax - 5) return;
+                candidates.forEach(vSeg => {
+                    if (hSeg.pathIdx === vSeg.pathIdx) return;
 
-                const key = `${Math.round(cx)},${Math.round(cy)}`;
-                if (seen.has(key)) return;
-                seen.add(key);
+                    const cx = vSeg.x1;
+                    const cy = hSeg.y1;
+                    const yMin = Math.min(vSeg.y1, vSeg.y2);
+                    const yMax = Math.max(vSeg.y1, vSeg.y2);
 
-                // White gap erases the horizontal line at the crossing
-                this.svgLayer.appendChild(createSVGElement('line', {
-                    x1: cx - gapR, y1: cy,
-                    x2: cx + gapR, y2: cy,
-                    stroke: 'var(--bg-primary)',
-                    'stroke-width': '5',
-                    'pointer-events': 'none'
-                }));
+                    // Only count as a crossing if well inside both segments (not at endpoints)
+                    if (cx <= xMin + 5 || cx >= xMax - 5 || cy <= yMin + 5 || cy >= yMax - 5) return;
 
-                // Redraw the vertical segment on top so it appears to bridge over
-                this.svgLayer.appendChild(createSVGElement('line', {
-                    x1: cx, y1: cy - gapR + 1,
-                    x2: cx, y2: cy + gapR - 1,
-                    stroke: 'var(--connection-color)',
-                    'stroke-width': '2',
-                    'pointer-events': 'none'
-                }));
-            });
+                    const key = `${Math.round(cx)},${Math.round(cy)}`;
+                    if (seen.has(key)) return;
+                    seen.add(key);
+
+                    // White gap erases the horizontal line at the crossing
+                    this.svgLayer.appendChild(createSVGElement('line', {
+                        class: 'bridge-line',
+                        x1: cx - gapR, y1: cy,
+                        x2: cx + gapR, y2: cy,
+                        stroke: 'var(--bg-primary)',
+                        'stroke-width': '5',
+                        'pointer-events': 'none'
+                    }));
+
+                    // Redraw the vertical segment on top so it appears to bridge over
+                    this.svgLayer.appendChild(createSVGElement('line', {
+                        class: 'bridge-line',
+                        x1: cx, y1: cy - gapR + 1,
+                        x2: cx, y2: cy + gapR - 1,
+                        stroke: 'var(--connection-color)',
+                        'stroke-width': '2',
+                        'pointer-events': 'none'
+                    }));
+                });
+            }
         });
     }
 
@@ -1862,6 +2161,15 @@ export class DiagramRenderer {
 
         const cardinality = relationship.cardinality || 'many-to-one';
         const parts = cardinality.split('-');
+        // Tag labels with the owning relationship so a partial re-render
+        // (see renderRelationships' onlyTable option) can find and remove
+        // exactly the labels belonging to a specific connection.
+        const ownerAttrs = {
+            'data-from': relationship.from,
+            'data-to': relationship.to,
+            'data-from-field': relationship.fromField,
+            'data-to-field': relationship.toField
+        };
 
         // Start label
         if (parts[0]) {
@@ -1871,7 +2179,8 @@ export class DiagramRenderer {
                 class: 'cardinality-text',
                 fill: 'var(--connection-color)',
                 'font-size': '12',
-                'text-anchor': 'middle'
+                'text-anchor': 'middle',
+                ...ownerAttrs
             });
             startLabel.textContent = parts[0] === 'one' ? '1' : '*';
             this.svgLayer.appendChild(startLabel);
@@ -1884,6 +2193,7 @@ export class DiagramRenderer {
                 y: endPoint.y - 5,
                 class: 'cardinality-text',
                 fill: 'var(--connection-color)',
+                ...ownerAttrs,
                 'font-size': '12',
                 'text-anchor': 'middle'
             });

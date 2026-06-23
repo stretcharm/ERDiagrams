@@ -67,3 +67,6 @@ src-tauri/gen/android/*.pkcs12
 *copy*.html
 
 tmp/
+
+# Claude Code tool artifacts
+.claude/**/.temp-*
