@@ -12,7 +12,7 @@ import {
 } from './utils.js?v=20260620-2';
 import { stateManager } from './state.js?v=20260620-2';
 import { layoutEngine } from './layout-engine.js?v=20260621-1';
-import { diagramRenderer } from './diagram-renderer.js?v=20260622-1';
+import { diagramRenderer } from './diagram-renderer.js?v=20260622-2';
 import { exportManager } from './export.js?v=20260621-2';
 import { sqlParser } from './sql-parser.js?v=20260620-2';
 
@@ -28,6 +28,7 @@ class ERDiagramApp {
         this.isDragging = false;
         this.dragElement = null;
         this.dragOffset = { x: 0, y: 0 };
+        this._dragRenderScheduled = false;
         this.isPanning = false;
         this.spaceKeyDown = false;
         this.panStart = { x: 0, y: 0 };
@@ -1011,8 +1012,18 @@ class ERDiagramApp {
             this.dragElement.style.left = Math.max(0, x) + 'px';
             this.dragElement.style.top = Math.max(0, y) + 'px';
 
-            // Redraw relationships
-            this.redrawRelationships();
+            // Reroute only the dragged table's own connections, coalesced to
+            // one redraw per animation frame, so dragging stays smooth on
+            // large diagrams instead of fully re-routing every connection on
+            // every raw mousemove event.
+            if (!this._dragRenderScheduled) {
+                this._dragRenderScheduled = true;
+                requestAnimationFrame(() => {
+                    this._dragRenderScheduled = false;
+                    if (!this.isDragging || !this.dragElement) return;
+                    this.redrawRelationships({ onlyTable: this.dragElement.getAttribute('data-table-name') });
+                });
+            }
         });
 
         document.addEventListener('mouseup', () => {
@@ -1024,13 +1035,15 @@ class ERDiagramApp {
                 // Save positions
                 this.saveTablePositions();
 
-                // Refit group boxes to account for the moved table
-                if (this.yamlData?.groups) {
-                    afterLayout(() => {
+                // Full re-render so any connection whose route might now clip
+                // the moved table (only possible during the partial redraws
+                // above) is corrected once dragging actually stops.
+                afterLayout(() => {
+                    if (this.yamlData?.groups) {
                         diagramRenderer.refitGroups(this.yamlData.groups, {});
-                        this.redrawRelationships();
-                    });
-                }
+                    }
+                    this.redrawRelationships();
+                });
             }
         });
     }
@@ -1054,10 +1067,11 @@ class ERDiagramApp {
 
     /**
      * Redraw relationships
+     * @param {Object} options - Forwarded to diagramRenderer.renderRelationships (e.g. onlyTable)
      */
-    redrawRelationships() {
+    redrawRelationships(options = {}) {
         const settings = stateManager.get('settings');
-        diagramRenderer.renderRelationships(settings.lineStyle, settings.showCardinality);
+        diagramRenderer.renderRelationships(settings.lineStyle, settings.showCardinality, options);
     }
 
     /**

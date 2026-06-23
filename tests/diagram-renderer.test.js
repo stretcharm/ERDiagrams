@@ -198,39 +198,76 @@ describe('DiagramRenderer', () => {
         });
     });
 
-    describe('uniquePoints', () => {
-        test('removes duplicate coordinates and keeps a meaningful id', () => {
-            const points = [{ x: 1, y: 1, id: null }, { x: 1, y: 1, id: 'start' }, { x: 2, y: 2, id: null }];
-            const unique = renderer.uniquePoints(points);
-            expect(unique).toHaveLength(2);
-            expect(unique.find(p => p.x === 1 && p.y === 1).id).toBe('start');
+    describe('_buildRoutingGrid', () => {
+        test('returns a degenerate empty grid for no obstacles', () => {
+            const grid = renderer._buildRoutingGrid([]);
+            expect(grid.cols).toBe(0);
+            expect(grid.rows).toBe(0);
+            expect(grid.nodes('0,0')).toBeUndefined();
+            expect(grid.edges('0,0')).toEqual([]);
+        });
+
+        test('excludes lattice nodes inside an obstacle but covers the space around it', () => {
+            const obstacle = { x1: 0, y1: 0, x2: 56, y2: 56 }; // 4x4 cells at the default cell size
+            const grid = renderer._buildRoutingGrid([obstacle]);
+            const toId = (x, y) => {
+                const gx = Math.round((x - grid.minX) / grid.cellSize);
+                const gy = Math.round((y - grid.minY) / grid.cellSize);
+                return `${gx},${gy}`;
+            };
+
+            // A cell centered well inside the obstacle is blocked (no node).
+            expect(grid.nodes(toId(28, 28))).toBeUndefined();
+
+            // The grid extends with open nodes beyond the obstacle's bounds.
+            expect(grid.nodes(toId(obstacle.x2 + 20, 28))).not.toBeUndefined();
+        });
+
+        test('connects adjacent open cells with a cost equal to the cell size', () => {
+            const grid = renderer._buildRoutingGrid([{ x1: 1000, y1: 1000, x2: 1010, y2: 1010 }]);
+            // gx=0,gy=0 is the grid's own corner — far from the obstacle, always open.
+            const neighbor = grid.edges('0,0')[0];
+            expect(neighbor).toBeDefined();
+            expect(neighbor.cost).toBe(grid.cellSize);
         });
     });
 
-    describe('buildOrthogonalGraph', () => {
-        test('connects only axis-aligned point pairs with a clear line of sight', () => {
-            const points = [
-                { id: 'a', x: 0, y: 0 },
-                { id: 'b', x: 10, y: 0 },
-                { id: 'c', x: 10, y: 10 },
-                { id: 'd', x: 5, y: 5 }
-            ];
-            const graph = renderer.buildOrthogonalGraph(points, []);
+    describe('_routeOnGrid', () => {
+        test('routes through the lattice around an obstacle that blocks the direct path', () => {
+            const obstacle = { x1: 40, y1: -60, x2: 60, y2: 60 };
+            const grid = renderer._buildRoutingGrid([obstacle]);
+            const from = { x: 0, y: 0 };
+            const to = { x: 100, y: 0 };
 
-            // a-b share y, b-c share x: connected. a-d and d-c are diagonal: not connected.
-            expect(graph.edges.a.map(e => e.to)).toEqual(['b']);
-            expect(graph.edges.b.map(e => e.to).sort()).toEqual(['a', 'c']);
-            expect(graph.edges.d).toEqual([]);
+            const route = renderer._routeOnGrid(grid, from, to, [obstacle], []);
+
+            expect(route).not.toBeNull();
+            expect(route[0]).toEqual(from);
+            expect(route[route.length - 1]).toEqual(to);
+            expect(renderer.isPathClear(route, [obstacle])).toBe(true);
         });
 
-        test('excludes edges blocked by an obstacle', () => {
-            const points = [
-                { id: 'a', x: 0, y: 0 },
-                { id: 'b', x: 10, y: 0 }
-            ];
-            const obstacle = { x1: 4, y1: -5, x2: 6, y2: 5 };
-            const graph = renderer.buildOrthogonalGraph(points, [obstacle]);
-            expect(graph.edges.a).toEqual([]);
+        test('returns null when the points fall outside the grid entirely', () => {
+            const grid = renderer._buildRoutingGrid([{ x1: 0, y1: 0, x2: 20, y2: 20 }]);
+            const route = renderer._routeOnGrid(grid, { x: 100000, y: 100000 }, { x: 200000, y: 200000 }, [], []);
+            expect(route).toBeNull();
+        });
+
+        test('nudges a second connection between the same points off the first one\'s lane', () => {
+            const obstacle = { x1: 40, y1: -60, x2: 60, y2: 60 };
+            const grid = renderer._buildRoutingGrid([obstacle]);
+            const from = { x: 0, y: 0 };
+            const to = { x: 100, y: 0 };
+
+            const routeA = renderer._routeOnGrid(grid, from, to, [obstacle], []);
+            const routeB = renderer._routeOnGrid(grid, from, to, [obstacle], []);
+
+            expect(routeA).not.toBeNull();
+            expect(routeB).not.toBeNull();
+            // Once routeA's lattice edges are marked used, the lane surcharge
+            // should push routeB onto the other (mirror) detour around the
+            // obstacle instead of retracing the exact same path.
+            expect(JSON.stringify(routeB)).not.toBe(JSON.stringify(routeA));
         });
     });
 
@@ -352,6 +389,59 @@ describe('DiagramRenderer', () => {
 
             renderer.renderBridges();
             expect(renderer.svgLayer.querySelectorAll('line').length).toBe(0);
+        });
+    });
+
+    describe('renderRelationships onlyTable partial render', () => {
+        const makeFakeTable = (x, y, width, height, name) => {
+            const el = document.createElement('div');
+            el.setAttribute('data-table-name', name);
+            Object.defineProperty(el, 'offsetLeft', { value: x, configurable: true });
+            Object.defineProperty(el, 'offsetTop', { value: y, configurable: true });
+            Object.defineProperty(el, 'offsetWidth', { value: width, configurable: true });
+            Object.defineProperty(el, 'offsetHeight', { value: height, configurable: true });
+            return el;
+        };
+
+        beforeEach(() => {
+            renderer.svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            renderer.tables.set('a', { element: makeFakeTable(0, 0, 100, 50, 'a') });
+            renderer.tables.set('b', { element: makeFakeTable(300, 0, 100, 50, 'b') });
+            renderer.tables.set('c', { element: makeFakeTable(0, 300, 100, 50, 'c') });
+            renderer.relationships = [
+                { from: 'a', to: 'b', fromField: 'x', toField: 'y', cardinality: 'many-to-one' },
+                { from: 'b', to: 'c', fromField: 'p', toField: 'q', cardinality: 'many-to-one' }
+            ];
+        });
+
+        test('only recreates connections touching the given table, leaving the rest untouched', () => {
+            renderer.renderRelationships('orthogonal', false);
+            const beforePaths = Array.from(renderer.svgLayer.querySelectorAll('path.connection-line'));
+            expect(beforePaths).toHaveLength(2);
+            const untouchedPath = beforePaths.find(p => p.getAttribute('data-from') === 'b' && p.getAttribute('data-to') === 'c');
+
+            renderer.renderRelationships('orthogonal', false, { onlyTable: 'a' });
+
+            const afterPaths = Array.from(renderer.svgLayer.querySelectorAll('path.connection-line'));
+            expect(afterPaths).toHaveLength(2);
+
+            const bcPathAfter = afterPaths.find(p => p.getAttribute('data-from') === 'b' && p.getAttribute('data-to') === 'c');
+            expect(bcPathAfter).toBe(untouchedPath);
+
+            const abPathAfter = afterPaths.find(p => p.getAttribute('data-from') === 'a' && p.getAttribute('data-to') === 'b');
+            expect(abPathAfter).not.toBeUndefined();
+            expect(abPathAfter).not.toBe(beforePaths.find(p => p.getAttribute('data-from') === 'a'));
+        });
+
+        test('with no onlyTable, every connection is rebuilt', () => {
+            renderer.renderRelationships('orthogonal', false);
+            const beforePaths = Array.from(renderer.svgLayer.querySelectorAll('path.connection-line'));
+
+            renderer.renderRelationships('orthogonal', false);
+
+            const afterPaths = Array.from(renderer.svgLayer.querySelectorAll('path.connection-line'));
+            expect(afterPaths).toHaveLength(2);
+            afterPaths.forEach(p => expect(beforePaths).not.toContain(p));
         });
     });
 });
