@@ -304,6 +304,212 @@ describe('LayoutEngine', () => {
         });
     });
 
+    describe('_connectedComponents', () => {
+        test('splits an unconnected graph into separate components', () => {
+            const components = engine._connectedComponents(
+                ['a', 'b', 'c', 'd'],
+                [{ from: 'a', to: 'b' }, { from: 'c', to: 'd' }]
+            );
+
+            const sorted = components.map(c => c.slice().sort()).sort();
+            expect(sorted).toEqual([['a', 'b'], ['c', 'd']]);
+        });
+
+        test('treats edge direction as irrelevant for connectivity', () => {
+            const components = engine._connectedComponents(
+                ['a', 'b'],
+                [{ from: 'b', to: 'a' }]
+            );
+            expect(components).toHaveLength(1);
+        });
+    });
+
+    describe('_insertDummyNodes', () => {
+        test('splits an edge spanning three layers into a dummy chain', () => {
+            const layers = [['a'], ['b'], ['c']];
+            const edges = [
+                { from: 'a', to: 'b' },
+                { from: 'b', to: 'c' },
+                { from: 'a', to: 'c' }
+            ];
+
+            const { layers: result, segments, dummyNodes } = engine._insertDummyNodes(layers, edges);
+
+            expect(dummyNodes.size).toBe(1);
+            const dummy = [...dummyNodes][0];
+            expect(result[1]).toContain(dummy);
+            // Every segment connects adjacent layers only
+            const layerOf = new Map();
+            result.forEach((layer, i) => layer.forEach(n => layerOf.set(n, i)));
+            segments.forEach(({ from, to }) => {
+                expect(layerOf.get(to) - layerOf.get(from)).toBe(1);
+            });
+        });
+
+        test('excludes back-edges from the layered segments', () => {
+            const layers = [['a'], ['b']];
+            const edges = [
+                { from: 'a', to: 'b' },
+                { from: 'b', to: 'a' }
+            ];
+
+            const { segments, dummyNodes } = engine._insertDummyNodes(layers, edges);
+            expect(dummyNodes.size).toBe(0);
+            expect(segments).toEqual([{ from: 'a', to: 'b' }]);
+        });
+    });
+
+    describe('_tightenLayers', () => {
+        test('pulls a source down next to its only successor', () => {
+            // a -> c (layers 0 and 2), b -> ... keeps c at layer 2
+            const layers = [['a', 'b'], ['x'], ['c']];
+            const edges = [
+                { from: 'a', to: 'c' },
+                { from: 'b', to: 'x' },
+                { from: 'x', to: 'c' }
+            ];
+
+            const tightened = engine._tightenLayers(layers, edges);
+            const layerOf = new Map();
+            tightened.forEach((layer, i) => layer.forEach(n => layerOf.set(n, i)));
+
+            expect(layerOf.get('c') - layerOf.get('a')).toBe(1);
+        });
+    });
+
+    describe('calculateHierarchicalLayout', () => {
+        test('lays out disconnected components without interleaving them', () => {
+            engine.setLayoutType('hierarchical');
+            const tablesData = {
+                a1: { columns: [{ name: 'fk', foreign_key: { table: 'a2' } }] },
+                a2: { columns: [] },
+                b1: { columns: [{ name: 'fk', foreign_key: { table: 'b2' } }] },
+                b2: { columns: [] }
+            };
+
+            const positions = engine.calculateHierarchicalLayout(['a1', 'a2', 'b1', 'b2'], tablesData);
+
+            // Component blocks must not overlap horizontally or vertically:
+            // each component occupies its own x-range or y-range
+            const compA = [positions.a1, positions.a2];
+            const compB = [positions.b1, positions.b2];
+            const aMaxX = Math.max(...compA.map(p => p.x));
+            const bMinX = Math.min(...compB.map(p => p.x));
+            const aMaxY = Math.max(...compA.map(p => p.y));
+            const bMinY = Math.min(...compB.map(p => p.y));
+            expect(bMinX > aMaxX || bMinY > aMaxY || aMaxX > Math.max(...compB.map(p => p.x))).toBe(true);
+        });
+
+        test('places a child above its parent along the FK direction', () => {
+            engine.setLayoutType('hierarchical');
+            const tablesData = {
+                orders: { columns: [{ name: 'user_id', foreign_key: { table: 'users' } }] },
+                users: { columns: [] }
+            };
+
+            const positions = engine.calculateHierarchicalLayout(['orders', 'users'], tablesData);
+            expect(positions.orders.y).toBeLessThan(positions.users.y);
+        });
+
+        test('aligns a single child under its single parent', () => {
+            engine.setLayoutType('hierarchical');
+            const tablesData = {
+                child: { columns: [{ name: 'p_id', foreign_key: { table: 'parent' } }] },
+                parent: { columns: [] }
+            };
+
+            const positions = engine.calculateHierarchicalLayout(['child', 'parent'], tablesData);
+            const dimChild = engine.getTableDimensions('child', tablesData.child);
+            const dimParent = engine.getTableDimensions('parent', tablesData.parent);
+            const childCenter = positions.child.x + dimChild.width / 2;
+            const parentCenter = positions.parent.x + dimParent.width / 2;
+
+            expect(Math.abs(childCenter - parentCenter)).toBeLessThan(1);
+        });
+
+        test('aligns a hub above a wrapped fan-out layer instead of a stale packed position', () => {
+            // 12 children forces the children layer to wrap into sub-rows
+            // (maxPerRow is derived from sqrt(realCount)+2, well under 12).
+            engine.setLayoutType('hierarchical');
+            const childNames = Array.from({ length: 12 }, (_, i) => `child${i}`);
+            const tablesData = {
+                hub: { columns: [] },
+                ...Object.fromEntries(childNames.map(name => [
+                    name,
+                    { columns: [{ name: 'hub_id', foreign_key: { table: 'hub' } }] }
+                ]))
+            };
+
+            const positions = engine.calculateHierarchicalLayout(['hub', ...childNames], tablesData);
+            const dimHub = engine.getTableDimensions('hub', tablesData.hub);
+            const hubCenter = positions.hub.x + dimHub.width / 2;
+
+            const childCenters = childNames.map(name => {
+                const dim = engine.getTableDimensions(name, tablesData[name]);
+                return positions[name].x + dim.width / 2;
+            });
+            const minChildCenter = Math.min(...childCenters);
+            const maxChildCenter = Math.max(...childCenters);
+
+            // The hub must align somewhere over the actual wrapped-row span of
+            // its children, not off to the side of a stale single-row packing.
+            expect(hubCenter).toBeGreaterThanOrEqual(minChildCenter - 1);
+            expect(hubCenter).toBeLessThanOrEqual(maxChildCenter + 1);
+        });
+    });
+
+    describe('grouped layout honors the selected layout type (#35)', () => {
+        const tablesData = {
+            child: { columns: [{ name: 'p_id', foreign_key: { table: 'parent' } }] },
+            parent: { columns: [] },
+            other: { columns: [] }
+        };
+        const groups = {
+            g1: { tables: ['child', 'parent'] },
+            g2: { tables: ['other'] }
+        };
+
+        test('hierarchical layout layers tables inside a group by FK direction', () => {
+            engine.setLayoutType('hierarchical');
+            const positions = engine.calculatePositions(['child', 'parent', 'other'], tablesData, groups);
+
+            expect(positions.child.y).toBeLessThan(positions.parent.y);
+        });
+
+        test('grid layout still places every grouped table', () => {
+            engine.setLayoutType('grid');
+            const positions = engine.calculatePositions(['child', 'parent', 'other'], tablesData, groups);
+            expect(Object.keys(positions).sort()).toEqual(['child', 'other', 'parent']);
+        });
+
+        test('circular layout places every grouped table', () => {
+            engine.setLayoutType('circular');
+            const positions = engine.calculatePositions(['child', 'parent', 'other'], tablesData, groups);
+            expect(Object.keys(positions).sort()).toEqual(['child', 'other', 'parent']);
+        });
+
+        test('group super-node placement does not pollute the dimension cache', () => {
+            engine.setLayoutType('hierarchical');
+            engine.calculatePositions(['child', 'parent', 'other'], tablesData, groups);
+            expect(engine.tableDimensions.has('g1')).toBe(false);
+        });
+
+        test('does not collide with a real group literally named "_ungrouped"', () => {
+            const named = {
+                child: { columns: [] },
+                parent: { columns: [] },
+                loose: { columns: [] }
+            };
+            const namedGroups = {
+                _ungrouped: { tables: ['child', 'parent'] }
+                // 'loose' has no group, so it becomes the synthetic ungrouped bucket
+            };
+
+            const positions = engine.calculateGroupedPositions(['child', 'parent', 'loose'], named, namedGroups);
+            expect(Object.keys(positions).sort()).toEqual(['child', 'loose', 'parent']);
+        });
+    });
+
     describe('_sortGroupsByConnectivity', () => {
         test('returns keys unchanged for two or fewer groups', () => {
             const groupedTables = { g1: ['a'], g2: ['b'] };
