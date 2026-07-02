@@ -426,6 +426,36 @@ describe('LayoutEngine', () => {
 
             expect(Math.abs(childCenter - parentCenter)).toBeLessThan(1);
         });
+
+        test('aligns a hub above a wrapped fan-out layer instead of a stale packed position', () => {
+            // 12 children forces the children layer to wrap into sub-rows
+            // (maxPerRow is derived from sqrt(realCount)+2, well under 12).
+            engine.setLayoutType('hierarchical');
+            const childNames = Array.from({ length: 12 }, (_, i) => `child${i}`);
+            const tablesData = {
+                hub: { columns: [] },
+                ...Object.fromEntries(childNames.map(name => [
+                    name,
+                    { columns: [{ name: 'hub_id', foreign_key: { table: 'hub' } }] }
+                ]))
+            };
+
+            const positions = engine.calculateHierarchicalLayout(['hub', ...childNames], tablesData);
+            const dimHub = engine.getTableDimensions('hub', tablesData.hub);
+            const hubCenter = positions.hub.x + dimHub.width / 2;
+
+            const childCenters = childNames.map(name => {
+                const dim = engine.getTableDimensions(name, tablesData[name]);
+                return positions[name].x + dim.width / 2;
+            });
+            const minChildCenter = Math.min(...childCenters);
+            const maxChildCenter = Math.max(...childCenters);
+
+            // The hub must align somewhere over the actual wrapped-row span of
+            // its children, not off to the side of a stale single-row packing.
+            expect(hubCenter).toBeGreaterThanOrEqual(minChildCenter - 1);
+            expect(hubCenter).toBeLessThanOrEqual(maxChildCenter + 1);
+        });
     });
 
     describe('grouped layout honors the selected layout type (#35)', () => {
@@ -462,6 +492,21 @@ describe('LayoutEngine', () => {
             engine.setLayoutType('hierarchical');
             engine.calculatePositions(['child', 'parent', 'other'], tablesData, groups);
             expect(engine.tableDimensions.has('g1')).toBe(false);
+        });
+
+        test('does not collide with a real group literally named "_ungrouped"', () => {
+            const named = {
+                child: { columns: [] },
+                parent: { columns: [] },
+                loose: { columns: [] }
+            };
+            const namedGroups = {
+                _ungrouped: { tables: ['child', 'parent'] }
+                // 'loose' has no group, so it becomes the synthetic ungrouped bucket
+            };
+
+            const positions = engine.calculateGroupedPositions(['child', 'parent', 'loose'], named, namedGroups);
+            expect(Object.keys(positions).sort()).toEqual(['child', 'loose', 'parent']);
         });
     });
 

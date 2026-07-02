@@ -538,14 +538,28 @@ export class LayoutEngine {
         const maxPerRow = Math.max(4, Math.ceil(Math.sqrt(realCount)) + 2);
         const wrapped = layers.map(layer => layer.length > maxPerRow);
 
-        // Initial x-centres: pack each layer left-to-right
+        // Initial x-centres: pack each layer left-to-right. Wrapped layers are
+        // packed into sub-rows immediately (their x doesn't depend on Y), so
+        // the alignment sweeps below see the same final x every other layer uses.
         const center = new Map();
-        layers.forEach(layer => {
-            let cursor = 0;
-            layer.forEach(n => {
-                center.set(n, cursor + widthOf(n) / 2);
-                cursor += widthOf(n) + gapX;
-            });
+        const wrappedRowOf = new Map();
+        layers.forEach((layer, l) => {
+            if (!wrapped[l]) {
+                let cursor = 0;
+                layer.forEach(n => {
+                    center.set(n, cursor + widthOf(n) / 2);
+                    cursor += widthOf(n) + gapX;
+                });
+                return;
+            }
+            for (let i = 0; i < layer.length; i += maxPerRow) {
+                let cursor = 0;
+                layer.slice(i, i + maxPerRow).forEach(n => {
+                    center.set(n, cursor + widthOf(n) / 2);
+                    wrappedRowOf.set(n, i / maxPerRow);
+                    cursor += widthOf(n) + gapX;
+                });
+            }
         });
 
         const upNbrs = new Map();
@@ -570,7 +584,8 @@ export class LayoutEngine {
             }
         }
 
-        // Y assignment; wrapped layers stack sub-rows inside their band
+        // Y assignment; wrapped layers stack sub-rows inside their band using
+        // the same x-centres the alignment sweeps just aligned neighbours to.
         const positions = {};
         let bandTop = 0;
         layers.forEach((layer, l) => {
@@ -583,20 +598,22 @@ export class LayoutEngine {
                 });
                 bandTop += Math.max(bandHeight, 40) + gapY;
             } else {
-                for (let i = 0; i < layer.length; i += maxPerRow) {
-                    const row = layer.slice(i, i + maxPerRow);
-                    let cursor = 0;
-                    let rowHeight = 0;
-                    row.forEach(n => {
-                        if (!dummyNodes.has(n)) {
-                            positions[n] = { x: cursor, y: bandTop };
-                            rowHeight = Math.max(rowHeight, heightOf(n));
-                        }
-                        cursor += widthOf(n) + gapX;
-                    });
-                    bandTop += Math.max(rowHeight, 40) + gapX;
+                const rowCount = Math.ceil(layer.length / maxPerRow);
+                const rowHeights = new Array(rowCount).fill(0);
+                layer.forEach(n => {
+                    if (dummyNodes.has(n)) return;
+                    const r = wrappedRowOf.get(n);
+                    rowHeights[r] = Math.max(rowHeights[r], heightOf(n));
+                });
+                const rowY = [bandTop];
+                for (let r = 1; r < rowCount; r++) {
+                    rowY[r] = rowY[r - 1] + Math.max(rowHeights[r - 1], 40) + gapX;
                 }
-                bandTop += gapY - gapX;
+                layer.forEach(n => {
+                    if (dummyNodes.has(n)) return;
+                    positions[n] = { x: center.get(n) - widthOf(n) / 2, y: rowY[wrappedRowOf.get(n)] };
+                });
+                bandTop = rowY[rowCount - 1] + Math.max(rowHeights[rowCount - 1], 40) + gapY;
             }
         });
 
@@ -913,7 +930,9 @@ export class LayoutEngine {
             tables: groupedTables[key]
         }));
         if (ungroupedTables.length > 0) {
-            groupEntries.push({ key: '_ungrouped', tables: ungroupedTables });
+            let ungroupedKey = '_ungrouped';
+            while (groupedTables[ungroupedKey]) ungroupedKey += '_';
+            groupEntries.push({ key: ungroupedKey, tables: ungroupedTables });
         }
 
         // Lay out each group internally with the selected layout algorithm;
