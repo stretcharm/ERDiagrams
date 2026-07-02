@@ -273,51 +273,432 @@ export class LayoutEngine {
     }
 
     /**
-     * Calculate hierarchical layout using a Sugiyama-style algorithm:
-     *   1. Extract FK edges and tolerate cycles (back-edges frozen in place)
-     *   2. Assign layers via longest-path from source nodes
-     *   3. Minimize edge crossings with the barycentric heuristic (4 passes)
-     *   4. Assign coordinates, centering each layer under the widest layer
+     * Calculate hierarchical layout using a Sugiyama-style pipeline:
+     *   1. Split the FK graph into connected components (laid out independently)
+     *   2. Per component: assign layers (longest-path + tightening), split long
+     *      edges into dummy-node chains, minimize crossings (barycentric +
+     *      transpose), assign coordinates with measured widths + median alignment
+     *   3. Shelf-pack the finished component blocks side by side
      * @param {Array} tableNames - Array of table names
      * @param {Object} tablesData - Table data object
      * @returns {Object} Map of table names to positions
      */
     calculateHierarchicalLayout(tableNames, tablesData) {
-        const multiplier = SPACING_MULTIPLIERS[this.spacing];
-        const hGap = (CONFIG.TABLE.DEFAULT_WIDTH + CONFIG.TABLE.PADDING) * multiplier;
-        const vGap = CONFIG.TABLE.PADDING * multiplier;
+        const blocks = this._hierarchicalComponentBlocks(tableNames, tablesData);
+        blocks.sort((a, b) => b.height - a.height);
+        return this._packBlocks(blocks, 80, 80);
+    }
 
-        // Extract directed FK edges: FK-owner → referenced table
+    /**
+     * Extract deduplicated directed FK edges (FK-owner → referenced table)
+     * restricted to the given table set.
+     * @param {Array} tableNames
+     * @param {Object} tablesData
+     * @returns {Array} [{from, to}]
+     */
+    _extractFkEdges(tableNames, tablesData) {
+        const nameSet = new Set(tableNames);
+        const seen = new Set();
         const edges = [];
         tableNames.forEach(name => {
-            tablesData[name]?.columns?.forEach(col => {
+            tablesData?.[name]?.columns?.forEach(col => {
                 const target = col.foreign_key?.table;
-                if (target && tableNames.includes(target) && target !== name) {
+                const key = `${name}→${target}`;
+                if (target && nameSet.has(target) && target !== name && !seen.has(key)) {
+                    seen.add(key);
                     edges.push({ from: name, to: target });
                 }
             });
         });
+        return edges;
+    }
 
-        // Phase 1+2: layer assignment with cycle tolerance
-        const layers = this._assignSugiyamaLayers(tableNames, edges);
+    /**
+     * Split tables into connected components of the (undirected) FK graph.
+     * @param {Array} tableNames
+     * @param {Array} edges - [{from, to}]
+     * @returns {Array} Array of table-name arrays
+     */
+    _connectedComponents(tableNames, edges) {
+        const adj = new Map(tableNames.map(n => [n, []]));
+        edges.forEach(({ from, to }) => {
+            adj.get(from)?.push(to);
+            adj.get(to)?.push(from);
+        });
 
-        // Phase 3: crossing minimisation
-        this._minimizeCrossings(layers, edges);
+        const seen = new Set();
+        const components = [];
+        tableNames.forEach(start => {
+            if (seen.has(start)) return;
+            const component = [];
+            const queue = [start];
+            seen.add(start);
+            while (queue.length > 0) {
+                const node = queue.pop();
+                component.push(node);
+                (adj.get(node) || []).forEach(nb => {
+                    if (!seen.has(nb)) {
+                        seen.add(nb);
+                        queue.push(nb);
+                    }
+                });
+            }
+            components.push(component);
+        });
+        return components;
+    }
 
-        // Phase 4: coordinate assignment — center narrower layers
-        const maxLayerLen = Math.max(...layers.map(l => l.length));
-        const positions = {};
-        let cumulativeY = 80;
+    /**
+     * Run the per-component Sugiyama pipeline over every connected component.
+     * @param {Array} tableNames
+     * @param {Object} tablesData
+     * @returns {Array} Normalized blocks [{positions, width, height}]
+     */
+    _hierarchicalComponentBlocks(tableNames, tablesData) {
+        const edges = this._extractFkEdges(tableNames, tablesData);
+        return this._connectedComponents(tableNames, edges).map(component => {
+            const memberSet = new Set(component);
+            const componentEdges = edges.filter(e => memberSet.has(e.from) && memberSet.has(e.to));
+            return this._layoutHierarchicalComponent(component, componentEdges, tablesData);
+        });
+    }
 
-        layers.forEach(layer => {
-            let layerMaxH = 0;
-            const offset = ((maxLayerLen - layer.length) * hGap) / 2;
-            layer.forEach((name, i) => {
-                const dim = this.getTableDimensions(name, tablesData[name]);
-                layerMaxH = Math.max(layerMaxH, dim.height);
-                positions[name] = { x: 80 + offset + i * hGap, y: cumulativeY };
+    /**
+     * Lay out one connected component and return it as a normalized block.
+     * @param {Array} names - Component table names
+     * @param {Array} edges - FK edges within the component
+     * @param {Object} tablesData
+     * @param {Object} [gaps] - Optional {gapX, gapY} overrides
+     * @returns {Object} {positions, width, height} with positions at origin (0,0)
+     */
+    _layoutHierarchicalComponent(names, edges, tablesData, gaps = null) {
+        const layers = this._tightenLayers(this._assignSugiyamaLayers(names, edges), edges);
+        const { layers: orderedLayers, segments, dummyNodes } = this._insertDummyNodes(layers, edges);
+        this._minimizeCrossings(orderedLayers, segments);
+        this._transposeLayers(orderedLayers, segments);
+        return this._assignHierarchicalCoords(orderedLayers, segments, dummyNodes, tablesData, gaps);
+    }
+
+    /**
+     * Pull nodes down towards their nearest successor so edges from sources
+     * placed too high by longest-path layering get shorter (fewer dummies,
+     * more vertical edges). Layers left empty by the moves are dropped.
+     * @param {Array} layers - Layer arrays from _assignSugiyamaLayers
+     * @param {Array} edges - [{from, to}]
+     * @returns {Array} Tightened layer arrays
+     */
+    _tightenLayers(layers, edges) {
+        const layerOf = new Map();
+        layers.forEach((layer, i) => layer.forEach(n => layerOf.set(n, i)));
+
+        const forwardSuccs = new Map();
+        edges.forEach(({ from, to }) => {
+            if (layerOf.get(to) > layerOf.get(from)) {
+                if (!forwardSuccs.has(from)) forwardSuccs.set(from, []);
+                forwardSuccs.get(from).push(to);
+            }
+        });
+
+        for (let pass = 0; pass < 3; pass++) {
+            let moved = false;
+            layerOf.forEach((layer, node) => {
+                const succs = forwardSuccs.get(node);
+                if (!succs || succs.length === 0) return;
+                const target = Math.min(...succs.map(s => layerOf.get(s))) - 1;
+                if (target > layer) {
+                    layerOf.set(node, target);
+                    moved = true;
+                }
             });
-            cumulativeY += layerMaxH + vGap;
+            if (!moved) break;
+        }
+
+        const maxLayer = Math.max(...layerOf.values(), 0);
+        const rebucketed = Array.from({ length: maxLayer + 1 }, () => []);
+        layers.flat().forEach(n => rebucketed[layerOf.get(n)].push(n));
+        return rebucketed.filter(layer => layer.length > 0);
+    }
+
+    /**
+     * Split edges spanning more than one layer into chains of invisible dummy
+     * nodes so crossing minimisation can see (and straighten) long edges.
+     * Back-edges (cycles) are excluded from the layered ordering.
+     * @param {Array} layers - Layer arrays (not modified)
+     * @param {Array} edges - [{from, to}]
+     * @returns {Object} {layers, segments, dummyNodes} where segments only
+     *                   connect adjacent layers
+     */
+    _insertDummyNodes(layers, edges) {
+        const layerOf = new Map();
+        layers.forEach((layer, i) => layer.forEach(n => layerOf.set(n, i)));
+
+        const result = layers.map(l => l.slice());
+        const segments = [];
+        const dummyNodes = new Set();
+        let dummyId = 0;
+
+        edges.forEach(({ from, to }) => {
+            const span = layerOf.get(to) - layerOf.get(from);
+            if (span <= 0) return; // back-edge — not part of the layered order
+            let prev = from;
+            for (let l = layerOf.get(from) + 1; l < layerOf.get(to); l++) {
+                const dummy = `__virtual_${dummyId++}`;
+                dummyNodes.add(dummy);
+                result[l].push(dummy);
+                segments.push({ from: prev, to: dummy });
+                prev = dummy;
+            }
+            segments.push({ from: prev, to });
+        });
+
+        return { layers: result, segments, dummyNodes };
+    }
+
+    /**
+     * Transpose refinement: repeatedly swap adjacent nodes within a layer when
+     * doing so reduces crossings with the neighbouring layers. Cheap follow-up
+     * to the barycentric passes that typically removes a further 20-30%.
+     * @param {Array} layers - Layer arrays (modified in place)
+     * @param {Array} segments - Adjacent-layer edges [{from, to}]
+     */
+    _transposeLayers(layers, segments) {
+        const upNbrs = new Map();
+        const downNbrs = new Map();
+        layers.forEach(layer => layer.forEach(n => {
+            upNbrs.set(n, []);
+            downNbrs.set(n, []);
+        }));
+        segments.forEach(({ from, to }) => {
+            downNbrs.get(from)?.push(to);
+            upNbrs.get(to)?.push(from);
+        });
+
+        const pos = new Map();
+        layers.forEach(layer => layer.forEach((n, i) => pos.set(n, i)));
+
+        // Crossings among edges of v (left) and w (right) into one fixed layer
+        const crossings = (v, w, nbrs) => {
+            let count = 0;
+            for (const a of nbrs.get(v) || []) {
+                for (const b of nbrs.get(w) || []) {
+                    if (pos.get(a) > pos.get(b)) count++;
+                }
+            }
+            return count;
+        };
+
+        let improved = true;
+        for (let guard = 0; improved && guard < 6; guard++) {
+            improved = false;
+            layers.forEach(layer => {
+                for (let i = 0; i < layer.length - 1; i++) {
+                    const v = layer[i];
+                    const w = layer[i + 1];
+                    const current = crossings(v, w, upNbrs) + crossings(v, w, downNbrs);
+                    const swapped = crossings(w, v, upNbrs) + crossings(w, v, downNbrs);
+                    if (swapped < current) {
+                        layer[i] = w;
+                        layer[i + 1] = v;
+                        pos.set(w, i);
+                        pos.set(v, i + 1);
+                        improved = true;
+                    }
+                }
+            });
+        }
+    }
+
+    /**
+     * Coordinate assignment with measured node dimensions. Nodes start at
+     * packed slots, then median-alignment sweeps pull each node under the
+     * average of its neighbours (dummy chains straighten long edges).
+     * Oversized layers wrap into sub-rows so fan-in-heavy schemas keep a
+     * usable aspect ratio. Returns a block normalized to origin (0,0).
+     * @param {Array} layers - Ordered layer arrays (may contain dummy nodes)
+     * @param {Array} segments - Adjacent-layer edges
+     * @param {Set} dummyNodes - Ids of dummy nodes
+     * @param {Object} tablesData
+     * @param {Object} [gaps] - Optional {gapX, gapY} overrides
+     * @returns {Object} {positions, width, height}
+     */
+    _assignHierarchicalCoords(layers, segments, dummyNodes, tablesData, gaps = null) {
+        const multiplier = SPACING_MULTIPLIERS[this.spacing];
+        const gapX = gaps?.gapX ?? CONFIG.TABLE.PADDING * multiplier;
+        const gapY = gaps?.gapY ?? CONFIG.TABLE.PADDING * 2 * multiplier;
+        const dummyWidth = 24;
+
+        const widthOf = n => (dummyNodes.has(n)
+            ? dummyWidth
+            : this.getTableDimensions(n, tablesData[n]).width);
+        const heightOf = n => (dummyNodes.has(n)
+            ? 0
+            : this.getTableDimensions(n, tablesData[n]).height);
+
+        const realCount = layers.flat().filter(n => !dummyNodes.has(n)).length;
+        const maxPerRow = Math.max(4, Math.ceil(Math.sqrt(realCount)) + 2);
+        const wrapped = layers.map(layer => layer.length > maxPerRow);
+
+        // Initial x-centres: pack each layer left-to-right
+        const center = new Map();
+        layers.forEach(layer => {
+            let cursor = 0;
+            layer.forEach(n => {
+                center.set(n, cursor + widthOf(n) / 2);
+                cursor += widthOf(n) + gapX;
+            });
+        });
+
+        const upNbrs = new Map();
+        const downNbrs = new Map();
+        layers.forEach(layer => layer.forEach(n => {
+            upNbrs.set(n, []);
+            downNbrs.set(n, []);
+        }));
+        segments.forEach(({ from, to }) => {
+            downNbrs.get(from)?.push(to);
+            upNbrs.get(to)?.push(from);
+        });
+
+        // Median-alignment sweeps (top-down then bottom-up); wrapped layers
+        // keep their packed order and only serve as alignment anchors.
+        for (let iter = 0; iter < 3; iter++) {
+            for (let l = 1; l < layers.length; l++) {
+                if (!wrapped[l]) this._alignLayerToNeighbors(layers[l], center, widthOf, upNbrs, gapX);
+            }
+            for (let l = layers.length - 2; l >= 0; l--) {
+                if (!wrapped[l]) this._alignLayerToNeighbors(layers[l], center, widthOf, downNbrs, gapX);
+            }
+        }
+
+        // Y assignment; wrapped layers stack sub-rows inside their band
+        const positions = {};
+        let bandTop = 0;
+        layers.forEach((layer, l) => {
+            if (!wrapped[l]) {
+                let bandHeight = 0;
+                layer.forEach(n => {
+                    if (dummyNodes.has(n)) return;
+                    positions[n] = { x: center.get(n) - widthOf(n) / 2, y: bandTop };
+                    bandHeight = Math.max(bandHeight, heightOf(n));
+                });
+                bandTop += Math.max(bandHeight, 40) + gapY;
+            } else {
+                for (let i = 0; i < layer.length; i += maxPerRow) {
+                    const row = layer.slice(i, i + maxPerRow);
+                    let cursor = 0;
+                    let rowHeight = 0;
+                    row.forEach(n => {
+                        if (!dummyNodes.has(n)) {
+                            positions[n] = { x: cursor, y: bandTop };
+                            rowHeight = Math.max(rowHeight, heightOf(n));
+                        }
+                        cursor += widthOf(n) + gapX;
+                    });
+                    bandTop += Math.max(rowHeight, 40) + gapX;
+                }
+                bandTop += gapY - gapX;
+            }
+        });
+
+        // Normalize the block to origin (0,0)
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let maxY = 0;
+        Object.keys(positions).forEach(n => {
+            minX = Math.min(minX, positions[n].x);
+            maxX = Math.max(maxX, positions[n].x + widthOf(n));
+            maxY = Math.max(maxY, positions[n].y + heightOf(n));
+        });
+        if (!Number.isFinite(minX)) minX = 0;
+        Object.keys(positions).forEach(n => {
+            positions[n].x -= minX;
+        });
+
+        return { positions, width: Math.max(0, maxX - minX), height: maxY };
+    }
+
+    /**
+     * Move one layer's nodes toward the mean x-centre of their neighbours in
+     * the adjacent (already fixed) layer while preserving node order and
+     * minimum gaps. The projection is an isotonic regression
+     * (pool-adjacent-violators) on gap-adjusted centres, which yields the
+     * closest valid arrangement to the desired centres.
+     * @param {Array} layer - Node ids in order
+     * @param {Map} center - Node id → x-centre (updated in place)
+     * @param {Function} widthOf - Node id → width
+     * @param {Map} nbrs - Node id → neighbour ids in the fixed layer
+     * @param {number} gapX - Minimum horizontal gap
+     */
+    _alignLayerToNeighbors(layer, center, widthOf, nbrs, gapX) {
+        if (layer.length === 0) return;
+
+        const desired = layer.map(n => {
+            const list = nbrs.get(n) || [];
+            if (list.length === 0) return center.get(n);
+            return list.reduce((sum, nb) => sum + center.get(nb), 0) / list.length;
+        });
+
+        // Offsets turn "x[i+1] - x[i] >= minSep" into "y[i+1] >= y[i]"
+        const offsets = [0];
+        for (let i = 1; i < layer.length; i++) {
+            const minSep = (widthOf(layer[i - 1]) + widthOf(layer[i])) / 2 + gapX;
+            offsets[i] = offsets[i - 1] + minSep;
+        }
+
+        // Pool-adjacent-violators on (desired - offset)
+        const pools = [];
+        for (let i = 0; i < layer.length; i++) {
+            let pool = { sum: desired[i] - offsets[i], count: 1, start: i };
+            while (pools.length > 0) {
+                const prev = pools[pools.length - 1];
+                if (prev.sum / prev.count <= pool.sum / pool.count) break;
+                pools.pop();
+                pool = { sum: prev.sum + pool.sum, count: prev.count + pool.count, start: prev.start };
+            }
+            pools.push(pool);
+        }
+
+        pools.forEach(pool => {
+            const value = pool.sum / pool.count;
+            for (let i = pool.start; i < pool.start + pool.count; i++) {
+                center.set(layer[i], value + offsets[i]);
+            }
+        });
+    }
+
+    /**
+     * Shelf-pack normalized blocks left-to-right, wrapping rows to keep the
+     * overall diagram near-square.
+     * @param {Array} blocks - [{positions, width, height}]
+     * @param {number} originX - Diagram origin offset
+     * @param {number} originY - Diagram origin offset
+     * @returns {Object} Merged absolute positions
+     */
+    _packBlocks(blocks, originX, originY) {
+        const multiplier = SPACING_MULTIPLIERS[this.spacing];
+        const gap = CONFIG.TABLE.PADDING * 3 * multiplier;
+
+        const totalArea = blocks.reduce((sum, b) => sum + (b.width + gap) * (b.height + gap), 0);
+        const targetWidth = Math.max(Math.sqrt(totalArea) * 1.4, ...blocks.map(b => b.width));
+
+        const positions = {};
+        let x = 0;
+        let y = 0;
+        let shelfHeight = 0;
+        blocks.forEach(block => {
+            if (x > 0 && x + block.width > targetWidth) {
+                x = 0;
+                y += shelfHeight + gap;
+                shelfHeight = 0;
+            }
+            Object.keys(block.positions).forEach(n => {
+                positions[n] = {
+                    x: originX + x + block.positions[n].x,
+                    y: originY + y + block.positions[n].y
+                };
+            });
+            x += block.width + gap;
+            shelfHeight = Math.max(shelfHeight, block.height);
         });
 
         return positions;
@@ -492,18 +873,18 @@ export class LayoutEngine {
     }
 
     /**
-     * Calculate grouped table positions
+     * Calculate grouped table positions. Each group's tables are laid out with
+     * the selected layout algorithm inside its block, then the group blocks
+     * are placed relationship-aware: layered (groups as super-nodes) for
+     * hierarchical, connectivity-ordered grid otherwise.
      * @param {Array} tableNames - Array of table names
      * @param {Object} tablesData - Table data object
      * @param {Object} groups - Table groups
      * @returns {Object} Map of table names to positions
      */
     calculateGroupedPositions(tableNames, tablesData, groups) {
-        const positions = {};
         const multiplier = SPACING_MULTIPLIERS[this.spacing];
         const groupSpacing = 130 * multiplier;
-        const baseWidth = CONFIG.TABLE.DEFAULT_WIDTH * multiplier;
-        const intraSpacing = CONFIG.TABLE.PADDING * multiplier;
 
         // Organize tables by group
         const groupedTables = {};
@@ -535,49 +916,128 @@ export class LayoutEngine {
             groupEntries.push({ key: '_ungrouped', tables: ungroupedTables });
         }
 
-        // Pre-compute each group's internal bounding box
-        const groupSizes = groupEntries.map(entry => {
-            const tables = entry.tables;
-            const cols = Math.ceil(Math.sqrt(tables.length));
-            const rows = Math.ceil(tables.length / cols);
-
-            // Compute per-row max height and total width
-            const rowMaxH = {};
-            for (let i = 0; i < tables.length; i++) {
-                const r = Math.floor(i / cols);
-                const dim = this.getTableDimensions(tables[i], tablesData?.[tables[i]]);
-                rowMaxH[r] = Math.max(rowMaxH[r] || 0, dim.height);
-            }
-            let totalH = 80; // group header offset
-            for (let r = 0; r < rows; r++) {
-                totalH += (rowMaxH[r] || 0) + intraSpacing;
-            }
-            const totalW = cols * (baseWidth + intraSpacing) + 100; // 50px padding each side
-
-            return { ...entry, width: totalW, height: totalH, cols, rowMaxH };
+        // Lay out each group internally with the selected layout algorithm;
+        // pad block size for the 50px side margins and 80px header + bottom gap
+        const blocks = groupEntries.map(entry => {
+            const inner = this._layoutGroupBlock(entry.tables, tablesData);
+            return {
+                key: entry.key,
+                tables: entry.tables,
+                inner: inner.positions,
+                width: inner.width + 100,
+                height: inner.height + 110
+            };
         });
 
-        // Arrange groups in a grid using actual sizes.
+        const origins = this.layoutType === 'hierarchical'
+            ? this._placeGroupBlocksHierarchically(blocks, tablesData, groupSpacing)
+            : this._placeGroupBlocksInGrid(blocks, groupSpacing);
+
+        const positions = {};
+        blocks.forEach(block => {
+            const origin = origins[block.key];
+            Object.keys(block.inner).forEach(name => {
+                positions[name] = {
+                    x: origin.x + 50 + block.inner[name].x,
+                    y: origin.y + 80 + block.inner[name].y
+                };
+            });
+        });
+
+        return positions;
+    }
+
+    /**
+     * Lay out one group's tables with the selected layout algorithm and return
+     * a block normalized to origin (0,0).
+     * @param {Array} tables - Table names in the group
+     * @param {Object} tablesData - Table data object
+     * @returns {Object} {positions, width, height}
+     */
+    _layoutGroupBlock(tables, tablesData) {
+        if (this.layoutType === 'hierarchical') {
+            const blocks = this._hierarchicalComponentBlocks(tables, tablesData);
+            blocks.sort((a, b) => b.height - a.height);
+            return this._normalizeBlock(this._packBlocks(blocks, 0, 0), tablesData);
+        }
+
+        if (this.layoutType === 'circular') {
+            // Tighter radius than the whole-diagram circular layout
+            const multiplier = SPACING_MULTIPLIERS[this.spacing];
+            const radius = Math.max(160, tables.length * 60) * multiplier;
+            const positions = {};
+            tables.forEach((name, index) => {
+                const angle = (index / tables.length) * 2 * Math.PI - Math.PI / 2;
+                positions[name] = {
+                    x: radius * Math.cos(angle),
+                    y: radius * Math.sin(angle)
+                };
+            });
+            return this._normalizeBlock(positions, tablesData);
+        }
+
+        return this._normalizeBlock(this.calculateGridLayout(tables, tablesData), tablesData);
+    }
+
+    /**
+     * Shift positions so the bounding box starts at (0,0) and measure it.
+     * @param {Object} positions - Map of table names to positions (modified in place)
+     * @param {Object} tablesData - Table data object
+     * @returns {Object} {positions, width, height}
+     */
+    _normalizeBlock(positions, tablesData) {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+
+        Object.keys(positions).forEach(name => {
+            const dim = this.getTableDimensions(name, tablesData?.[name]);
+            minX = Math.min(minX, positions[name].x);
+            minY = Math.min(minY, positions[name].y);
+            maxX = Math.max(maxX, positions[name].x + dim.width);
+            maxY = Math.max(maxY, positions[name].y + dim.height);
+        });
+
+        if (!Number.isFinite(minX)) {
+            return { positions, width: 0, height: 0 };
+        }
+
+        Object.keys(positions).forEach(name => {
+            positions[name].x -= minX;
+            positions[name].y -= minY;
+        });
+
+        return { positions, width: maxX - minX, height: maxY - minY };
+    }
+
+    /**
+     * Place group blocks in a size-aware grid following the connectivity order.
+     * @param {Array} blocks - [{key, width, height}] in placement order
+     * @param {number} groupSpacing - Gap between group blocks
+     * @returns {Object} Map of group key to block origin {x, y}
+     */
+    _placeGroupBlocksInGrid(blocks, groupSpacing) {
         // Prefer wider layouts for small group counts to reduce extreme vertical stacking.
         let gridCols;
-        if (groupSizes.length <= 4) {
-            gridCols = groupSizes.length;
-        } else if (groupSizes.length <= 8) {
-            gridCols = Math.ceil(groupSizes.length * 0.66);
+        if (blocks.length <= 4) {
+            gridCols = blocks.length;
+        } else if (blocks.length <= 8) {
+            gridCols = Math.ceil(blocks.length * 0.66);
         } else {
-            gridCols = Math.ceil(Math.sqrt(groupSizes.length));
+            gridCols = Math.ceil(Math.sqrt(blocks.length));
         }
 
         // Compute per-grid-row max height and per-grid-col max width
-        const gridRowCount = Math.ceil(groupSizes.length / gridCols);
+        const gridRowCount = Math.ceil(blocks.length / gridCols);
         const gridRowMaxH = new Array(gridRowCount).fill(0);
         const gridColMaxW = new Array(gridCols).fill(0);
 
-        groupSizes.forEach((gs, idx) => {
+        blocks.forEach((block, idx) => {
             const gr = Math.floor(idx / gridCols);
             const gc = idx % gridCols;
-            gridRowMaxH[gr] = Math.max(gridRowMaxH[gr], gs.height);
-            gridColMaxW[gc] = Math.max(gridColMaxW[gc], gs.width);
+            gridRowMaxH[gr] = Math.max(gridRowMaxH[gr], block.height);
+            gridColMaxW[gc] = Math.max(gridColMaxW[gc], block.width);
         });
 
         // Compute cumulative offsets
@@ -590,63 +1050,66 @@ export class LayoutEngine {
             rowY[r] = rowY[r - 1] + gridRowMaxH[r - 1] + groupSpacing;
         }
 
-        // Position each group's tables
-        groupSizes.forEach((gs, idx) => {
-            const gr = Math.floor(idx / gridCols);
-            const gc = idx % gridCols;
-            const groupX = colX[gc];
-            const groupY = rowY[gr];
-
-            const layout = this.layoutTablesInGroup(gs.tables, tablesData, groupX, groupY);
-            Object.assign(positions, layout);
+        const origins = {};
+        blocks.forEach((block, idx) => {
+            origins[block.key] = {
+                x: colX[idx % gridCols],
+                y: rowY[Math.floor(idx / gridCols)]
+            };
         });
-
-        return positions;
+        return origins;
     }
 
     /**
-     * Layout tables within a group
-     * @param {Array} tableNames - Table names in group
+     * Place group blocks with the Sugiyama pipeline, treating each group as a
+     * super-node and deduplicated cross-group FKs as edges. Block dimensions
+     * are served through a temporarily primed dimension cache.
+     * @param {Array} blocks - [{key, tables, width, height}]
      * @param {Object} tablesData - Table data object
-     * @param {number} startX - Starting X position
-     * @param {number} startY - Starting Y position
-     * @returns {Object} Positions for tables in group
+     * @param {number} groupSpacing - Gap between group blocks
+     * @returns {Object} Map of group key to block origin {x, y}
      */
-    layoutTablesInGroup(tableNames, tablesData, startX, startY) {
-        const positions = {};
-        const multiplier = SPACING_MULTIPLIERS[this.spacing];
-        const spacing = CONFIG.TABLE.PADDING * multiplier;
-        const cols = Math.ceil(Math.sqrt(tableNames.length));
-        const baseWidth = CONFIG.TABLE.DEFAULT_WIDTH * multiplier;
+    _placeGroupBlocksHierarchically(blocks, tablesData, groupSpacing) {
+        const tableToGroup = {};
+        blocks.forEach(block => block.tables.forEach(t => { tableToGroup[t] = block.key; }));
 
-        // Compute per-row max height
-        const rowMaxHeight = {};
-        tableNames.forEach((tableName, index) => {
-            const row = Math.floor(index / cols);
-            const dim = this.getTableDimensions(tableName, tablesData?.[tableName]);
-            rowMaxHeight[row] = Math.max(rowMaxHeight[row] || 0, dim.height);
+        // Inter-group edges follow FK direction, deduplicated
+        const seen = new Set();
+        const edges = [];
+        blocks.forEach(block => {
+            block.tables.forEach(tableName => {
+                (tablesData?.[tableName]?.columns || []).forEach(col => {
+                    const targetGroup = tableToGroup[col.foreign_key?.table];
+                    const key = `${block.key}→${targetGroup}`;
+                    if (targetGroup && targetGroup !== block.key && !seen.has(key)) {
+                        seen.add(key);
+                        edges.push({ from: block.key, to: targetGroup });
+                    }
+                });
+            });
         });
 
-        // Cumulative Y offsets within the group
-        const rowCount = Math.ceil(tableNames.length / cols);
-        const rowY = {};
-        let cumulativeY = startY + 80; // 80px offset for group header
-        for (let r = 0; r < rowCount; r++) {
-            rowY[r] = cumulativeY;
-            cumulativeY += (rowMaxHeight[r] || 0) + spacing;
+        const savedDimensions = this.tableDimensions;
+        this.tableDimensions = new Map();
+        blocks.forEach(block => {
+            this.cacheTableDimensions(block.key, { width: block.width, height: block.height });
+        });
+
+        try {
+            const keys = blocks.map(b => b.key);
+            const superBlocks = this._connectedComponents(keys, edges).map(component => {
+                const memberSet = new Set(component);
+                const componentEdges = edges.filter(e => memberSet.has(e.from) && memberSet.has(e.to));
+                return this._layoutHierarchicalComponent(component, componentEdges, {}, {
+                    gapX: groupSpacing,
+                    gapY: groupSpacing
+                });
+            });
+            superBlocks.sort((a, b) => b.height - a.height);
+            return this._packBlocks(superBlocks, 80, 80);
+        } finally {
+            this.tableDimensions = savedDimensions;
         }
-
-        tableNames.forEach((tableName, index) => {
-            const row = Math.floor(index / cols);
-            const col = index % cols;
-
-            positions[tableName] = {
-                x: startX + 50 + col * (baseWidth + spacing),
-                y: rowY[row]
-            };
-        });
-
-        return positions;
     }
 
     /**

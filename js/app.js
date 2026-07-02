@@ -11,9 +11,9 @@ import {
     copyToClipboard
 } from './utils.js?v=20260620-2';
 import { stateManager } from './state.js?v=20260620-2';
-import { layoutEngine } from './layout-engine.js?v=20260621-1';
-import { diagramRenderer } from './diagram-renderer.js?v=20260622-2';
-import { exportManager } from './export.js?v=20260621-2';
+import { layoutEngine } from './layout-engine.js?v=20260702-1';
+import { diagramRenderer } from './diagram-renderer.js?v=20260702-1';
+import { exportManager } from './export.js?v=20260702-1';
 import { sqlParser } from './sql-parser.js?v=20260620-2';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
@@ -167,7 +167,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js', { type: 'module' });
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20260702-1', { type: 'module' });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
                 // Discard stale results — only the most-recent request wins
                 if (id !== this._layoutRequestId) {
