@@ -11,8 +11,8 @@ import {
     copyToClipboard
 } from './utils.js?v=20260620-2';
 import { stateManager } from './state.js?v=20260620-2';
-import { layoutEngine } from './layout-engine.js?v=20260702-1';
-import { diagramRenderer } from './diagram-renderer.js?v=20260702-1';
+import { layoutEngine } from './layout-engine.js?v=20260702-2';
+import { diagramRenderer } from './diagram-renderer.js?v=20260702-2';
 import { exportManager } from './export.js?v=20260702-1';
 import { sqlParser } from './sql-parser.js?v=20260620-2';
 
@@ -1093,7 +1093,59 @@ class ERDiagramApp {
         });
 
         this.makeDraggable();
-        afterLayout(() => this.updateMinimap());
+        afterLayout(() => {
+            this.refitTableDimensions(data, positions);
+            this.updateMinimap();
+        });
+    }
+
+    /**
+     * Correct table positions once real DOM sizes are known. Layout runs
+     * before tables are mounted, so estimated heights (e.g. for tables with
+     * long wrapped descriptions) can undershoot the rendered size and leave
+     * tables placed too close together.
+     * @param {Object} data - YAML object model
+     * @param {Object} positions - Positions used for the render just performed
+     */
+    refitTableDimensions(data, positions) {
+        if (!diagramRenderer.measureAndCacheTableDimensions(data.tables)) return;
+
+        const groupMembers = {};
+        const groupOf = {};
+        if (data.groups) {
+            Object.keys(data.groups).forEach(groupKey => {
+                const tables = data.groups[groupKey].tables || [];
+                groupMembers[groupKey] = tables;
+                tables.forEach(tableName => { groupOf[tableName] = groupKey; });
+            });
+        }
+
+        const collisionOptions = {};
+        if (Object.keys(groupOf).length > 0) collisionOptions.groupOf = groupOf;
+        if (layoutEngine.layoutType === 'hierarchical') collisionOptions.axis = 'x';
+
+        const corrected = JSON.parse(JSON.stringify(positions));
+        layoutEngine.resolveCollisions(corrected, data.tables, collisionOptions);
+        if (data.groups) {
+            layoutEngine._resolveGroupBoxOverlaps(corrected, data.tables, groupMembers);
+        }
+
+        const moved = Object.keys(corrected).some(name => {
+            const before = positions[name];
+            const after = corrected[name];
+            return !before || Math.abs(before.x - after.x) > 0.5 || Math.abs(before.y - after.y) > 0.5;
+        });
+        if (!moved) return;
+
+        diagramRenderer.applyTablePositions(corrected);
+        stateManager.setState({ tablePositions: corrected });
+        this.makeDraggable();
+        afterLayout(() => {
+            if (data.groups) {
+                diagramRenderer.refitGroups(data.groups, corrected);
+            }
+            this.redrawRelationships();
+        });
     }
 
     // ──────────────────────────────────────────────
