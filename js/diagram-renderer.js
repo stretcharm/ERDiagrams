@@ -22,6 +22,12 @@ const LANE_PENALTY = 24;
 // How far (in px) a dock point is allowed to search for an alternate grid
 // cell with a clear connector bend, when the nearest cell's bend is blocked.
 const DOCK_SEARCH_REACH_PX = 600;
+// A run of consecutive route segments each shorter than this many grid cells
+// is treated as a stair-step artifact of lattice A* (which has no bend cost
+// and weaves freely among equal-cost routes). String-pulling flattens such
+// runs even when that costs a little soft-obstacle penalty — a straight line
+// grazing a group border reads far better than a staircase next to it.
+const STAIRCASE_MAX_SEGMENT_CELLS = 3;
 
 // Binary min-heap keyed on `f` (A* f-score). Used by shortestPath.
 export class MinHeap {
@@ -1299,10 +1305,25 @@ export class DiagramRenderer {
             const p2 = points[i + 1];
             const p3 = points[i + 2] || p2;
 
-            const c1x = p1.x + (p2.x - p0.x) / 6;
-            const c1y = p1.y + (p2.y - p0.y) / 6;
-            const c2x = p2.x - (p3.x - p1.x) / 6;
-            const c2y = p2.y - (p3.y - p1.y) / 6;
+            // Clamp each control-point offset to a third of its own segment's
+            // length. Uniform Catmull-Rom tangents overshoot badly when
+            // adjacent segments differ a lot in length (e.g. a 20px egress
+            // stub followed by a 400px run), producing dips/hooks that swing
+            // far off the actual route.
+            const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+            const maxOffset = segLen / 3;
+            const clampOffset = (vx, vy) => {
+                const len = Math.hypot(vx, vy);
+                const scale = len > maxOffset && len > 0 ? maxOffset / len : 1;
+                return { x: vx * scale, y: vy * scale };
+            };
+            const v1 = clampOffset((p2.x - p0.x) / 6, (p2.y - p0.y) / 6);
+            const v2 = clampOffset((p3.x - p1.x) / 6, (p3.y - p1.y) / 6);
+
+            const c1x = p1.x + v1.x;
+            const c1y = p1.y + v1.y;
+            const c2x = p2.x - v2.x;
+            const c2y = p2.y - v2.y;
 
             d += ` C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}`;
         }
@@ -1661,6 +1682,10 @@ export class DiagramRenderer {
             return points;
         }
 
+        // Stair-step detection threshold, scaled to the active grid.
+        const cellSize = this._routingGrid ? this._routingGrid.cellSize : ROUTING_GRID_CELL;
+        const maxStairSegment = cellSize * STAIRCASE_MAX_SEGMENT_CELLS;
+
         const result = [points[0]];
         let i = 0;
         while (i < points.length - 1) {
@@ -1677,7 +1702,16 @@ export class DiagramRenderer {
 
                 const shortcut = [a, ...bend, b];
                 const replaced = points.slice(i, k + 1);
-                if (this.calculatePathCost(shortcut, softObstacles) <=
+
+                // A replaced run made entirely of grid-cell-scale segments is
+                // a stair-step artifact: flatten it whenever it is hard-clear,
+                // even at a small soft-penalty cost. Longer deliberate detours
+                // (e.g. skirting a group box) must still win on cost.
+                const isStaircase = replaced.every((p, idx) => idx === 0 ||
+                    (Math.abs(p.x - replaced[idx - 1].x) + Math.abs(p.y - replaced[idx - 1].y)) <= maxStairSegment);
+
+                if (isStaircase ||
+                    this.calculatePathCost(shortcut, softObstacles) <=
                     this.calculatePathCost(replaced, softObstacles)) {
                     shortcut.slice(1).forEach(p => result.push(p));
                     i = k;
@@ -1889,10 +1923,12 @@ export class DiagramRenderer {
             if (closed.has(cur)) continue;
             closed.add(cur);
 
+            const curNode = getNode(cur);
+            const curG = g.get(cur);
             for (const edge of getEdges(cur)) {
                 if (closed.has(edge.to)) continue;
-                const cost = edge.cost + extraCost(cur, edge.to, getNode(cur), getNode(edge.to));
-                const alt = g.get(cur) + cost;
+                const cost = edge.cost + extraCost(cur, edge.to, curNode, getNode(edge.to));
+                const alt = curG + cost;
                 if (alt < (g.get(edge.to) ?? Infinity)) {
                     g.set(edge.to, alt);
                     prev.set(edge.to, cur);

@@ -321,6 +321,24 @@ describe('DiagramRenderer', () => {
             expect(straightened).toEqual(route);
         });
 
+        test('flattens a stair-step run even when the straight line grazes a soft obstacle', () => {
+            // Cell-scale staircase weaving beside a group border: the
+            // straight replacement is slightly worse on soft cost but must
+            // still win, because the staircase is a lattice artifact.
+            const soft = { x1: 20, y1: 0, x2: 200, y2: 200, boundaryBand: 22, borderWeight: 450, interiorWeight: 180 };
+            const staircase = [
+                { x: 0, y: 0 },
+                { x: 14, y: 0 }, { x: 14, y: 14 },
+                { x: 0, y: 14 }, { x: 0, y: 28 },
+                { x: 14, y: 28 }, { x: 14, y: 42 },
+                { x: 0, y: 42 }, { x: 0, y: 56 }
+            ];
+
+            const straightened = renderer._straightenOrthogonalRoute(staircase, [], [soft]);
+
+            expect(straightened.length).toBeLessThanOrEqual(3);
+        });
+
         test('passes short routes through unchanged', () => {
             const route = [{ x: 0, y: 0 }, { x: 10, y: 0 }];
             expect(renderer._straightenOrthogonalRoute(route, [], [])).toEqual(route);
