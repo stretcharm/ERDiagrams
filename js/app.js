@@ -12,7 +12,7 @@ import {
 } from './utils.js?v=20260620-2';
 import { stateManager } from './state.js?v=20260620-2';
 import { layoutEngine } from './layout-engine.js?v=20260702-2';
-import { diagramRenderer } from './diagram-renderer.js?v=20260702-2';
+import { diagramRenderer } from './diagram-renderer.js?v=20260703-1';
 import { exportManager } from './export.js?v=20260702-1';
 import { sqlParser } from './sql-parser.js?v=20260620-2';
 

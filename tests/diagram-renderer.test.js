@@ -271,6 +271,62 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('_straightenOrthogonalRoute', () => {
+        test('collapses a stair-step route into a single L-bend when space is clear', () => {
+            const staircase = [
+                { x: 0, y: 0 },
+                { x: 14, y: 0 }, { x: 14, y: 14 },
+                { x: 28, y: 14 }, { x: 28, y: 28 },
+                { x: 42, y: 28 }, { x: 42, y: 42 },
+                { x: 56, y: 42 }, { x: 56, y: 56 }
+            ];
+
+            const straightened = renderer._straightenOrthogonalRoute(staircase, [], []);
+
+            expect(straightened.length).toBeLessThanOrEqual(3);
+            expect(straightened[0]).toEqual({ x: 0, y: 0 });
+            expect(straightened[straightened.length - 1]).toEqual({ x: 56, y: 56 });
+        });
+
+        test('keeps the detour when the shortcut is blocked by an obstacle', () => {
+            // U-shaped route around an obstacle sitting between aligned endpoints.
+            const obstacle = { x1: 20, y1: -10, x2: 40, y2: 10 };
+            const route = [
+                { x: 0, y: 0 },
+                { x: 0, y: 30 },
+                { x: 60, y: 30 },
+                { x: 60, y: 0 }
+            ];
+
+            const straightened = renderer._straightenOrthogonalRoute(route, [obstacle], []);
+
+            expect(renderer.isPathClear(straightened, [obstacle])).toBe(true);
+            expect(straightened).toEqual(route);
+        });
+
+        test('does not shortcut into a soft obstacle the route deliberately avoids', () => {
+            // Detour below a heavily-penalized group box sitting directly
+            // between two aligned endpoints; the straight shortcut would cut
+            // through the box interior.
+            const soft = { x1: 10, y1: -10, x2: 90, y2: 10, boundaryBand: 5, borderWeight: 1000, interiorWeight: 1000 };
+            const route = [
+                { x: 0, y: 0 },
+                { x: 0, y: -50 },
+                { x: 100, y: -50 },
+                { x: 100, y: 0 }
+            ];
+
+            const straightened = renderer._straightenOrthogonalRoute(route, [], [soft]);
+
+            expect(straightened).toEqual(route);
+        });
+
+        test('passes short routes through unchanged', () => {
+            const route = [{ x: 0, y: 0 }, { x: 10, y: 0 }];
+            expect(renderer._straightenOrthogonalRoute(route, [], [])).toEqual(route);
+        });
+    });
+
     describe('calculateSoftObstaclePenalty', () => {
         test('returns 0 when there are no soft obstacles', () => {
             expect(renderer.calculateSoftObstaclePenalty({ x: 0, y: 0 }, { x: 10, y: 0 }, [])).toBe(0);

@@ -1459,7 +1459,11 @@ export class DiagramRenderer {
         const gridRoute = this._routeOnGrid(grid, from, to, bendObstacles, softObstacles);
 
         if (gridRoute) {
-            const normalizedRoute = this.normalizeOrthogonalPoints(gridRoute);
+            const normalizedRoute = this._straightenOrthogonalRoute(
+                this.normalizeOrthogonalPoints(gridRoute),
+                bendObstacles,
+                softObstacles
+            );
             const gridCost = this.calculatePathCost(normalizedRoute, softObstacles);
 
             if (bestDirect && bestDirectCost <= gridCost) {
@@ -1636,6 +1640,58 @@ export class DiagramRenderer {
         }
 
         return null;
+    }
+
+    /**
+     * Straighten a normalized orthogonal route by greedily replacing runs of
+     * waypoints with a direct segment or a single clear L-bend ("string
+     * pulling"). The lattice A* frequently returns stair-step paths when many
+     * equal-cost routes exist; without this pass the spline/rounded renderers
+     * wiggle through every 1-cell stair corner. A shortcut is only taken when
+     * it is clear of hard obstacles and its cost (length + soft-obstacle
+     * penalty) does not exceed the sub-path it replaces, so routes that
+     * deliberately skirt a group box keep doing so.
+     * @param {Array} points - Normalized orthogonal route points
+     * @param {Array} obstacles - Hard obstacle rectangles
+     * @param {Array} softObstacles - Soft obstacles for cost comparison
+     * @returns {Array} Straightened route points
+     */
+    _straightenOrthogonalRoute(points, obstacles, softObstacles = []) {
+        if (!points || points.length <= 2) {
+            return points;
+        }
+
+        const result = [points[0]];
+        let i = 0;
+        while (i < points.length - 1) {
+            let advanced = false;
+            for (let k = points.length - 1; k > i + 1; k--) {
+                const a = points[i];
+                const b = points[k];
+                // _connectorBend treats aligned points as trivially connected
+                // without a clearance check, so check that case explicitly.
+                const bend = (a.x === b.x || a.y === b.y)
+                    ? (this.isSegmentClear(a, b, obstacles) ? [] : null)
+                    : this._connectorBend(a, b, obstacles);
+                if (bend === null) continue;
+
+                const shortcut = [a, ...bend, b];
+                const replaced = points.slice(i, k + 1);
+                if (this.calculatePathCost(shortcut, softObstacles) <=
+                    this.calculatePathCost(replaced, softObstacles)) {
+                    shortcut.slice(1).forEach(p => result.push(p));
+                    i = k;
+                    advanced = true;
+                    break;
+                }
+            }
+            if (!advanced) {
+                result.push(points[i + 1]);
+                i += 1;
+            }
+        }
+
+        return this.normalizeOrthogonalPoints(result);
     }
 
     /**
