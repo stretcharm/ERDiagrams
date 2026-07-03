@@ -357,6 +357,56 @@ describe('DiagramRenderer', () => {
             expect(d.startsWith('M 0 0')).toBe(true);
             expect(d.endsWith('100 50')).toBe(true);
         });
+
+        test('falls back to the plain S-curve when the direct path is already clear', () => {
+            const from = { x: 0, y: 50 };
+            const to = { x: 100, y: 50 };
+            const fromEl = document.createElement('div');
+            const toEl = document.createElement('div');
+            renderer.getRoutingObstacles = () => [];
+            renderer.getRoutingSoftObstacles = () => [];
+
+            const withEls = renderer.createCurvedPath(from, to, from, to, fromEl, toEl);
+            const withoutEls = renderer.createCurvedPath(from, to, from, to);
+            expect(withEls).toBe(withoutEls);
+        });
+
+        test('routes through obstacle-aware waypoints as a smooth spline when the direct path is blocked', () => {
+            const from = { x: 0, y: 50 };
+            const to = { x: 100, y: 50 };
+            const obstacle = { x1: 40, y1: 0, x2: 60, y2: 100 };
+            const fromEl = document.createElement('div');
+            const toEl = document.createElement('div');
+            renderer.getRoutingObstacles = () => [obstacle];
+            renderer.getRoutingSoftObstacles = () => [];
+
+            const d = renderer.createCurvedPath(from, to, from, to, fromEl, toEl);
+
+            expect(d.startsWith('M 0 50')).toBe(true);
+            expect(d).toContain('C');
+            // Must differ from the plain (obstacle-blind) S-curve, since it now bends
+            // around the obstacle instead of cutting straight through it.
+            expect(d).not.toBe(renderer.createCurvedPath(from, to, from, to));
+        });
+    });
+
+    describe('createSmoothPathThroughPoints', () => {
+        test('returns empty string for fewer than 2 points', () => {
+            expect(renderer.createSmoothPathThroughPoints([{ x: 0, y: 0 }])).toBe('');
+        });
+
+        test('returns a straight line for exactly 2 points', () => {
+            const d = renderer.createSmoothPathThroughPoints([{ x: 0, y: 0 }, { x: 10, y: 10 }]);
+            expect(d).toBe('M 0 0 L 10 10');
+        });
+
+        test('passes through every intermediate waypoint via cubic-bezier segments', () => {
+            const points = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 20, y: 10 }];
+            const d = renderer.createSmoothPathThroughPoints(points);
+            expect(d.startsWith('M 0 0')).toBe(true);
+            expect(d).toContain('C');
+            expect(d.endsWith('20 10')).toBe(true);
+        });
     });
 
     describe('renderBridges', () => {
@@ -442,6 +492,55 @@ describe('DiagramRenderer', () => {
             const afterPaths = Array.from(renderer.svgLayer.querySelectorAll('path.connection-line'));
             expect(afterPaths).toHaveLength(2);
             afterPaths.forEach(p => expect(beforePaths).not.toContain(p));
+        });
+    });
+
+    describe('measureAndCacheTableDimensions / applyTablePositions', () => {
+        const makeFakeTable = (x, y, width, height, name) => {
+            const el = document.createElement('div');
+            el.setAttribute('data-table-name', name);
+            Object.defineProperty(el, 'offsetLeft', { value: x, configurable: true });
+            Object.defineProperty(el, 'offsetTop', { value: y, configurable: true });
+            Object.defineProperty(el, 'offsetWidth', { value: width, configurable: true });
+            Object.defineProperty(el, 'offsetHeight', { value: height, configurable: true });
+            return el;
+        };
+
+        test('reports changed and updates the dimension cache when rendered size differs from the estimate', () => {
+            const tablesData = { a: { columns: [] } };
+            renderer.tables.set('a', {
+                element: makeFakeTable(0, 0, 240, 500, 'a'),
+                position: { x: 0, y: 0 },
+                dimensions: { width: 240, height: 120 }
+            });
+
+            const changed = renderer.measureAndCacheTableDimensions(tablesData);
+            expect(changed).toBe(true);
+            expect(renderer.tables.get('a').dimensions).toEqual({ width: 240, height: 500 });
+        });
+
+        test('is idempotent — a second call right after reports no further change', () => {
+            const tablesData = { a: { columns: [] } };
+            renderer.tables.set('a', {
+                element: makeFakeTable(0, 0, 240, 500, 'a'),
+                position: { x: 0, y: 0 },
+                dimensions: { width: 240, height: 120 }
+            });
+
+            renderer.measureAndCacheTableDimensions(tablesData);
+            const secondCall = renderer.measureAndCacheTableDimensions(tablesData);
+            expect(secondCall).toBe(false);
+        });
+
+        test('applyTablePositions updates both the entry and the mounted element style', () => {
+            const el = makeFakeTable(0, 0, 200, 100, 'a');
+            renderer.tables.set('a', { element: el, position: { x: 0, y: 0 } });
+
+            renderer.applyTablePositions({ a: { x: 42, y: 84 } });
+
+            expect(renderer.tables.get('a').position).toEqual({ x: 42, y: 84 });
+            expect(el.style.left).toBe('42px');
+            expect(el.style.top).toBe('84px');
         });
     });
 });

@@ -2,7 +2,7 @@
 
 import { CONFIG } from './config.js?v=20260621-1';
 import { createSVGElement, escapeHtml, rectanglesOverlap } from './utils.js?v=20260620-2';
-import { layoutEngine } from './layout-engine.js?v=20260702-1';
+import { layoutEngine } from './layout-engine.js?v=20260702-2';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -815,6 +815,50 @@ export class DiagramRenderer {
     }
 
     /**
+     * Measure every mounted table's real rendered size and feed corrected
+     * dimensions back into the layout engine's estimate cache. Layout
+     * placement runs before tables exist in the DOM, so long wrapped
+     * descriptions can make the real box taller than the estimate used to
+     * place it — this closes that gap once the DOM is available to measure.
+     * @param {Object} tablesData - Table data object
+     * @returns {boolean} True if any table's cached dimensions changed
+     */
+    measureAndCacheTableDimensions(tablesData) {
+        let changed = false;
+        this.tables.forEach((entry, tableName) => {
+            if (!entry.element) return;
+            const measured = {
+                width: entry.element.offsetWidth,
+                height: entry.element.offsetHeight
+            };
+            const estimated = layoutEngine.getTableDimensions(tableName, tablesData[tableName]);
+            if (Math.abs(measured.height - estimated.height) > 1 || Math.abs(measured.width - estimated.width) > 1) {
+                layoutEngine.cacheTableDimensions(tableName, measured);
+                entry.dimensions = measured;
+                changed = true;
+            }
+        });
+        return changed;
+    }
+
+    /**
+     * Move mounted tables to corrected positions (e.g. after a collision
+     * re-resolve) without a full re-render.
+     * @param {Object} positions - Map of table name to {x, y}
+     */
+    applyTablePositions(positions) {
+        Object.keys(positions).forEach(tableName => {
+            const entry = this.tables.get(tableName);
+            if (!entry) return;
+            entry.position = positions[tableName];
+            if (entry.element) {
+                entry.element.style.left = `${positions[tableName].x}px`;
+                entry.element.style.top = `${positions[tableName].y}px`;
+            }
+        });
+    }
+
+    /**
      * Get a table's current rect regardless of mount state.
      * @param {string} tableName - Table name
      * @returns {Object|null} Rectangle {x, y, width, height}, or null if unknown
@@ -1089,7 +1133,7 @@ export class DiagramRenderer {
                 break;
             case 'curved':
             default:
-                pathData = this.createCurvedPath(points.from, points.to, fromOuter, toOuter);
+                pathData = this.createCurvedPath(points.from, points.to, fromOuter, toOuter, fromEl, toEl);
                 break;
         }
 
@@ -1195,14 +1239,34 @@ export class DiagramRenderer {
     }
 
     /**
-     * Create curved path
+     * Create curved path. When source/target elements are known, first tries
+     * the same obstacle-aware A* route used for orthogonal styles — if that
+     * route needs bends to get around tables in between, a smooth spline is
+     * drawn through its waypoints instead of a straight endpoint-to-endpoint
+     * curve so the line doesn't cut through those tables. If the direct path
+     * is already clear, falls back to the plain S-curve.
      * @param {Object} from - Start point
      * @param {Object} to - End point
+     * @param {Object} fromOuter - Egress point past the source table edge
+     * @param {Object} toOuter - Egress point before the target table edge
+     * @param {HTMLElement} [fromEl] - Source table element
+     * @param {HTMLElement} [toEl] - Target table element
      * @returns {string} SVG path data
      */
-    createCurvedPath(from, to, fromOuter = from, toOuter = to) {
+    createCurvedPath(from, to, fromOuter = from, toOuter = to, fromEl = null, toEl = null) {
         const start = fromOuter || from;
         const end = toOuter || to;
+
+        if (fromEl && toEl) {
+            const obstacles = this.getRoutingObstacles(fromEl, toEl);
+            const softObstacles = this.getRoutingSoftObstacles(fromEl, toEl);
+            const waypoints = this.findObstacleAwareOrthogonalRoute(start, end, obstacles, softObstacles);
+            if (waypoints.length > 2) {
+                const smoothPoints = this.normalizeOrthogonalPoints([from, ...waypoints, to]);
+                return this.createSmoothPathThroughPoints(smoothPoints);
+            }
+        }
+
         const dx = to.x - from.x;
         const absDx = Math.abs(dx);
         const direction = dx >= 0 ? 1 : -1;
@@ -1212,6 +1276,37 @@ export class DiagramRenderer {
         const c2x = end.x - direction * curve;
 
         return `M ${from.x} ${from.y} L ${start.x} ${start.y} C ${c1x} ${start.y}, ${c2x} ${end.y}, ${end.x} ${end.y} L ${to.x} ${to.y}`;
+    }
+
+    /**
+     * Build a smooth Catmull-Rom-derived cubic-bezier spline that passes
+     * through every given point, in order.
+     * @param {Array} points - Waypoints the curve must pass through
+     * @returns {string} SVG path data
+     */
+    createSmoothPathThroughPoints(points) {
+        if (!points || points.length < 2) {
+            return '';
+        }
+        if (points.length === 2) {
+            return `M ${points[0].x} ${points[0].y} L ${points[1].x} ${points[1].y}`;
+        }
+
+        let d = `M ${points[0].x} ${points[0].y}`;
+        for (let i = 0; i < points.length - 1; i++) {
+            const p0 = points[i - 1] || points[i];
+            const p1 = points[i];
+            const p2 = points[i + 1];
+            const p3 = points[i + 2] || p2;
+
+            const c1x = p1.x + (p2.x - p0.x) / 6;
+            const c1y = p1.y + (p2.y - p0.y) / 6;
+            const c2x = p2.x - (p3.x - p1.x) / 6;
+            const c2y = p2.y - (p3.y - p1.y) / 6;
+
+            d += ` C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}`;
+        }
+        return d;
     }
 
     /**

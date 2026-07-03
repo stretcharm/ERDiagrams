@@ -176,27 +176,30 @@ export class LayoutEngine {
             return {};
         }
 
-        let positions;
-
+        // Grouped layouts resolve their own (group-aware) collisions internally,
+        // since a generic global pass here could push a member out of its group.
         if (groups && Object.keys(groups).length > 0) {
-            positions = this.calculateGroupedPositions(tableNames, tablesData, groups);
-        } else {
-            switch (this.layoutType) {
-                case 'circular':
-                    positions = this.calculateCircularLayout(tableNames, tablesData);
-                    break;
-                case 'hierarchical':
-                    positions = this.calculateHierarchicalLayout(tableNames, tablesData);
-                    break;
-                case 'grid':
-                default:
-                    positions = this.calculateGridLayout(tableNames, tablesData);
-                    break;
-            }
+            return this.calculateGroupedPositions(tableNames, tablesData, groups);
         }
 
-        // Detect and resolve collisions
-        return this.resolveCollisions(positions, tablesData);
+        let positions;
+        let collisionOptions = {};
+        switch (this.layoutType) {
+            case 'circular':
+                positions = this.calculateCircularLayout(tableNames, tablesData);
+                break;
+            case 'hierarchical':
+                positions = this.calculateHierarchicalLayout(tableNames, tablesData);
+                // X-only push preserves the layer bands the Sugiyama pipeline built.
+                collisionOptions = { axis: 'x' };
+                break;
+            case 'grid':
+            default:
+                positions = this.calculateGridLayout(tableNames, tablesData);
+                break;
+        }
+
+        return this.resolveCollisions(positions, tablesData, collisionOptions);
     }
 
     /**
@@ -953,17 +956,130 @@ export class LayoutEngine {
             : this._placeGroupBlocksInGrid(blocks, groupSpacing);
 
         const positions = {};
+        const groupOf = {};
+        const groupMembers = {};
         blocks.forEach(block => {
             const origin = origins[block.key];
+            groupMembers[block.key] = block.tables;
             Object.keys(block.inner).forEach(name => {
                 positions[name] = {
                     x: origin.x + 50 + block.inner[name].x,
                     y: origin.y + 80 + block.inner[name].y
                 };
+                groupOf[name] = block.key;
             });
         });
 
+        // Resolve any residual within-group overlap (e.g. from dimension-estimate
+        // corrections) without letting a member get pushed into another group,
+        // then reconcile group boxes so a grown group doesn't overlap its neighbour.
+        this.resolveCollisions(positions, tablesData, { groupOf });
+        this._resolveGroupBoxOverlaps(positions, tablesData, groupMembers);
+
         return positions;
+    }
+
+    /**
+     * Compute a group's padded bounding box from its members' current positions.
+     * @param {Array} members - Table names in the group
+     * @param {Object} positions - Current table positions
+     * @param {Object} tablesData - Table data object
+     * @param {number} [padding] - Padding around the tight bounding box
+     * @returns {Object} Bounding box {x, y, width, height}
+     */
+    _computeGroupBox(members, positions, tablesData, padding = 50) {
+        if (!members || members.length === 0) {
+            return { x: 0, y: 0, width: 0, height: 0 };
+        }
+
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+
+        members.forEach(tableName => {
+            const pos = positions[tableName];
+            const dim = this.getTableDimensions(tableName, tablesData[tableName]);
+            minX = Math.min(minX, pos.x);
+            minY = Math.min(minY, pos.y);
+            maxX = Math.max(maxX, pos.x + dim.width);
+            maxY = Math.max(maxY, pos.y + dim.height);
+        });
+
+        return {
+            x: minX - padding,
+            y: minY - padding,
+            width: maxX - minX + padding * 2,
+            height: maxY - minY + padding * 2
+        };
+    }
+
+    /**
+     * Push whole groups apart (translating every member together) until no two
+     * group boxes overlap. Keeps each group's internal arrangement intact —
+     * the fix for cross-group overlap is a group-level shift, never a
+     * per-table push that would separate a table from its own group.
+     * @param {Object} positions - Table positions (modified in place)
+     * @param {Object} tablesData - Table data object
+     * @param {Object} groupMembers - Group key → array of table names
+     * @param {number} [iterations] - Max passes
+     */
+    _resolveGroupBoxOverlaps(positions, tablesData, groupMembers, iterations = 12) {
+        const groupKeys = Object.keys(groupMembers);
+        if (groupKeys.length <= 1) return;
+
+        const minGroupGap = 36;
+
+        for (let iter = 0; iter < iterations; iter++) {
+            let hasOverlap = false;
+            const boxes = {};
+            groupKeys.forEach(gk => {
+                boxes[gk] = this._computeGroupBox(groupMembers[gk], positions, tablesData);
+            });
+
+            for (let i = 0; i < groupKeys.length; i++) {
+                for (let j = i + 1; j < groupKeys.length; j++) {
+                    const g1 = groupKeys[i];
+                    const g2 = groupKeys[j];
+                    const b1 = boxes[g1];
+                    const b2 = boxes[g2];
+
+                    const overlapX = Math.min(b1.x + b1.width + minGroupGap, b2.x + b2.width + minGroupGap) - Math.max(b1.x - minGroupGap, b2.x - minGroupGap);
+                    const overlapY = Math.min(b1.y + b1.height + minGroupGap, b2.y + b2.height + minGroupGap) - Math.max(b1.y - minGroupGap, b2.y - minGroupGap);
+
+                    if (overlapX <= 0 || overlapY <= 0) continue;
+                    hasOverlap = true;
+
+                    const c1x = b1.x + b1.width / 2;
+                    const c1y = b1.y + b1.height / 2;
+                    const c2x = b2.x + b2.width / 2;
+                    const c2y = b2.y + b2.height / 2;
+
+                    let shiftX = 0;
+                    let shiftY = 0;
+                    if (overlapX < overlapY) {
+                        shiftX = overlapX / 2 + 2;
+                        if (c1x <= c2x) shiftX = -shiftX;
+                    } else {
+                        shiftY = overlapY / 2 + 2;
+                        if (c1y <= c2y) shiftY = -shiftY;
+                    }
+
+                    (groupMembers[g1] || []).forEach(tableName => {
+                        positions[tableName].x = Math.max(40, positions[tableName].x + shiftX);
+                        positions[tableName].y = Math.max(40, positions[tableName].y + shiftY);
+                    });
+                    (groupMembers[g2] || []).forEach(tableName => {
+                        positions[tableName].x = Math.max(40, positions[tableName].x - shiftX);
+                        positions[tableName].y = Math.max(40, positions[tableName].y - shiftY);
+                    });
+                    boxes[g1] = this._computeGroupBox(groupMembers[g1], positions, tablesData);
+                    boxes[g2] = this._computeGroupBox(groupMembers[g2], positions, tablesData);
+                }
+            }
+
+            if (!hasOverlap) break;
+        }
     }
 
     /**
@@ -1223,11 +1339,20 @@ export class LayoutEngine {
      * where k is the average number of tables per grid cell neighbourhood.
      * @param {Object} positions - Initial positions
      * @param {Object} tablesData - Table data object
+     * @param {Object} [options] - {axis, groupOf}
+     * @param {string} [options.axis] - 'x' forces separation to push only
+     *   horizontally, preserving Y so hierarchical layer bands stay intact
+     * @param {Object} [options.groupOf] - Table name → group key. When set,
+     *   only same-group pairs are separated; cross-group overlap is left to
+     *   group-level box separation so members never get pushed into a
+     *   neighbouring group's territory
      * @returns {Object} Adjusted positions
      */
-    resolveCollisions(positions, tablesData) {
+    resolveCollisions(positions, tablesData, options = {}) {
         const tableNames = Object.keys(positions);
         if (tableNames.length <= 1) return positions;
+
+        const { axis = null, groupOf = null } = options;
 
         const maxIterations = 140;
         const multiplier = SPACING_MULTIPLIERS[this.spacing];
@@ -1271,11 +1396,12 @@ export class LayoutEngine {
                         if (!cell) continue;
                         for (const name2 of cell) {
                             if (name2 <= name1) continue; // each pair once (lexicographic order)
+                            if (groupOf && groupOf[name1] !== groupOf[name2]) continue;
                             const pos2 = positions[name2];
                             const dim2 = dims[name2];
                             if (this.checkCollision(pos1, dim1, pos2, dim2)) {
                                 hasCollision = true;
-                                this.separateTables(name1, name2, pos1, dim1, pos2, dim2, positions[name1], positions[name2]);
+                                this.separateTables(name1, name2, pos1, dim1, pos2, dim2, positions[name1], positions[name2], axis);
                             }
                         }
                     }
@@ -1314,8 +1440,11 @@ export class LayoutEngine {
      * @param {Object} dim2 - Dimensions of table 2
      * @param {Object} out1 - Output position for table 1
      * @param {Object} out2 - Output position for table 2
+     * @param {string} [axis] - 'x' forces the push onto the X axis regardless
+     *   of which axis has the smaller deficit, so vertical layer bands (or
+     *   group rows) are never disturbed
      */
-    separateTables(tableName1, tableName2, pos1, dim1, pos2, dim2, out1, out2) {
+    separateTables(tableName1, tableName2, pos1, dim1, pos2, dim2, out1, out2, axis = null) {
         const multiplier = SPACING_MULTIPLIERS[this.spacing];
         const G = CONFIG.TABLE.PADDING * multiplier;
 
@@ -1339,8 +1468,10 @@ export class LayoutEngine {
 
         if (deficitX <= 0 || deficitY <= 0) return;
 
-        // Push along the axis with the smaller deficit (least-cost push)
-        if (deficitX <= deficitY) {
+        // Push along the axis with the smaller deficit (least-cost push),
+        // unless a fixed axis was requested to preserve layer/row structure
+        const pushX = axis === 'x' ? true : (axis === 'y' ? false : deficitX <= deficitY);
+        if (pushX) {
             const push = deficitX / 2 + 1;
             if (cx1 <= cx2) { out1.x -= push; out2.x += push; }
             else { out1.x += push; out2.x -= push; }
@@ -1405,7 +1536,16 @@ export class LayoutEngine {
         }
 
         const original = JSON.parse(JSON.stringify(positions));
-        const iterations = 18;
+        // Hierarchical layouts encode FK direction as top-down layer depth —
+        // optimizing must never move a table to a different Y band, so Y is
+        // locked and only X (within-layer position) is force-adjusted.
+        const lockY = this.layoutType === 'hierarchical';
+        const maxIterations = 60;
+        // Stop once no table moves more than this in an iteration, rather
+        // than always running a fixed count — a layout that's already good
+        // settles (and stops) in a couple of passes instead of being forced
+        // through the full run, while a bad one keeps iterating until fixed.
+        const equilibriumStep = 0.4;
         const learningRate = 0.18;
         const springBack = 0.08;
         const maxStep = 14;
@@ -1423,7 +1563,7 @@ export class LayoutEngine {
         // Cell size = cutoff so 3×3 neighbourhood covers all pairs within threshold
         const repCellSize = repulsionCutoff;
 
-        for (let iter = 0; iter < iterations; iter++) {
+        for (let iter = 0; iter < maxIterations; iter++) {
             const forces = {};
 
             // Initialize forces
@@ -1507,24 +1647,28 @@ export class LayoutEngine {
             }
 
             // Apply forces
+            let maxMove = 0;
             tableNames.forEach(tableName => {
                 // Keep optimization stable by pulling towards original position.
                 const springX = (original[tableName].x - positions[tableName].x) * springBack;
-                const springY = (original[tableName].y - positions[tableName].y) * springBack;
-
                 const stepX = Math.max(-maxStep, Math.min(maxStep, forces[tableName].x * learningRate + springX));
-                const stepY = Math.max(-maxStep, Math.min(maxStep, forces[tableName].y * learningRate + springY));
-
                 positions[tableName].x += stepX;
-                positions[tableName].y += stepY;
-
-                // Keep positions positive
                 positions[tableName].x = Math.max(50, positions[tableName].x);
+                maxMove = Math.max(maxMove, Math.abs(stepX));
+
+                if (lockY) return;
+
+                const springY = (original[tableName].y - positions[tableName].y) * springBack;
+                const stepY = Math.max(-maxStep, Math.min(maxStep, forces[tableName].y * learningRate + springY));
+                positions[tableName].y += stepY;
                 positions[tableName].y = Math.max(50, positions[tableName].y);
+                maxMove = Math.max(maxMove, Math.abs(stepY));
             });
 
             // Resolve collisions each iteration to prevent accumulation of overlaps.
-            this.resolveCollisions(positions, tablesData);
+            this.resolveCollisions(positions, tablesData, lockY ? { axis: 'x' } : {});
+
+            if (maxMove < equilibriumStep) break;
         }
 
         return positions;
@@ -1730,7 +1874,13 @@ export class LayoutEngine {
             }
         }
 
-        return this.resolveCollisions(optimized, tablesData);
+        // Resolve any remaining intra-group overlap without letting a member
+        // get pushed into a neighbouring group, then reconcile group boxes in
+        // case that growth now overlaps the group we just separated it from.
+        this.resolveCollisions(optimized, tablesData, { groupOf: groupByTable });
+        this._resolveGroupBoxOverlaps(optimized, tablesData, groupMembers);
+
+        return optimized;
     }
 }
 

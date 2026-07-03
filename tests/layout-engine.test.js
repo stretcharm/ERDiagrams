@@ -146,6 +146,62 @@ describe('LayoutEngine', () => {
                 }
             }
         });
+
+        test('with axis "x", never moves either table on the Y axis (preserves hierarchical layers)', () => {
+            const positions = {
+                a: { x: 0, y: 100 },
+                b: { x: 10, y: 100 }
+            };
+            const tablesData = { a: { columns: [] }, b: { columns: [] } };
+
+            const resolved = engine.resolveCollisions(positions, tablesData, { axis: 'x' });
+
+            expect(resolved.a.y).toBe(100);
+            expect(resolved.b.y).toBe(100);
+            expect(engine.checkCollision(
+                resolved.a, engine.getTableDimensions('a', tablesData.a),
+                resolved.b, engine.getTableDimensions('b', tablesData.b)
+            )).toBe(false);
+        });
+
+        test('with groupOf, leaves cross-group overlap untouched', () => {
+            const positions = {
+                a: { x: 0, y: 0 },
+                b: { x: 5, y: 0 },
+                c: { x: 5, y: 0 }
+            };
+            const tablesData = { a: { columns: [] }, b: { columns: [] }, c: { columns: [] } };
+            const groupOf = { a: 'g1', b: 'g1', c: 'g2' };
+
+            const resolved = engine.resolveCollisions(positions, tablesData, { groupOf });
+
+            // c (different group) is untouched even though it overlaps a and b
+            expect(resolved.c).toEqual({ x: 5, y: 0 });
+            // a/b (same group) are separated from each other
+            expect(engine.checkCollision(
+                resolved.a, engine.getTableDimensions('a', tablesData.a),
+                resolved.b, engine.getTableDimensions('b', tablesData.b)
+            )).toBe(false);
+        });
+    });
+
+    describe('_resolveGroupBoxOverlaps', () => {
+        test('shifts whole groups apart until their boxes no longer overlap', () => {
+            const positions = {
+                a: { x: 0, y: 0 },
+                b: { x: 50, y: 0 }
+            };
+            const tablesData = { a: { columns: [] }, b: { columns: [] } };
+            const groupMembers = { g1: ['a'], g2: ['b'] };
+
+            engine._resolveGroupBoxOverlaps(positions, tablesData, groupMembers);
+
+            const box1 = engine._computeGroupBox(['a'], positions, tablesData);
+            const box2 = engine._computeGroupBox(['b'], positions, tablesData);
+            const noOverlap = box1.x + box1.width <= box2.x || box2.x + box2.width <= box1.x ||
+                box1.y + box1.height <= box2.y || box2.y + box2.height <= box1.y;
+            expect(noOverlap).toBe(true);
+        });
     });
 
     describe('getTableDimensions', () => {
@@ -645,6 +701,24 @@ describe('LayoutEngine', () => {
             const after = Math.abs(optimized.b.x - optimized.a.x);
 
             expect(after).toBeGreaterThan(before);
+        });
+
+        test('never moves tables on the Y axis when the current layout type is hierarchical', () => {
+            engine.setLayoutType('hierarchical');
+            const tablesData = {
+                orders: { columns: [{ name: 'user_id', foreign_key: { table: 'users' } }] },
+                users: { columns: [] }
+            };
+            const positions = {
+                orders: { x: 100, y: 100 },
+                users: { x: 400, y: 300 }
+            };
+            const relationships = [{ from: 'orders', to: 'users' }];
+
+            const optimized = engine.optimizeLayout(positions, tablesData, relationships);
+
+            expect(optimized.orders.y).toBe(100);
+            expect(optimized.users.y).toBe(300);
         });
     });
 
