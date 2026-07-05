@@ -1,6 +1,6 @@
 // Export functionality for ER Diagram Viewer
 
-import { showToast, downloadFile } from './utils.js?v=20260620-2';
+import { showToast, downloadFile } from './utils.js?v=20260705-1';
 import { diagramRenderer } from './diagram-renderer.js?v=20260705-1';
 
 /**

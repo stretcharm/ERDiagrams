@@ -19,23 +19,6 @@ export function debounce(func, wait) {
 }
 
 /**
- * Throttle function to ensure function is called at most once per interval
- * @param {Function} func - Function to throttle
- * @param {number} limit - Time limit in milliseconds
- * @returns {Function} Throttled function
- */
-export function throttle(func, limit) {
-    let inThrottle;
-    return function(...args) {
-        if (!inThrottle) {
-            func.apply(this, args);
-            inThrottle = true;
-            setTimeout(() => inThrottle = false, limit);
-        }
-    };
-}
-
-/**
  * Deep clone an object
  * @param {Object} obj - Object to clone
  * @returns {Object} Cloned object
@@ -58,15 +41,6 @@ export function deepClone(obj) {
         }
         return clonedObj;
     }
-}
-
-/**
- * Generate a unique ID
- * @param {string} prefix - Optional prefix for the ID
- * @returns {string} Unique ID
- */
-export function generateId(prefix = 'id') {
-    return `${prefix}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 }
 
 /**
@@ -252,15 +226,6 @@ export function clamp(value, min, max) {
 }
 
 /**
- * Format a number with commas
- * @param {number} num - Number to format
- * @returns {string} Formatted number
- */
-export function formatNumber(num) {
-    return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-}
-
-/**
  * Save data to localStorage
  * @param {string} key - Storage key
  * @param {*} data - Data to save
@@ -401,26 +366,6 @@ export function prefersDarkMode() {
 }
 
 /**
- * Calculate optimal text color (black or white) based on background
- * @param {string} bgColor - Background color in hex format
- * @returns {string} Optimal text color (#000000 or #ffffff)
- */
-export function getOptimalTextColor(bgColor) {
-    // Remove # if present
-    const color = bgColor.replace('#', '');
-
-    // Convert to RGB
-    const r = parseInt(color.substr(0, 2), 16);
-    const g = parseInt(color.substr(2, 2), 16);
-    const b = parseInt(color.substr(4, 2), 16);
-
-    // Calculate luminance
-    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-
-    return luminance > 0.5 ? '#000000' : '#ffffff';
-}
-
-/**
  * Request animation frame with fallback
  * @param {Function} callback - Callback function
  * @returns {number} Request ID
@@ -438,22 +383,6 @@ export function cancelFrame(id) {
 }
 
 /**
- * Check if element is in viewport
- * @param {HTMLElement} element - Element to check
- * @param {Object} viewport - Viewport bounds {x, y, width, height}
- * @returns {boolean} True if element is visible
- */
-export function isInViewport(element, viewport) {
-    const rect = element.getBoundingClientRect();
-    return !(
-        rect.right < viewport.x ||
-        rect.left > viewport.x + viewport.width ||
-        rect.bottom < viewport.y ||
-        rect.top > viewport.y + viewport.height
-    );
-}
-
-/**
  * Create SVG element
  * @param {string} type - SVG element type
  * @param {Object} attributes - Element attributes
@@ -465,45 +394,6 @@ export function createSVGElement(type, attributes = {}) {
         element.setAttribute(key, attributes[key]);
     });
     return element;
-}
-
-/**
- * Detect circular dependencies in relationships
- * @param {Array} relationships - Array of relationship objects
- * @returns {Array} Array of circular dependency chains
- */
-export function detectCircularDependencies(relationships) {
-    const graph = {};
-    const circles = [];
-
-    // Build adjacency list
-    relationships.forEach(rel => {
-        if (!graph[rel.from]) graph[rel.from] = [];
-        graph[rel.from].push(rel.to);
-    });
-
-    // DFS to detect cycles
-    function dfs(node, visited, path) {
-        if (path.includes(node)) {
-            const cycleStart = path.indexOf(node);
-            circles.push(path.slice(cycleStart).concat(node));
-            return;
-        }
-
-        if (visited.has(node)) return;
-        visited.add(node);
-        path.push(node);
-
-        if (graph[node]) {
-            graph[node].forEach(neighbor => dfs(neighbor, visited, [...path]));
-        }
-    }
-
-    Object.keys(graph).forEach(node => {
-        dfs(node, new Set(), []);
-    });
-
-    return circles;
 }
 
 /**

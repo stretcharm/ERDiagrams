@@ -1,6 +1,6 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, THEMES, DEFAULT_SETTINGS } from './config.js?v=20260621-1';
+import { CONFIG, SAMPLE_DATA, THEMES, DEFAULT_SETTINGS } from './config.js?v=20260705-1';
 import {
     showToast,
     validateYAML,
@@ -9,7 +9,7 @@ import {
     loadFromStorage,
     prefersDarkMode,
     copyToClipboard
-} from './utils.js?v=20260620-2';
+} from './utils.js?v=20260705-1';
 import { stateManager } from './state.js?v=20260620-2';
 import { layoutEngine } from './layout-engine.js?v=20260702-2';
 import { diagramRenderer } from './diagram-renderer.js?v=20260705-1';

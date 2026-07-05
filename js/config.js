@@ -150,22 +150,6 @@ export const LAYOUTS = {
     hierarchical: 'Hierarchical'
 };
 
-// Keyboard shortcuts
-export const SHORTCUTS = {
-    ZOOM_IN: ['+', '='],
-    ZOOM_OUT: ['-'],
-    RESET_ZOOM: ['0'],
-    FIT_SCREEN: ['f', 'F'],
-    TOGGLE_GROUPS: ['g', 'G'],
-    OPTIMIZE: ['o', 'O'],
-    TOGGLE_VIEW: ['v', 'V'],
-    HELP: ['?'],
-    SAVE: ['s', 'S'],
-    EXPORT: ['e', 'E'],
-    SEARCH: ['/'],
-    ESCAPE: ['Escape']
-};
-
 // Sample YAML data
 export const SAMPLE_DATA = `groups:
   core:

@@ -4,7 +4,6 @@
 import {
     validateYAML,
     debounce,
-    throttle,
     deepClone,
     rectanglesOverlap,
     distance,
@@ -272,25 +271,6 @@ describe('Utility Functions', () => {
 
             jest.advanceTimersByTime(100);
             expect(mockFn).toHaveBeenCalledTimes(1);
-        });
-    });
-
-    describe('throttle', () => {
-        jest.useFakeTimers();
-
-        test('should limit function calls', () => {
-            const mockFn = jest.fn();
-            const throttledFn = throttle(mockFn, 100);
-
-            throttledFn();
-            throttledFn();
-            throttledFn();
-
-            expect(mockFn).toHaveBeenCalledTimes(1);
-
-            jest.advanceTimersByTime(100);
-            throttledFn();
-            expect(mockFn).toHaveBeenCalledTimes(2);
         });
     });
 
