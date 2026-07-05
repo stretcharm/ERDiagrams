@@ -50,6 +50,8 @@ class ERDiagramApp {
 
         // Focus/solo mode state
         this._focusedGroup = null;
+        this._preFocusPositions = null;
+        this._yamlChangedWhileFocused = false;
 
         // Minimap state
         this._minimapCanvas = null;
@@ -601,6 +603,10 @@ class ERDiagramApp {
      */
     async loadYAMLText(yamlText, updateEditor = true) {
         try {
+            if (this._focusedGroup) {
+                this._yamlChangedWhileFocused = true;
+            }
+
             // Parse YAML
             const data = jsyaml.load(yamlText);
 
@@ -1931,6 +1937,11 @@ class ERDiagramApp {
         stateManager.setState({ focusedGroup: groupKey, preFocusTransform: { zoom, pan } }, undefined, false);
         this._focusedGroup = groupKey;
 
+        // Stash the full pre-focus layout so exitFocusMode can restore manual
+        // arrangements instead of recalculating from scratch
+        this._preFocusPositions = stateManager.get('tablePositions');
+        this._yamlChangedWhileFocused = false;
+
         // Layout only the focused group's tables
         const groupData = this.yamlData.groups[groupKey];
         const groupTableKeys = (groupData.tables || []).filter(t => this.yamlData.tables[t]);
@@ -1958,13 +1969,20 @@ class ERDiagramApp {
 
         if (!this.yamlData) return;
 
-        const activeSettings = stateManager.get('settings');
-        layoutEngine.setRenderSettings(activeSettings);
-        const positions = layoutEngine.calculatePositions(
-            Object.keys(this.yamlData.tables),
-            this.yamlData.tables,
-            this.yamlData.groups
-        );
+        let positions;
+        if (!this._yamlChangedWhileFocused && this._preFocusPositions) {
+            // Restore the manual arrangement instead of recalculating it away
+            positions = this._preFocusPositions;
+        } else {
+            const activeSettings = stateManager.get('settings');
+            layoutEngine.setRenderSettings(activeSettings);
+            positions = layoutEngine.calculatePositions(
+                Object.keys(this.yamlData.tables),
+                this.yamlData.tables,
+                this.yamlData.groups
+            );
+        }
+        this._preFocusPositions = null;
         stateManager.setState({ tablePositions: positions }, undefined, false);
         this.renderDiagram(this.yamlData, positions);
 
