@@ -896,6 +896,7 @@ export class DiagramRenderer {
     updateVirtualViewport(viewportRect) {
         if (!this.virtualizationActive || !viewportRect) return false;
 
+        this._lastViewportRect = viewportRect;
         const expanded = this._expandRect(viewportRect);
         let changed = false;
 
@@ -924,6 +925,35 @@ export class DiagramRenderer {
         }
 
         return changed;
+    }
+
+    /**
+     * Compute a world-space rect covering every table's position/dimensions,
+     * regardless of whether it's currently mounted. Used to temporarily
+     * defeat virtualization (e.g. for full-diagram export).
+     * @returns {Object|null} Rectangle {x, y, width, height}, or null if no tables
+     */
+    getFullContentRect() {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+        this.tables.forEach((entry, tableName) => {
+            const rect = this.getTableRect(tableName);
+            if (!rect) return;
+            minX = Math.min(minX, rect.x);
+            minY = Math.min(minY, rect.y);
+            maxX = Math.max(maxX, rect.x + rect.width);
+            maxY = Math.max(maxY, rect.y + rect.height);
+        });
+
+        if (minX === Infinity) return null;
+
+        const pad = 50;
+        return {
+            x: minX - pad,
+            y: minY - pad,
+            width: maxX - minX + pad * 2,
+            height: maxY - minY + pad * 2,
+        };
     }
 
     /**

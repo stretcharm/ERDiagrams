@@ -1,7 +1,7 @@
 // Export functionality for ER Diagram Viewer
 
 import { showToast, downloadFile } from './utils.js?v=20260620-2';
-import { diagramRenderer } from './diagram-renderer.js?v=20260703-1';
+import { diagramRenderer } from './diagram-renderer.js?v=20260705-1';
 
 /**
  * Export Manager class for handling various export formats
@@ -23,11 +23,30 @@ export class ExportManager {
     }
 
     /**
+     * Temporarily mount every table (defeating virtualization) so export
+     * captures the full diagram, not just the tables in the last-viewed
+     * viewport. Returns a restore function that puts the real viewport back.
+     * @returns {Function} restore callback
+     */
+    _mountAllForExport() {
+        if (!diagramRenderer.virtualizationActive) return () => {};
+
+        const restoreRect = diagramRenderer._lastViewportRect;
+        const fullRect = diagramRenderer.getFullContentRect();
+        if (fullRect) diagramRenderer.updateVirtualViewport(fullRect);
+
+        return () => {
+            if (restoreRect) diagramRenderer.updateVirtualViewport(restoreRect);
+        };
+    }
+
+    /**
      * Export diagram as PNG image
      * @param {string} filename - Output filename
      * @returns {Promise<boolean>} Success status
      */
     async exportAsPNG(filename = 'er-diagram.png') {
+        const restoreViewport = this._mountAllForExport();
         try {
             // Check if html2canvas is available
             if (typeof html2canvas === 'undefined') {
@@ -58,6 +77,8 @@ export class ExportManager {
             console.error('Error exporting PNG:', error);
             showToast('Failed to export PNG: ' + error.message, 'error');
             return false;
+        } finally {
+            restoreViewport();
         }
     }
 
@@ -67,6 +88,7 @@ export class ExportManager {
      * @returns {boolean} Success status
      */
     exportAsSVG(filename = 'er-diagram.svg') {
+        const restoreViewport = this._mountAllForExport();
         try {
             const colors = this._resolveThemeColors();
             const svgClone = this.svgElement.cloneNode(true);
@@ -119,6 +141,8 @@ export class ExportManager {
             console.error('Error exporting SVG:', error);
             showToast('Failed to export SVG: ' + error.message, 'error');
             return false;
+        } finally {
+            restoreViewport();
         }
     }
 
