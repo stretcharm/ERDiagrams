@@ -62,6 +62,7 @@ class ERDiagramApp {
         // Layout worker
         this._layoutWorker = null;
         this._pendingLayouts = new Map();
+        this._pendingLayoutArgs = new Map();
         this._layoutRequestId = 0;
     }
 
@@ -171,19 +172,24 @@ class ERDiagramApp {
         try {
             this._layoutWorker = new Worker('./js/layout-worker.js?v=20260702-1', { type: 'module' });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
-                // Discard stale results — only the most-recent request wins
-                if (id !== this._layoutRequestId) {
-                    this._pendingLayouts.delete(id);
-                    return;
-                }
+                // Superseded requests resolve to null — callers must check for that
+                const isStale = id !== this._layoutRequestId;
                 const resolve = this._pendingLayouts.get(id);
                 if (resolve) {
                     this._pendingLayouts.delete(id);
-                    resolve(positions);
+                    this._pendingLayoutArgs.delete(id);
+                    resolve(isStale ? null : positions);
                 }
             };
             this._layoutWorker.onerror = () => {
                 this._layoutWorker = null;
+                // Resolve any in-flight requests synchronously so callers awaiting
+                // _calculatePositionsAsync never hang forever
+                for (const [id, resolve] of this._pendingLayouts) {
+                    resolve(layoutEngine.calculatePositions(...this._pendingLayoutArgs.get(id)));
+                }
+                this._pendingLayouts.clear();
+                this._pendingLayoutArgs.clear();
             };
         } catch {
             this._layoutWorker = null;
@@ -197,6 +203,7 @@ class ERDiagramApp {
         const id = ++this._layoutRequestId;
         return new Promise((resolve) => {
             this._pendingLayouts.set(id, resolve);
+            this._pendingLayoutArgs.set(id, [tableNames, tablesData, groups]);
             this._layoutWorker.postMessage({
                 id,
                 payload: {
@@ -634,6 +641,7 @@ class ERDiagramApp {
                 data.tables,
                 data.groups
             );
+            if (!positions) return; // superseded by a newer request
 
             // Store positions
             stateManager.setState({ tablePositions: positions });
@@ -809,6 +817,7 @@ class ERDiagramApp {
                     data.tables,
                     data.groups
                 );
+                if (!positions) return; // superseded by a newer request
                 stateManager.setState({ tablePositions: positions });
                 this.renderDiagram(data, positions);
 
@@ -1360,6 +1369,7 @@ class ERDiagramApp {
             this.yamlData.tables,
             this.yamlData.groups
         );
+        if (!positions) return; // superseded by a newer request
 
         stateManager.setState({ tablePositions: positions });
         this.renderDiagram(this.yamlData, positions);
