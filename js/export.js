@@ -442,6 +442,8 @@ export class ExportManager {
                             column: column.name,
                             refTable: column.foreign_key.table,
                             refColumn: column.foreign_key.column,
+                            onDelete: column.foreign_key.on_delete,
+                            onUpdate: column.foreign_key.on_update,
                         });
                     }
                 });
@@ -474,12 +476,13 @@ export class ExportManager {
             statements.push('\n-- Foreign Key Constraints\n');
 
             foreignKeys.forEach((fk, index) => {
-                const alterTable = `ALTER TABLE ${this.quoteIdentifier(fk.table, dialect)}
+                let alterTable = `ALTER TABLE ${this.quoteIdentifier(fk.table, dialect)}
   ADD CONSTRAINT fk_${fk.table}_${fk.column}
   FOREIGN KEY (${this.quoteIdentifier(fk.column, dialect)})
-  REFERENCES ${this.quoteIdentifier(fk.refTable, dialect)} (${this.quoteIdentifier(fk.refColumn, dialect)})
-  ON DELETE CASCADE
-  ON UPDATE CASCADE;`;
+  REFERENCES ${this.quoteIdentifier(fk.refTable, dialect)} (${this.quoteIdentifier(fk.refColumn, dialect)})`;
+                if (fk.onDelete) alterTable += `\n  ON DELETE ${fk.onDelete}`;
+                if (fk.onUpdate) alterTable += `\n  ON UPDATE ${fk.onUpdate}`;
+                alterTable += ';';
 
                 statements.push(alterTable + '\n');
             });
