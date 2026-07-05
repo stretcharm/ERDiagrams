@@ -216,6 +216,11 @@ export class SQLParser {
                 continue; // skip CHECK constraints for now
             }
 
+            // Table-level KEY/INDEX (MySQL): not a column definition
+            if (/^(CONSTRAINT\s+\S+\s+)?(KEY|INDEX|FULLTEXT(\s+KEY|\s+INDEX)?|SPATIAL(\s+KEY|\s+INDEX)?)\b/i.test(trimmed)) {
+                continue;
+            }
+
             // Otherwise it's a column definition
             const column = this.parseColumnDef(trimmed, tableName);
             if (column) columns.push(column);

@@ -5,6 +5,8 @@ jest.mock('../js/utils.js', () => ({
     showToast: jest.fn()
 }));
 
+import { SQLParser } from '../js/sql-parser.js';
+
 // We need to test the parser logic directly.
 // Since SQLParser uses ES modules, we'll test the parsing logic inline.
 
@@ -215,6 +217,29 @@ describe('SQLParser', () => {
         test('handles quoted strings', () => {
             const result = parser.tokenise("status VARCHAR(20) DEFAULT 'active'");
             expect(result).toContain("'active'");
+        });
+    });
+
+    describe('parseCreateTable', () => {
+        test('skips MySQL table-level KEY/INDEX lines instead of turning them into columns', () => {
+            const sql = `
+                CREATE TABLE orders (
+                    id INT AUTO_INCREMENT,
+                    user_id INT,
+                    notes TEXT,
+                    PRIMARY KEY (id),
+                    KEY idx_user (user_id),
+                    INDEX idx_notes (notes),
+                    FULLTEXT KEY ft_notes (notes),
+                    CONSTRAINT fk_user FOREIGN KEY (user_id) REFERENCES users(id)
+                ) ENGINE=InnoDB;
+            `;
+            const result = new SQLParser().parse(sql);
+            const columnNames = result.tables.orders.columns.map(c => c.name.toLowerCase());
+            expect(columnNames).toEqual(['id', 'user_id', 'notes']);
+            expect(columnNames).not.toContain('key');
+            expect(columnNames).not.toContain('index');
+            expect(columnNames).not.toContain('fulltext');
         });
     });
 
