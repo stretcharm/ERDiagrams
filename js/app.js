@@ -1983,7 +1983,21 @@ class ERDiagramApp {
             banner.className = 'focus-mode-banner';
             document.querySelector('.diagram-container').appendChild(banner);
         }
-        banner.innerHTML = `<span class="focus-mode-label">Focused: <strong>${groupName}</strong></span><button id="focusModeExitBtn" class="btn btn-secondary btn-small focus-mode-exit-btn">← Back to full diagram</button>`;
+        banner.textContent = '';
+        const label = document.createElement('span');
+        label.className = 'focus-mode-label';
+        label.append('Focused: ');
+        const strong = document.createElement('strong');
+        strong.textContent = groupName;
+        label.appendChild(strong);
+
+        const exitBtn = document.createElement('button');
+        exitBtn.id = 'focusModeExitBtn';
+        exitBtn.className = 'btn btn-secondary btn-small focus-mode-exit-btn';
+        exitBtn.textContent = '← Back to full diagram';
+
+        banner.appendChild(label);
+        banner.appendChild(exitBtn);
         banner.style.display = 'flex';
     }
 
