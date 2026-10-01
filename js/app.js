@@ -10,7 +10,7 @@ import {
     prefersDarkMode,
     copyToClipboard
 } from './utils.js?v=20260705-1';
-import { stateManager } from './state.js?v=20260715-1';
+import { stateManager } from './state.js?v=20260716-1';
 import { layoutEngine } from './layout-engine.js?v=20260702-3';
 import { diagramRenderer } from './diagram-renderer.js?v=20260705-1';
 import { exportManager } from './export.js?v=20260705-2';
@@ -87,9 +87,15 @@ class ERDiagramApp {
         // Check for URL data
         this.checkURLData();
 
-        // Load sample data on first load
+        // Restore the saved diagram, or load sample data when nothing is saved
         if (!this.yamlData) {
-            this.loadSampleData();
+            const savedYaml = stateManager.get('yamlData');
+            if (savedYaml) {
+                this.elements.yamlInput.value = savedYaml;
+                this.loadYAMLText(savedYaml, true, stateManager.get('tablePositions'));
+            } else {
+                this.loadSampleData();
+            }
         }
 
         console.warn('ER Diagram Viewer initialized successfully');
@@ -498,6 +504,11 @@ class ERDiagramApp {
             this.restoreFromHistory(state);
         }
 
+        if (updates.action === 'saveFailed') {
+            showToast('Could not save diagram to browser storage (storage full or unavailable)', 'error');
+            return;
+        }
+
         // Auto-save if enabled
         if (state.settings.autoSave && updates.action !== 'undo' && updates.action !== 'redo') {
             stateManager.scheduleAutoSave();
@@ -631,8 +642,10 @@ class ERDiagramApp {
      * Updates editor panel if open.
      * @param {string} yamlText
      * @param {boolean} updateEditor - Whether to sync to the editor textarea
+     * @param {Object} [savedPositions] - Previously saved table positions; used instead of a fresh
+     *   layout when they cover every table (restoring a saved diagram)
      */
-    async loadYAMLText(yamlText, updateEditor = true) {
+    async loadYAMLText(yamlText, updateEditor = true, savedPositions = null) {
         try {
             if (this._focusedGroup) {
                 this._yamlChangedWhileFocused = true;
@@ -660,16 +673,25 @@ class ERDiagramApp {
             const activeSettings = stateManager.get('settings');
             layoutEngine.setRenderSettings(activeSettings);
 
-            // Calculate positions (offloaded to layout worker when available)
-            const positions = await this._calculatePositionsAsync(
-                Object.keys(data.tables),
-                data.tables,
-                data.groups
-            );
+            // Reuse saved positions when they cover every table, otherwise calculate
+            // (offloaded to layout worker when available)
+            const tableNames = Object.keys(data.tables);
+            const restored = {};
+            for (const name of tableNames) {
+                if (savedPositions && savedPositions[name]) restored[name] = savedPositions[name];
+            }
+            const restoring = tableNames.length > 0 && Object.keys(restored).length === tableNames.length;
+            const positions = restoring
+                ? restored
+                : await this._calculatePositionsAsync(tableNames, data.tables, data.groups);
             if (!positions) return; // superseded by a newer request
 
             // Store positions
             stateManager.setState({ tablePositions: positions });
+            if (restoring) {
+                // Undo must not go back to the pre-restore (empty) state
+                stateManager.clearHistory();
+            }
 
             // Render diagram
             this.renderDiagram(data, positions);
@@ -694,7 +716,10 @@ class ERDiagramApp {
 
             // Ensure default view is centered and fitted after load.
             // Use a readable floor to avoid tiny first-render zoom levels.
-            afterLayout(() => this.fitToScreen(false, 0.25));
+            // Restored diagrams keep their saved zoom/pan.
+            if (!restoring) {
+                afterLayout(() => this.fitToScreen(false, 0.25));
+            }
 
         } catch (error) {
             console.error('Error loading YAML:', error);
