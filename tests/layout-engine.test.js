@@ -92,6 +92,44 @@ describe('LayoutEngine', () => {
         });
     });
 
+    describe('pushLayersDown', () => {
+        test('moves lower layers down for a taller table without changing x', () => {
+            const tablesData = {};
+            ['a', 'b', 'c', 'd', 'e'].forEach(n => { tablesData[n] = { columns: [] }; });
+            const h = engine.getTableDimensions('a', tablesData.a).height;
+            const w = engine.getTableDimensions('a', tablesData.a).width;
+            engine.cacheTableDimensions('a', { width: w, height: h + 80 });
+            const positions = {
+                a: { x: 0, y: 0 }, b: { x: 500, y: 0 },
+                c: { x: 0, y: h + 60 }, d: { x: 500, y: h + 60 },
+                e: { x: 0, y: 2 * (h + 60) }
+            };
+            const before = JSON.parse(JSON.stringify(positions));
+
+            engine.pushLayersDown(positions, tablesData);
+
+            Object.keys(positions).forEach(n => expect(positions[n].x).toBe(before[n].x));
+            expect(positions.a.y).toBe(0);
+            expect(positions.b.y).toBe(0);
+            expect(positions.c.y).toBeGreaterThan(before.c.y);
+            expect(positions.d.y).toBe(positions.c.y);
+            expect(positions.e.y).toBeGreaterThan(before.e.y);
+            expect(positions.c.y).toBeGreaterThanOrEqual(h + 80);
+            ['a', 'c', 'e'].forEach((n, i, arr) => {
+                if (i === 0) return;
+                const p = arr[i - 1];
+                expect(positions[n].y).toBeGreaterThanOrEqual(positions[p].y + engine.getTableDimensions(p, tablesData[p]).height);
+            });
+        });
+
+        test('leaves non-overlapping layers untouched', () => {
+            const tablesData = { a: { columns: [] }, b: { columns: [] } };
+            const positions = { a: { x: 0, y: 0 }, b: { x: 0, y: 5000 } };
+            engine.pushLayersDown(positions, tablesData);
+            expect(positions.b.y).toBe(5000);
+        });
+    });
+
     describe('resolveCollisions', () => {
         test('separates two tables placed at the exact same position', () => {
             const positions = {
