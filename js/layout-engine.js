@@ -1113,6 +1113,18 @@ export class LayoutEngine {
     }
 
     /**
+     * Synthetic group key for ungrouped tables that cannot collide with a
+     * user-defined group key.
+     * @param {Object} groups - Group key → definition (any object keyed by group)
+     * @returns {string} Unused key
+     */
+    ungroupedKey(groups) {
+        let key = '_ungrouped';
+        while (groups && groups[key]) key += '_';
+        return key;
+    }
+
+    /**
      * Translate a group's members as one rigid block. The delta is clamped once
      * per group (by the members' minimum x/y) so the group never moves below the
      * 40px canvas margin, but its internal arrangement is preserved.
@@ -1192,6 +1204,49 @@ export class LayoutEngine {
             }
 
             if (!hasOverlap) break;
+        }
+    }
+
+    /**
+     * Move each ungrouped table out of any group box it overlaps (with the
+     * same 36px gap used between group boxes). Groups stay fixed; only the
+     * ungrouped table moves, along the axis of least overlap.
+     * @param {Object} positions - Table positions (modified in place)
+     * @param {Object} tablesData - Table data object
+     * @param {Object} groupMembers - Group key → array of table names
+     * @param {Array} ungrouped - Names of tables that belong to no group
+     * @param {number} [iterations] - Max passes
+     */
+    _pushUngroupedOutOfGroups(positions, tablesData, groupMembers, ungrouped, iterations = 6) {
+        const gap = 36;
+        const groupKeys = Object.keys(groupMembers);
+        if (groupKeys.length === 0 || ungrouped.length === 0) return;
+
+        for (let iter = 0; iter < iterations; iter++) {
+            let moved = false;
+            const boxes = groupKeys.map(gk => this._computeGroupBox(groupMembers[gk], positions, tablesData));
+            ungrouped.forEach(name => {
+                const pos = positions[name];
+                const dim = this.getTableDimensions(name, tablesData[name]);
+                boxes.forEach(box => {
+                    const left = box.x - gap - (pos.x + dim.width);
+                    const right = pos.x - (box.x + box.width + gap);
+                    const up = box.y - gap - (pos.y + dim.height);
+                    const down = pos.y - (box.y + box.height + gap);
+                    if (left >= 0 || right >= 0 || up >= 0 || down >= 0) return;
+                    // Negative values are penetration depths; pick the shallowest exit
+                    const exits = [
+                        { d: -left, x: left },
+                        { d: -right, x: -right },
+                        { d: -up, y: up },
+                        { d: -down, y: -down }
+                    ].sort((a, b) => a.d - b.d);
+                    pos.x = Math.max(40, pos.x + (exits[0].x || 0));
+                    pos.y = Math.max(40, pos.y + (exits[0].y || 0));
+                    moved = true;
+                });
+            });
+            if (!moved) break;
         }
     }
 
@@ -1864,9 +1919,10 @@ export class LayoutEngine {
             });
         });
 
+        const ungroupedKey = this.ungroupedKey(groups);
         Object.keys(optimized).forEach(tableName => {
             if (!groupByTable[tableName]) {
-                groupByTable[tableName] = '_ungrouped';
+                groupByTable[tableName] = ungroupedKey;
             }
         });
 
@@ -1921,8 +1977,8 @@ export class LayoutEngine {
         };
 
         relationships.forEach(rel => {
-            const fromGroup = groupByTable[rel.from] || '_ungrouped';
-            const toGroup = groupByTable[rel.to] || '_ungrouped';
+            const fromGroup = groupByTable[rel.from] || ungroupedKey;
+            const toGroup = groupByTable[rel.to] || ungroupedKey;
             addEdgeWeight(fromGroup, toGroup);
         });
 
