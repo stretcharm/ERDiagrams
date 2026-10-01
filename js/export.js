@@ -1,7 +1,7 @@
 // Export functionality for ER Diagram Viewer
 
 import { showToast, downloadFile } from './utils.js?v=20261001-16';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-20';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-21';
 
 // Run bytes through a Compression/DecompressionStream and collect the output
 async function pipeThrough(bytes, stream) {
