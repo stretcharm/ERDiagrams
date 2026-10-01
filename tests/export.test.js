@@ -106,3 +106,115 @@ describe('ExportManager.generateSQL escaping', () => {
         expect(a).not.toBe(b);
     });
 });
+
+describe('ExportManager.generateSQL dialect handling', () => {
+    const exportManager = new ExportManager();
+
+    const mysqlTables = {
+        users: {
+            columns: [
+                { name: 'id', type: 'INT(11) UNSIGNED', primary_key: true, auto_increment: true },
+                { name: 'active', type: 'TINYINT(1)' },
+                { name: 'created_at', type: 'DATETIME' },
+                { name: 'bio', type: 'LONGTEXT' },
+                { name: 'role', type: "ENUM('a','b')" },
+                { name: 'name', type: 'VARCHAR(255)' },
+            ],
+        },
+        profiles: {
+            columns: [
+                { name: 'id', type: 'INTEGER', primary_key: true },
+                {
+                    name: 'user_id',
+                    type: 'INTEGER',
+                    foreign_key: { table: 'users', column: 'id', cardinality: 'one-to-one' },
+                },
+            ],
+        },
+    };
+
+    test('PostgreSQL output has no MySQL-only types', () => {
+        const sql = exportManager.generateSQL(mysqlTables, 'postgresql');
+        expect(sql).not.toMatch(/DATETIME|TINYINT|UNSIGNED|LONGTEXT|ENUM|AUTO_INCREMENT|INT\(/i);
+        expect(sql).toContain('"active" BOOLEAN');
+        expect(sql).toContain('"created_at" TIMESTAMP');
+        expect(sql).toContain('"bio" TEXT');
+        expect(sql).toContain('"name" VARCHAR(255)');
+        expect(sql).toContain('"id" INTEGER GENERATED ALWAYS AS IDENTITY NOT NULL');
+    });
+
+    test('MySQL output keeps types unchanged', () => {
+        const sql = exportManager.generateSQL(mysqlTables, 'mysql');
+        expect(sql).toContain('`created_at` DATETIME');
+        expect(sql).toContain('INT(11) UNSIGNED');
+    });
+
+    test('one-to-one FK gets UNIQUE; many-to-one does not', () => {
+        const sql = exportManager.generateSQL(mysqlTables, 'postgresql');
+        expect(sql).toContain('"user_id" INTEGER UNIQUE');
+
+        const tables = {
+            users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+            orders: {
+                columns: [
+                    {
+                        name: 'user_id',
+                        type: 'INTEGER',
+                        foreign_key: { table: 'users', column: 'id', cardinality: 'many-to-one' },
+                    },
+                ],
+            },
+        };
+        expect(exportManager.generateSQL(tables, 'postgresql')).not.toContain('UNIQUE');
+    });
+
+    test('one-to-one FK that is the sole PK does not get UNIQUE', () => {
+        const tables = {
+            users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+            profiles: {
+                columns: [
+                    {
+                        name: 'user_id',
+                        type: 'INTEGER',
+                        primary_key: true,
+                        foreign_key: { table: 'users', column: 'id', cardinality: 'one-to-one' },
+                    },
+                ],
+            },
+        };
+        expect(exportManager.generateSQL(tables, 'postgresql')).not.toContain('UNIQUE');
+    });
+
+    test('many-to-many FK emits a warning comment', () => {
+        const tables = {
+            a: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+            b: {
+                columns: [
+                    {
+                        name: 'a_id',
+                        type: 'INTEGER',
+                        foreign_key: { table: 'a', column: 'id', cardinality: 'many-to-many' },
+                    },
+                ],
+            },
+        };
+        expect(exportManager.generateSQL(tables, 'postgresql')).toContain('-- WARNING: b.a_id');
+    });
+
+    test('SQLite output has inline FKs, inline AUTOINCREMENT PK and no ALTER TABLE', () => {
+        const sql = exportManager.generateSQL(mysqlTables, 'sqlite');
+        expect(sql).not.toContain('ALTER TABLE');
+        expect(sql).not.toContain('ADD CONSTRAINT');
+        expect(sql).toContain('"id" INTEGER PRIMARY KEY AUTOINCREMENT');
+        expect(sql.match(/PRIMARY KEY/g)).toHaveLength(2); // users inline + profiles table-level
+        expect(sql).toMatch(/CONSTRAINT "fk_profiles_user_id" *\n *FOREIGN KEY \("user_id"\)/);
+    });
+
+    test('SQLite DDL executes in node:sqlite', () => {
+        const sqlite = globalThis.process.getBuiltinModule && globalThis.process.getBuiltinModule('node:sqlite');
+        if (!sqlite) return; // node:sqlite unavailable
+        const db = new sqlite.DatabaseSync(':memory:');
+        db.exec(exportManager.generateSQL(mysqlTables, 'sqlite'));
+        db.close();
+    });
+});

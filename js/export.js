@@ -436,39 +436,65 @@ export class ExportManager {
 
             const columns = [];
             const primaryKeys = [];
+            const inlineForeignKeys = [];
+            const soleKey = (table.columns || []).filter(c => c.primary_key).length === 1;
+            let inlinePk = false;
 
             if (table.columns) {
                 table.columns.forEach(column => {
-                    let columnDef = `  ${this.quoteIdentifier(column.name, dialect)} ${column.type}`;
+                    const quotedName = this.quoteIdentifier(column.name, dialect);
+                    let columnDef = `  ${quotedName} ${this.mapType(column.type, dialect)}`;
 
-                    // Handle auto increment
-                    if (column.auto_increment) {
+                    // SQLite only accepts AUTOINCREMENT as INTEGER PRIMARY KEY AUTOINCREMENT
+                    if (
+                        dialect === 'sqlite' &&
+                        column.auto_increment &&
+                        column.primary_key &&
+                        soleKey
+                    ) {
+                        columnDef = `  ${quotedName} INTEGER PRIMARY KEY AUTOINCREMENT`;
+                        inlinePk = true;
+                    } else if (column.auto_increment && dialect !== 'sqlite') {
                         columnDef += this.getAutoIncrementSyntax(dialect);
                     }
 
+                    const fk = column.foreign_key;
+                    // one-to-one: at most one child row per parent, unless the column is the sole PK
+                    const needsUnique =
+                        column.unique ||
+                        (fk && fk.cardinality === 'one-to-one' && !(column.primary_key && soleKey));
+
                     // Handle unique
-                    if (column.unique) {
+                    if (needsUnique) {
                         columnDef += ' UNIQUE';
                     }
 
                     // Handle not null (for primary keys)
-                    if (column.primary_key) {
+                    if (column.primary_key && !inlinePk) {
                         columnDef += ' NOT NULL';
+                    }
+                    if (column.primary_key) {
                         primaryKeys.push(column.name);
                     }
 
                     columns.push(columnDef);
 
                     // Store foreign keys for later
-                    if (column.foreign_key) {
-                        foreignKeys.push({
+                    if (fk) {
+                        const entry = {
                             table: tableName,
                             column: column.name,
-                            refTable: column.foreign_key.table,
-                            refColumn: column.foreign_key.column,
-                            onDelete: column.foreign_key.on_delete,
-                            onUpdate: column.foreign_key.on_update,
-                        });
+                            refTable: fk.table,
+                            refColumn: fk.column,
+                            onDelete: fk.on_delete,
+                            onUpdate: fk.on_update,
+                        };
+                        foreignKeys.push(entry);
+                        if (dialect === 'sqlite') inlineForeignKeys.push(entry);
+                        if (fk.cardinality === 'many-to-many') {
+                            const note = `${tableName}.${column.name} is many-to-many; a single FK column cannot model it (use a junction table)`;
+                            statements.push(`-- WARNING: ${note.replace(/[\r\n]+/g, ' ')}`);
+                        }
                     }
                 });
             }
@@ -476,9 +502,14 @@ export class ExportManager {
             createTable += columns.join(',\n');
 
             // Add primary key constraint
-            if (primaryKeys.length > 0) {
+            if (primaryKeys.length > 0 && !inlinePk) {
                 createTable += `,\n  PRIMARY KEY (${primaryKeys.map(pk => this.quoteIdentifier(pk, dialect)).join(', ')})`;
             }
+
+            // SQLite cannot ALTER TABLE ADD CONSTRAINT, so its FKs go inline
+            inlineForeignKeys.forEach(fk => {
+                createTable += `,\n  ${this.foreignKeyClause(fk, dialect)}`;
+            });
 
             createTable += '\n)';
 
@@ -499,19 +530,13 @@ export class ExportManager {
         });
 
         // Add foreign key constraints
-        if (foreignKeys.length > 0) {
+        if (foreignKeys.length > 0 && dialect !== 'sqlite') {
             statements.push('\n-- Foreign Key Constraints\n');
 
-            foreignKeys.forEach((fk, index) => {
-                let alterTable = `ALTER TABLE ${this.quoteIdentifier(fk.table, dialect)}
-  ADD CONSTRAINT ${this.quoteIdentifier(this.generateName('fk', fk.table, fk.column), dialect)}
-  FOREIGN KEY (${this.quoteIdentifier(fk.column, dialect)})
-  REFERENCES ${this.quoteIdentifier(fk.refTable, dialect)} (${this.quoteIdentifier(fk.refColumn, dialect)})`;
-                if (fk.onDelete) alterTable += `\n  ON DELETE ${fk.onDelete}`;
-                if (fk.onUpdate) alterTable += `\n  ON UPDATE ${fk.onUpdate}`;
-                alterTable += ';';
-
-                statements.push(alterTable + '\n');
+            foreignKeys.forEach(fk => {
+                statements.push(
+                    `ALTER TABLE ${this.quoteIdentifier(fk.table, dialect)}\n  ADD ${this.foreignKeyClause(fk, dialect)};\n`
+                );
             });
         }
 
@@ -523,6 +548,72 @@ export class ExportManager {
         });
 
         return statements.join('\n');
+    }
+
+    /**
+     * Build a named FOREIGN KEY constraint clause
+     * @param {Object} fk - Foreign key entry
+     * @param {string} dialect - SQL dialect
+     * @returns {string} Constraint clause
+     */
+    foreignKeyClause(fk, dialect) {
+        const q = id => this.quoteIdentifier(id, dialect);
+        let clause = `CONSTRAINT ${q(this.generateName('fk', fk.table, fk.column))}
+  FOREIGN KEY (${q(fk.column)})
+  REFERENCES ${q(fk.refTable)} (${q(fk.refColumn)})`;
+        if (fk.onDelete) clause += `\n  ON DELETE ${fk.onDelete}`;
+        if (fk.onUpdate) clause += `\n  ON UPDATE ${fk.onUpdate}`;
+        return clause;
+    }
+
+    /**
+     * Map a (possibly MySQL-flavoured) column type to the target dialect
+     * @param {string} type - Source column type
+     * @param {string} dialect - SQL dialect
+     * @returns {string} Dialect-appropriate type
+     */
+    mapType(type, dialect) {
+        if (dialect === 'mysql' || typeof type !== 'string') return type;
+        const m = type
+            .trim()
+            .match(/^([A-Za-z_ ]+?)\s*(\(([^)]*)\))?\s*((?:UNSIGNED|ZEROFILL|\s)*)$/i);
+        if (!m) return type;
+        const base = m[1].trim().toUpperCase();
+        const params = m[3];
+        const pg = dialect === 'postgresql';
+        switch (base) {
+            case 'TINYINT':
+                return params === '1' ? 'BOOLEAN' : pg ? 'SMALLINT' : 'INTEGER';
+            case 'MEDIUMINT':
+            case 'INT':
+            case 'INTEGER':
+                return 'INTEGER';
+            case 'SMALLINT':
+            case 'BIGINT':
+                return base;
+            case 'DATETIME':
+                return pg ? 'TIMESTAMP' : 'DATETIME';
+            case 'TINYTEXT':
+            case 'MEDIUMTEXT':
+            case 'LONGTEXT':
+            case 'ENUM':
+            case 'SET':
+                return 'TEXT';
+            case 'TINYBLOB':
+            case 'MEDIUMBLOB':
+            case 'LONGBLOB':
+            case 'BLOB':
+            case 'BINARY':
+            case 'VARBINARY':
+                return pg ? 'BYTEA' : 'BLOB';
+            case 'DOUBLE':
+                return pg ? 'DOUBLE PRECISION' : 'REAL';
+            case 'FLOAT':
+                return 'REAL';
+            default:
+                // Keep length/precision for types such as VARCHAR(255), DECIMAL(10,2)
+                return type.replace(/\s+(UNSIGNED|ZEROFILL)\b/gi, '').trim();
+        }
     }
 
     /**
