@@ -4,6 +4,17 @@
 
 import { showToast } from './utils.js?v=20260705-1';
 
+// One identifier part: "quoted", `quoted`, [bracketed] or a bare word.
+const ID_PART = String.raw`(?:"[^"]+"|\`[^\`]+\`|\[[^\]]+\]|[\w$#@]+)`;
+// Optionally schema-qualified identifier (a.b, "a"."b c", [dbo].[T]).
+const ID = `${ID_PART}(?:\\s*\\.\\s*${ID_PART})*`;
+// Optional "CONSTRAINT <name>" prefix of a table-level constraint.
+const CONSTRAINT_PREFIX = `(?:CONSTRAINT\\s+${ID_PART}\\s+)?`;
+const FK_RE = new RegExp(
+    `FOREIGN\\s+KEY\\s*\\(\\s*(${ID_PART})\\s*\\)\\s*REFERENCES\\s+(${ID})\\s*\\(\\s*(${ID_PART})\\s*\\)`,
+    'i'
+);
+
 /**
  * SQL DDL Parser class
  * Converts SQL DDL statements into the app's YAML-compatible schema object.
@@ -39,8 +50,11 @@ export class SQLParser {
         // Strip block comments /* ... */
         const noBlockComments = normalised.replace(/\/\*[\s\S]*?\*\//g, '');
 
+        // SQL Server batch separators: a line consisting only of GO
+        const noGo = noBlockComments.replace(/^[ \t]*GO[ \t]*$/gim, ';');
+
         // Split into statements on semicolons (respecting parentheses)
-        const statements = this.splitStatements(noBlockComments);
+        const statements = this.splitStatements(noGo);
 
         for (const raw of statements) {
             const stmt = raw.trim();
@@ -51,7 +65,7 @@ export class SQLParser {
                     this.parseCreateTable(stmt);
                 } else if (/^\s*ALTER\s+TABLE/i.test(stmt)) {
                     this.parseAlterTable(stmt);
-                } else if (/^\s*CREATE\s+(UNIQUE\s+)?INDEX/i.test(stmt)) {
+                } else if (/^\s*CREATE\s+(UNIQUE\s+)?(?:(?:NON)?CLUSTERED\s+)?INDEX/i.test(stmt)) {
                     this.parseCreateIndex(stmt);
                 }
                 // Silently ignore other statement types (DROP, INSERT, etc.)
@@ -107,8 +121,7 @@ export class SQLParser {
         const statements = [];
         let current = '';
         let depth = 0;
-        let inSingleQuote = false;
-        let inDoubleQuote = false;
+        let closer = null; // closing char of the quote we are inside ('', "", ``, [])
         let inLineComment = false;
 
         for (let i = 0; i < sql.length; i++) {
@@ -116,7 +129,7 @@ export class SQLParser {
             const next = sql[i + 1];
 
             // Line comments
-            if (!inSingleQuote && !inDoubleQuote && ch === '-' && next === '-') {
+            if (!closer && ch === '-' && next === '-') {
                 inLineComment = true;
                 continue;
             }
@@ -128,14 +141,12 @@ export class SQLParser {
                 continue;
             }
 
-            // String literals
-            if (ch === "'" && !inDoubleQuote) {
-                inSingleQuote = !inSingleQuote;
-            } else if (ch === '"' && !inSingleQuote) {
-                inDoubleQuote = !inDoubleQuote;
-            }
-
-            if (!inSingleQuote && !inDoubleQuote) {
+            // String literals and quoted identifiers
+            if (closer) {
+                if (ch === closer) closer = null;
+            } else if (ch === "'" || ch === '"' || ch === '`' || ch === '[') {
+                closer = ch === '[' ? ']' : ch;
+            } else {
                 if (ch === '(') depth++;
                 else if (ch === ')') depth--;
                 else if (ch === ';' && depth === 0) {
@@ -166,18 +177,15 @@ export class SQLParser {
     parseCreateTable(stmt) {
         // Extract table name
         const nameMatch = stmt.match(
-            /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(["`]?[\w.]+["`]?)/i
+            new RegExp(`CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${ID})`, 'i')
         );
         if (!nameMatch) throw new Error('Could not extract table name');
 
-        let tableName = this.unquote(nameMatch[1]);
         // Strip schema prefix (public.users → users)
-        if (tableName.includes('.')) {
-            tableName = tableName.split('.').pop();
-        }
+        const tableName = this.tableNameOf(nameMatch[1]);
 
-        // Extract the column/constraint block between first ( and last )
-        const bodyStart = stmt.indexOf('(');
+        // Extract the column/constraint block between first ( after the name and last )
+        const bodyStart = stmt.indexOf('(', nameMatch.index + nameMatch[0].length);
         const bodyEnd = stmt.lastIndexOf(')');
         if (bodyStart === -1 || bodyEnd === -1) throw new Error('Malformed CREATE TABLE — missing parentheses');
 
@@ -195,34 +203,34 @@ export class SQLParser {
             const upper = trimmed.toUpperCase().replace(/\s+/g, ' ');
 
             // Table-level PRIMARY KEY
-            if (/^(CONSTRAINT\s+\S+\s+)?PRIMARY\s+KEY/i.test(trimmed)) {
+            if (new RegExp(`^${CONSTRAINT_PREFIX}PRIMARY\\s+KEY`, 'i').test(trimmed)) {
                 const pkCols = this.extractColumnList(trimmed);
                 tablePKs.push(...pkCols);
                 continue;
             }
 
             // Table-level FOREIGN KEY
-            if (/^(CONSTRAINT\s+\S+\s+)?FOREIGN\s+KEY/i.test(trimmed)) {
+            if (new RegExp(`^${CONSTRAINT_PREFIX}FOREIGN\\s+KEY`, 'i').test(trimmed)) {
                 this.parseTableForeignKey(trimmed, tableName);
                 continue;
             }
 
             // Table-level UNIQUE
-            if (/^(CONSTRAINT\s+\S+\s+)?UNIQUE(\s+(KEY|INDEX)(\s+[^\s(]+)?)?\s*\(/i.test(trimmed)) {
+            if (new RegExp(`^${CONSTRAINT_PREFIX}UNIQUE(\\s+(KEY|INDEX|(NON)?CLUSTERED)(\\s+[^\\s(]+)?)?\\s*\\(`, 'i').test(trimmed)) {
                 const uniqCols = this.extractColumnList(trimmed);
                 tableUniqueConstraints.push(...uniqCols);
                 continue;
             }
 
             // Table-level CHECK
-            if (/^(CONSTRAINT\s+\S+\s+)?CHECK\s*\(/i.test(trimmed)) {
+            if (new RegExp(`^${CONSTRAINT_PREFIX}CHECK\\s*\\(`, 'i').test(trimmed)) {
                 continue; // skip CHECK constraints for now
             }
 
             // Table-level KEY/INDEX (MySQL): not a column definition. Requires an optional
             // index name then a column list starting with an identifier, so a column named
             // `key` (e.g. `key VARCHAR(100)`) is not mistaken for one.
-            if (/^(CONSTRAINT\s+\S+\s+)?(KEY|INDEX|FULLTEXT(\s+KEY|\s+INDEX)?|SPATIAL(\s+KEY|\s+INDEX)?)\s+(\S+\s*)?\(\s*[A-Za-z_`"[]/i.test(trimmed)) {
+            if (new RegExp(`^${CONSTRAINT_PREFIX}(KEY|INDEX|FULLTEXT(\\s+KEY|\\s+INDEX)?|SPATIAL(\\s+KEY|\\s+INDEX)?)\\s+(\\S+\\s*)?\\(\\s*[A-Za-z_\`"[]`, 'i').test(trimmed)) {
                 continue;
             }
 
@@ -267,7 +275,7 @@ export class SQLParser {
         const upper = def.toUpperCase();
 
         // Determine type
-        let type = this.extractType(tokens.slice(1), upper);
+        let type = this.extractType(tokens.slice(1), upper).replace(/^\[(\w+)\]/, '$1');
 
         const column = { name, type };
 
@@ -289,6 +297,7 @@ export class SQLParser {
         // AUTO_INCREMENT / SERIAL / AUTOINCREMENT / IDENTITY
         if (/\bAUTO_INCREMENT\b/i.test(upper) ||
             /\bAUTOINCREMENT\b/i.test(upper) ||
+            /\bIDENTITY\s*\(/i.test(upper) ||
             /\bSERIAL\b/i.test(type.toUpperCase()) ||
             /\bBIGSERIAL\b/i.test(type.toUpperCase()) ||
             /\bSMALLSERIAL\b/i.test(type.toUpperCase()) ||
@@ -313,11 +322,10 @@ export class SQLParser {
 
         // Inline REFERENCES (foreign key)
         const refMatch = def.match(
-            /\bREFERENCES\s+(["`]?[\w.]+["`]?)\s*\(\s*(["`]?[\w]+["`]?)\s*\)/i
+            new RegExp(`\\bREFERENCES\\s+(${ID})\\s*\\(\\s*(${ID_PART})\\s*\\)`, 'i')
         );
         if (refMatch) {
-            let refTable = this.unquote(refMatch[1]);
-            if (refTable.includes('.')) refTable = refTable.split('.').pop();
+            const refTable = this.tableNameOf(refMatch[1]);
             const refColumn = this.unquote(refMatch[2]);
 
             column.foreign_key = {
@@ -395,21 +403,17 @@ export class SQLParser {
      */
     parseAlterTable(stmt) {
         const tableMatch = stmt.match(
-            /ALTER\s+TABLE\s+(?:ONLY\s+)?(["`]?[\w.]+["`]?)/i
+            new RegExp(`ALTER\\s+TABLE\\s+(?:ONLY\\s+)?(${ID})`, 'i')
         );
         if (!tableMatch) return;
 
-        let tableName = this.unquote(tableMatch[1]);
-        if (tableName.includes('.')) tableName = tableName.split('.').pop();
+        const tableName = this.tableNameOf(tableMatch[1]);
 
         // ADD CONSTRAINT ... FOREIGN KEY
-        const fkMatch = stmt.match(
-            /FOREIGN\s+KEY\s*\(\s*(["`]?[\w]+["`]?)\s*\)\s*REFERENCES\s+(["`]?[\w.]+["`]?)\s*\(\s*(["`]?[\w]+["`]?)\s*\)/i
-        );
+        const fkMatch = stmt.match(FK_RE);
         if (fkMatch) {
             const columnName = this.unquote(fkMatch[1]);
-            let refTable = this.unquote(fkMatch[2]);
-            if (refTable.includes('.')) refTable = refTable.split('.').pop();
+            const refTable = this.tableNameOf(fkMatch[2]);
             const refColumn = this.unquote(fkMatch[3]);
 
             const onDelete = stmt.match(/\bON\s+DELETE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i);
@@ -426,7 +430,9 @@ export class SQLParser {
         }
 
         // ADD [CONSTRAINT x] PRIMARY KEY (...) / UNIQUE (...)
-        const keyMatch = stmt.match(/\bADD\s+(?:CONSTRAINT\s+\S+\s+)?(PRIMARY\s+KEY|UNIQUE)\s*\(([^)]+)\)/i);
+        const keyMatch = stmt.match(
+            new RegExp(`\\bADD\\s+${CONSTRAINT_PREFIX}(PRIMARY\\s+KEY|UNIQUE)(?:\\s+(?:NON)?CLUSTERED)?\\s*\\(([^)]+)\\)`, 'i')
+        );
         if (keyMatch) {
             this.pendingKeys.push({
                 tableName,
@@ -446,15 +452,14 @@ export class SQLParser {
      */
     parseCreateIndex(stmt) {
         const match = stmt.match(
-            /CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(["`]?[\w]+["`]?)\s+ON\s+(["`]?[\w.]+["`]?)\s*\(([^)]+)\)/i
+            new RegExp(`CREATE\\s+(UNIQUE\\s+)?(?:(?:NON)?CLUSTERED\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${ID_PART})\\s+ON\\s+(${ID})\\s*\\(([^)]+)\\)`, 'i')
         );
         if (!match) return;
 
         const isUnique = !!match[1];
         const indexName = this.unquote(match[2]);
-        let tableName = this.unquote(match[3]);
-        if (tableName.includes('.')) tableName = tableName.split('.').pop();
-        const columns = match[4].split(',').map(c => this.unquote(c.trim()));
+        const tableName = this.tableNameOf(match[3]);
+        const columns = this.extractColumnList(`(${match[4]})`);
 
         this.pendingIndexes.push({ indexName, tableName, columns, isUnique });
     }
@@ -521,14 +526,11 @@ export class SQLParser {
      * @param {string} tableName
      */
     parseTableForeignKey(def, tableName) {
-        const match = def.match(
-            /FOREIGN\s+KEY\s*\(\s*(["`]?[\w]+["`]?)\s*\)\s*REFERENCES\s+(["`]?[\w.]+["`]?)\s*\(\s*(["`]?[\w]+["`]?)\s*\)/i
-        );
+        const match = def.match(FK_RE);
         if (!match) return;
 
         const columnName = this.unquote(match[1]);
-        let refTable = this.unquote(match[2]);
-        if (refTable.includes('.')) refTable = refTable.split('.').pop();
+        const refTable = this.tableNameOf(match[2]);
         const refColumn = this.unquote(match[3]);
 
         const onDelete = def.match(/\bON\s+DELETE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i);
@@ -549,12 +551,23 @@ export class SQLParser {
     // ──────────────────────────────────────────────
 
     /**
-     * Remove quotes from an identifier.
+     * Remove quotes ("x", `x`, [x]) from an identifier.
      * @param {string} id
      * @returns {string}
      */
     unquote(id) {
-        return id.replace(/^["`]/, '').replace(/["`]$/, '').trim();
+        return id.trim().replace(/^(?:"(.*)"|`(.*)`|\[(.*)\])$/s, (m, a, b, c) => a ?? b ?? c);
+    }
+
+    /**
+     * Table name from a possibly schema-qualified identifier: the last part, unquoted.
+     * e.g. [dbo].[Order Items] → Order Items
+     * @param {string} qualified
+     * @returns {string}
+     */
+    tableNameOf(qualified) {
+        const parts = qualified.match(new RegExp(ID_PART, 'g'));
+        return this.unquote(parts[parts.length - 1]);
     }
 
     /**
@@ -567,16 +580,16 @@ export class SQLParser {
         const parts = [];
         let current = '';
         let depth = 0;
-        let inSingleQuote = false;
-        let inDoubleQuote = false;
+        let closer = null;
 
         for (let i = 0; i < text.length; i++) {
             const ch = text[i];
 
-            if (ch === "'" && !inDoubleQuote) inSingleQuote = !inSingleQuote;
-            else if (ch === '"' && !inSingleQuote) inDoubleQuote = !inDoubleQuote;
-
-            if (!inSingleQuote && !inDoubleQuote) {
+            if (closer) {
+                if (ch === closer) closer = null;
+            } else if (ch === "'" || ch === '"' || ch === '`' || ch === '[') {
+                closer = ch === '[' ? ']' : ch;
+            } else {
                 if (ch === '(') depth++;
                 else if (ch === ')') depth--;
                 else if (ch === delimiter && depth === 0) {
@@ -605,7 +618,11 @@ export class SQLParser {
     extractColumnList(text) {
         const match = text.match(/\(([^)]+)\)/);
         if (!match) return [];
-        return match[1].split(',').map(c => this.unquote(c.trim()));
+        // First identifier of each item, so "id ASC" → id
+        return match[1].split(',').map(c => {
+            const id = c.trim().match(new RegExp(`^${ID_PART}`));
+            return this.unquote(id ? id[0] : c);
+        });
     }
 
     /**
@@ -623,9 +640,9 @@ export class SQLParser {
         for (let i = 0; i < text.length; i++) {
             const ch = text[i];
 
-            if ((ch === "'" || ch === '"') && !inQuote) {
+            if ((ch === "'" || ch === '"' || ch === '`' || ch === '[') && !inQuote) {
                 inQuote = true;
-                quoteChar = ch;
+                quoteChar = ch === '[' ? ']' : ch;
                 current += ch;
                 continue;
             }
