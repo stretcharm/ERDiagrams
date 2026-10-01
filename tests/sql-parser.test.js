@@ -299,3 +299,67 @@ describe('real SQLParser: ALTER TABLE PRIMARY KEY / UNIQUE (#56)', () => {
         expect(col(r, 't', 'id').primary_key).toBe(true);
     });
 });
+
+describe('real SQLParser: constraint detection and ON DELETE/UPDATE capture (#57)', () => {
+    const parse = sql => new SQLParser().parse(sql);
+    const names = (r, t) => r.tables[t].columns.map(c => c.name);
+
+    test('columns named key / checksum / unique_code are kept', () => {
+        const r = parse(`
+            CREATE TABLE settings (
+              id INT, key VARCHAR(100) NOT NULL, value TEXT,
+              checksum CHAR(64), checked_at TIMESTAMP, unique_code VARCHAR(20), index_order INT, keyword TEXT
+            );
+        `);
+        expect(names(r, 'settings')).toEqual([
+            'id', 'key', 'value', 'checksum', 'checked_at', 'unique_code', 'index_order', 'keyword',
+        ]);
+    });
+
+    test('real CHECK, UNIQUE and MySQL KEY lines are still not columns', () => {
+        const r = parse(`
+            CREATE TABLE t (
+              a INT, b INT,
+              CHECK (a > 0),
+              UNIQUE (a),
+              CONSTRAINT chk CHECK (b > 0),
+              KEY idx_b (b)
+            );
+        `);
+        expect(names(r, 't')).toEqual(['a', 'b']);
+        expect(r.tables.t.columns[0].unique).toBe(true);
+    });
+
+    test('unnamed UNIQUE KEY/INDEX lines are not columns; columns named unique* are kept', () => {
+        const r = parse(`
+            CREATE TABLE u (
+              email VARCHAR(50), unique VARCHAR(10), unique_code VARCHAR(50),
+              UNIQUE KEY (email),
+              UNIQUE INDEX (unique_code)
+            );
+        `);
+        expect(names(r, 'u')).toEqual(['email', 'unique', 'unique_code']);
+        expect(r.tables.u.columns[0].unique).toBe(true);
+    });
+
+    test('ON DELETE SET NULL ON UPDATE CASCADE captures only the actions', () => {
+        const r = parse(`
+            CREATE TABLE p (id INT PRIMARY KEY);
+            CREATE TABLE c (id INT, pid INT REFERENCES p(id) ON DELETE SET NULL ON UPDATE CASCADE NOT NULL);
+        `);
+        const fk = r.tables.c.columns.find(x => x.name === 'pid').foreign_key;
+        expect(fk.on_delete).toBe('SET NULL');
+        expect(fk.on_update).toBe('CASCADE');
+    });
+
+    test('ALTER TABLE FOREIGN KEY captures only the actions', () => {
+        const r = parse(`
+            CREATE TABLE p (id INT PRIMARY KEY);
+            CREATE TABLE c (id INT, pid INT);
+            ALTER TABLE c ADD CONSTRAINT fk FOREIGN KEY (pid) REFERENCES p (id) ON DELETE CASCADE ON UPDATE NO ACTION;
+        `);
+        const fk = r.tables.c.columns.find(x => x.name === 'pid').foreign_key;
+        expect(fk.on_delete).toBe('CASCADE');
+        expect(fk.on_update).toBe('NO ACTION');
+    });
+});
