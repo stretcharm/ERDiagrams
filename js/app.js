@@ -16,8 +16,8 @@ import {
 } from './utils.js?v=20261001-23';
 import { stateManager } from './state.js?v=20261001-23';
 import { layoutEngine } from './layout-engine.js?v=20261001-23';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-24';
-import { exportManager } from './export.js?v=20261001-24';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-25';
+import { exportManager } from './export.js?v=20261001-25';
 import { sqlParser } from './sql-parser.js?v=20261001-23';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
@@ -741,6 +741,8 @@ class ERDiagramApp {
 
             // Leave focus mode (restoring the full layout) before replacing the model
             this._dropFocusMode();
+            // Matches from the previous model are stale
+            this.clearSearch();
 
             // Store data
             this.yamlData = data;
@@ -2444,13 +2446,8 @@ class ERDiagramApp {
     }
 
     applyNeighbourFilter(tableName) {
-        const allTables = this.elements.canvas.querySelectorAll('.table');
-        const svgEl = document.getElementById('connections');
-        const paths = svgEl ? svgEl.querySelectorAll('path') : [];
-
         if (!tableName) {
-            allTables.forEach(el => el.classList.remove('search-dimmed'));
-            paths.forEach(p => p.classList.remove('search-dimmed'));
+            diagramRenderer.setNeighbourFilter(null);
             return;
         }
 
@@ -2464,16 +2461,7 @@ class ERDiagramApp {
             }
         });
 
-        allTables.forEach(el => {
-            const name = el.getAttribute('data-table-name');
-            el.classList.toggle('search-dimmed', !neighbourSet.has(name));
-        });
-
-        paths.forEach(path => {
-            const from = path.getAttribute('data-from');
-            const to = path.getAttribute('data-to');
-            path.classList.toggle('search-dimmed', !neighbourSet.has(from) || !neighbourSet.has(to));
-        });
+        diagramRenderer.setNeighbourFilter(neighbourSet);
     }
 
     clearSearch() {

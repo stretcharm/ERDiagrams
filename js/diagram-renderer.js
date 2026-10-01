@@ -72,6 +72,9 @@ export class DiagramRenderer {
         this.svgLayer = null;
         this.tables = new Map();
         this.relationships = [];
+        // Active search filters, re-applied after every renderRelationships
+        this._highlightedTable = null;
+        this._neighbourSet = null;
         this.tableGroups = new Map();
         this.isDetailedView = true;
         this.renderSettings = {
@@ -1139,6 +1142,10 @@ export class DiagramRenderer {
 
         // Render bridge overlays at crossing points
         this.renderBridges();
+
+        // Freshly built paths, labels and bridges start undimmed; re-apply the active filters
+        if (this._highlightedTable) this.highlightTable(this._highlightedTable);
+        if (this._neighbourSet) this.setNeighbourFilter(this._neighbourSet);
     }
 
     /**
@@ -2373,9 +2380,13 @@ export class DiagramRenderer {
                         'pointer-events': 'none'
                     }));
 
-                    // Redraw the vertical segment on top so it appears to bridge over
+                    // Redraw the vertical segment on top so it appears to bridge over.
+                    // Tagged with the vertical path's endpoints so filters dim it with its path.
+                    const vPath = paths[vSeg.pathIdx];
                     this.svgLayer.appendChild(createSVGElement('line', {
                         class: 'bridge-line',
+                        'data-from': vPath.getAttribute('data-from'),
+                        'data-to': vPath.getAttribute('data-to'),
                         x1: cx, y1: cy - gapR + 1,
                         x2: cx, y2: cy + gapR - 1,
                         stroke: 'var(--connection-color)',
@@ -2507,6 +2518,7 @@ export class DiagramRenderer {
      * @param {string} tableName - Table to highlight
      */
     highlightTable(tableName) {
+        this._highlightedTable = tableName;
         // Reset all highlights
         this.tables.forEach(table => {
             if (table.element) table.element.style.opacity = '0.3';
@@ -2515,6 +2527,10 @@ export class DiagramRenderer {
         const paths = this.svgLayer.querySelectorAll('path');
         paths.forEach(path => {
             path.style.opacity = '0.2';
+        });
+        const overlays = this.svgLayer.querySelectorAll('text.cardinality-text, line.bridge-line[data-from]');
+        overlays.forEach(el => {
+            el.style.opacity = '0.2';
         });
 
         // Highlight selected table
@@ -2533,10 +2549,15 @@ export class DiagramRenderer {
 
                     const relatedTable = from === tableName ? to : from;
                     const related = this.tables.get(relatedTable);
-                    if (related) {
+                    if (related?.element) {
                         related.element.style.opacity = '1';
                     }
                 }
+            });
+            overlays.forEach(el => {
+                const from = el.getAttribute('data-from');
+                const to = el.getAttribute('data-to');
+                if (from === tableName || to === tableName) el.style.opacity = '1';
             });
         }
     }
@@ -2545,6 +2566,7 @@ export class DiagramRenderer {
      * Clear highlights
      */
     clearHighlights() {
+        this._highlightedTable = null;
         this.tables.forEach(table => {
             if (table.element) table.element.style.opacity = '1';
         });
@@ -2553,6 +2575,27 @@ export class DiagramRenderer {
         paths.forEach(path => {
             path.style.opacity = '1';
             path.setAttribute('stroke-width', '2');
+        });
+        this.svgLayer.querySelectorAll('text.cardinality-text, line.bridge-line').forEach(el => {
+            el.style.opacity = '';
+        });
+    }
+
+    /**
+     * Dim every table and connection element (path, cardinality label, bridge)
+     * that isn't entirely within the given set of table names. Remembered so
+     * it is re-applied after each re-render.
+     * @param {Set<string>|null} neighbourSet - Table names to keep bright, or null to clear
+     */
+    setNeighbourFilter(neighbourSet) {
+        this._neighbourSet = neighbourSet;
+        this.tables.forEach((table, name) => {
+            if (table.element) table.element.classList.toggle('search-dimmed', !!neighbourSet && !neighbourSet.has(name));
+        });
+        this.svgLayer.querySelectorAll('[data-from]').forEach(el => {
+            const dimmed = !!neighbourSet
+                && (!neighbourSet.has(el.getAttribute('data-from')) || !neighbourSet.has(el.getAttribute('data-to')));
+            el.classList.toggle('search-dimmed', dimmed);
         });
     }
 

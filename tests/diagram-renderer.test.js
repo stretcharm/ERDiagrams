@@ -576,6 +576,87 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('search / neighbour filter on labels and bridges (#82)', () => {
+        const makeFakeTable = (x, y, name) => {
+            const el = document.createElement('div');
+            el.setAttribute('data-table-name', name);
+            Object.defineProperty(el, 'offsetLeft', { value: x, configurable: true });
+            Object.defineProperty(el, 'offsetTop', { value: y, configurable: true });
+            Object.defineProperty(el, 'offsetWidth', { value: 100, configurable: true });
+            Object.defineProperty(el, 'offsetHeight', { value: 50, configurable: true });
+            return el;
+        };
+
+        beforeEach(() => {
+            // jsdom has no SVG geometry; labels need path length/points
+            SVGElement.prototype.getTotalLength = () => 200;
+            SVGElement.prototype.getPointAtLength = len => ({ x: len, y: 0 });
+            renderer.svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            renderer.tables.set('a', { element: makeFakeTable(0, 0, 'a') });
+            renderer.tables.set('b', { element: makeFakeTable(300, 0, 'b') });
+            renderer.tables.set('c', { element: makeFakeTable(0, 300, 'c') });
+            renderer.relationships = [
+                { from: 'a', to: 'b', fromField: 'x', toField: 'y', cardinality: 'many-to-one' },
+                { from: 'b', to: 'c', fromField: 'p', toField: 'q', cardinality: 'many-to-one' }
+            ];
+        });
+
+        afterEach(() => {
+            delete SVGElement.prototype.getTotalLength;
+            delete SVGElement.prototype.getPointAtLength;
+        });
+
+        const dimmedPairs = selector =>
+            Array.from(renderer.svgLayer.querySelectorAll(selector))
+                .filter(el => el.classList.contains('search-dimmed'))
+                .map(el => `${el.getAttribute('data-from')}>${el.getAttribute('data-to')}`);
+
+        test('dims labels of non-matching edges and survives re-rendering', () => {
+            renderer.renderRelationships('orthogonal', true);
+            renderer.setNeighbourFilter(new Set(['a', 'b']));
+            expect(dimmedPairs('text.cardinality-text')).toEqual(['b>c', 'b>c']);
+
+            renderer.renderRelationships('orthogonal', true);
+            expect(dimmedPairs('text.cardinality-text')).toEqual(['b>c', 'b>c']);
+            expect(dimmedPairs('path.connection-line')).toEqual(['b>c']);
+            expect(renderer.tables.get('c').element.classList.contains('search-dimmed')).toBe(true);
+        });
+
+        test('dims bridges with their owning path and survives re-rendering', () => {
+            const addPath = (d, from, to) => {
+                const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                path.setAttribute('class', 'connection-line');
+                path.setAttribute('d', d);
+                path.setAttribute('data-from', from);
+                path.setAttribute('data-to', to);
+                renderer.svgLayer.appendChild(path);
+            };
+            addPath('M 0 50 L 100 50', 'a', 'b');
+            addPath('M 50 0 L 50 100', 'b', 'c');
+            renderer.renderBridges();
+            const ticks = renderer.svgLayer.querySelectorAll('line.bridge-line[data-from]');
+            expect(ticks).toHaveLength(1);
+
+            renderer.setNeighbourFilter(new Set(['a', 'b']));
+            expect(dimmedPairs('line.bridge-line')).toEqual(['b>c']);
+        });
+
+        test('highlightTable dims labels of unrelated edges and is re-applied after render', () => {
+            renderer.renderRelationships('orthogonal', true);
+            renderer.highlightTable('a');
+            const opacities = () => Array.from(renderer.svgLayer.querySelectorAll('text.cardinality-text'))
+                .map(el => `${el.getAttribute('data-from')}:${el.style.opacity}`);
+            expect(opacities()).toEqual(['a:1', 'a:1', 'b:0.2', 'b:0.2']);
+
+            renderer.renderRelationships('orthogonal', true);
+            expect(opacities()).toEqual(['a:1', 'a:1', 'b:0.2', 'b:0.2']);
+
+            renderer.clearHighlights();
+            renderer.renderRelationships('orthogonal', true);
+            expect(opacities()).toEqual(['a:', 'a:', 'b:', 'b:']);
+        });
+    });
+
     describe('column names with selector-special characters', () => {
         const makeTable = (name, x, fields) => {
             const el = document.createElement('div');
