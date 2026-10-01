@@ -8,13 +8,14 @@ import {
     saveToStorage,
     loadFromStorage,
     prefersDarkMode,
-    copyToClipboard
-} from './utils.js?v=20261001-11';
-import { stateManager } from './state.js?v=20261001-11';
-import { layoutEngine } from './layout-engine.js?v=20261001-11';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-13';
-import { exportManager } from './export.js?v=20261001-13';
-import { sqlParser } from './sql-parser.js?v=20261001-11';
+    copyToClipboard,
+    patchTableViewYaml
+} from './utils.js?v=20261001-15';
+import { stateManager } from './state.js?v=20261001-15';
+import { layoutEngine } from './layout-engine.js?v=20261001-15';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-15';
+import { exportManager } from './export.js?v=20261001-15';
+import { sqlParser } from './sql-parser.js?v=20261001-15';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -182,7 +183,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-11', { type: 'module' });
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-15', { type: 'module' });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;
@@ -1559,10 +1560,10 @@ class ERDiagramApp {
     /**
      * Persist current YAML object back to text stores (modal/editor/state).
      */
-    persistYamlFromData() {
+    persistYamlFromData(patchedText = null) {
         if (!this.yamlData) return;
 
-        const yamlText = jsyaml.dump(this.yamlData, {
+        const yamlText = patchedText ?? jsyaml.dump(this.yamlData, {
             noRefs: true,
             lineWidth: -1
         });
@@ -1728,6 +1729,13 @@ class ERDiagramApp {
         if (!table) return;
 
         table.view = table.view || {};
+        const edits = [];
+
+        if (detail.setting === 'detail_mode') {
+            const isDetailed = diagramRenderer.resolveTableViewSettings(table).isDetailedView;
+            table.view.detail_mode = isDetailed ? 'simple' : 'detailed';
+            edits.push(['detail_mode', table.view.detail_mode]);
+        }
 
         if (detail.setting === 'column_mode' && detail.action === 'cycle') {
             const current = table.view.column_mode || 'inherit';
@@ -1745,15 +1753,18 @@ class ERDiagramApp {
             } else {
                 table.view.column_mode = next;
             }
+            edits.push(['column_mode', next === 'inherit' ? null : next]);
         }
 
         if (detail.setting === 'max_visible_columns') {
             if (detail.value === null) {
                 delete table.view.max_visible_columns;
+                edits.push(['max_visible_columns', null]);
             } else {
                 const parsed = Number.parseInt(detail.value, 10);
                 if (Number.isFinite(parsed) && parsed > 0) {
                     table.view.max_visible_columns = parsed;
+                    edits.push(['max_visible_columns', parsed]);
                 }
             }
         }
@@ -1762,9 +1773,47 @@ class ERDiagramApp {
             delete table.view;
         }
 
-        this.persistYamlFromData();
-        this.relayoutFromData(false);
+        this.persistTableViewEdits(detail.tableName, edits);
+        if (detail.setting === 'detail_mode') {
+            // Keep positions, then re-route once the table has its new height
+            this.rerenderWithCurrentPositions();
+            afterLayout(() => {
+                diagramRenderer.refitGroups(this.yamlData.groups || {}, stateManager.get('tablePositions') || {});
+                this.redrawRelationships();
+            });
+        } else {
+            this.relayoutFromData(false);
+        }
         showToast(`Updated view settings for ${detail.tableName}`, 'success', 2000);
+    }
+
+    /**
+     * Write per-table view edits into the YAML text in place so comments and
+     * formatting survive; falls back to a full re-dump if the text can't be patched.
+     * @param {string} tableName - Table whose view block changed
+     * @param {Array<[string, (string|number|null)]>} edits - [key, value] pairs (null removes)
+     */
+    persistTableViewEdits(tableName, edits) {
+        // Patch the loaded text, not the modal/editor box, which may hold unloaded pasted text
+        let patched = stateManager.get('yamlData') || '';
+        for (const [key, value] of edits) {
+            patched = patched === null ? null : patchTableViewYaml(patched, tableName, key, value);
+        }
+
+        if (patched !== null) {
+            try {
+                const view = jsyaml.load(patched)?.tables?.[tableName]?.view;
+                const expected = this.yamlData.tables[tableName].view;
+                if (!edits.every(([key]) => view?.[key] === expected?.[key])) patched = null;
+            } catch {
+                patched = null;
+            }
+        }
+
+        if (patched === null) {
+            showToast('Could not edit the YAML in place; comments and formatting were reset', 'warning');
+        }
+        this.persistYamlFromData(patched);
     }
 
     /**

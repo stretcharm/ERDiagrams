@@ -1,8 +1,8 @@
 // Diagram Renderer for ER Diagram Viewer
 
 import { CONFIG } from './config.js?v=20260705-1';
-import { createSVGElement, escapeHtml, rectanglesOverlap } from './utils.js?v=20261001-11';
-import { layoutEngine } from './layout-engine.js?v=20261001-11';
+import { createSVGElement, escapeHtml, rectanglesOverlap } from './utils.js?v=20261001-15';
+import { layoutEngine } from './layout-engine.js?v=20261001-15';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -691,7 +691,13 @@ export class DiagramRenderer {
         toggleBtn.setAttribute('aria-label', 'Toggle detailed view');
         toggleBtn.onclick = (e) => {
             e.stopPropagation();
-            table.classList.toggle('simple-view');
+            table.dispatchEvent(new CustomEvent('er:table-view-change', {
+                bubbles: true,
+                detail: {
+                    tableName,
+                    setting: 'detail_mode'
+                }
+            }));
         };
         controls.appendChild(toggleBtn);
 

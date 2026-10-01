@@ -8,7 +8,8 @@ import {
     rectanglesOverlap,
     distance,
     clamp,
-    escapeHtml
+    escapeHtml,
+    patchTableViewYaml
 } from '../js/utils.js';
 
 describe('Utility Functions', () => {
@@ -471,5 +472,50 @@ describe('Integration Tests', () => {
         const result = validateYAML(yamlData);
         expect(result.valid).toBe(true);
         expect(result.errors).toHaveLength(0);
+    });
+});
+
+describe('patchTableViewYaml', () => {
+    const src = [
+        '# header comment',
+        'tables:',
+        '  users:   # the users',
+        '    columns: [a, b]',
+        '    view:',
+        '      column_mode: all   # keep',
+        '  # between',
+        '  orders:',
+        '    columns:',
+        '      - name: id',
+        '',
+    ].join('\n');
+
+    test('adds a view block, keeping comments', () => {
+        const out = patchTableViewYaml(src, 'orders', 'detail_mode', 'simple');
+        expect(out).toContain('# header comment');
+        expect(out).toContain('  orders:\n    columns:\n      - name: id\n    view:\n      detail_mode: simple');
+    });
+
+    test('adds, replaces and removes keys in an existing view', () => {
+        let out = patchTableViewYaml(src, 'users', 'max_visible_columns', 5);
+        expect(out).toContain('      column_mode: all   # keep\n      max_visible_columns: 5\n  # between');
+        out = patchTableViewYaml(out, 'users', 'column_mode', 'key-ref-only');
+        expect(out).toContain('      column_mode: key-ref-only   # keep');
+        out = patchTableViewYaml(out, 'users', 'column_mode', null);
+        out = patchTableViewYaml(out, 'users', 'max_visible_columns', null);
+        expect(out).not.toContain('view:');
+        expect(out).toContain('columns: [a, b]');
+    });
+
+    test('preserves CRLF line endings', () => {
+        const out = patchTableViewYaml(src.replace(/\n/g, '\r\n'), 'orders', 'detail_mode', 'simple');
+        expect(out).toContain('\r\n      detail_mode: simple');
+        expect(out.replace(/\r\n/g, '')).not.toContain('\n');
+    });
+
+    test('returns null for unpatchable input', () => {
+        expect(patchTableViewYaml(src, 'missing', 'detail_mode', 'simple')).toBeNull();
+        expect(patchTableViewYaml('tables:\n  t: {columns: []}\n', 't', 'detail_mode', 'simple')).toBeNull();
+        expect(patchTableViewYaml('tables:\n  t:\n    view: {a: 1}\n', 't', 'detail_mode', 'simple')).toBeNull();
     });
 });
