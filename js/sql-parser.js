@@ -12,6 +12,7 @@ export class SQLParser {
     constructor() {
         this.tables = {};
         this.pendingForeignKeys = [];
+        this.pendingKeys = [];
         this.pendingIndexes = [];
         this.dialect = null;
     }
@@ -24,6 +25,7 @@ export class SQLParser {
     parse(sql) {
         this.tables = {};
         this.pendingForeignKeys = [];
+        this.pendingKeys = [];
         this.pendingIndexes = [];
         this.dialect = null;
         const errors = [];
@@ -58,8 +60,9 @@ export class SQLParser {
             }
         }
 
-        // Apply deferred foreign keys
+        // Apply deferred foreign keys and key constraints
         this.applyPendingForeignKeys(errors);
+        this.applyPendingKeys(errors);
 
         return {
             tables: this.tables,
@@ -385,7 +388,7 @@ export class SQLParser {
     // ──────────────────────────────────────────────
 
     /**
-     * Parse an ALTER TABLE statement (foreign key constraints).
+     * Parse an ALTER TABLE statement (foreign key, primary key and unique constraints).
      * @param {string} stmt
      */
     parseAlterTable(stmt) {
@@ -417,6 +420,16 @@ export class SQLParser {
                 refColumn,
                 onDelete: onDelete ? onDelete[1].toUpperCase() : undefined,
                 onUpdate: onUpdate ? onUpdate[1].toUpperCase() : undefined
+            });
+        }
+
+        // ADD [CONSTRAINT x] PRIMARY KEY (...) / UNIQUE (...)
+        const keyMatch = stmt.match(/\bADD\s+(?:CONSTRAINT\s+\S+\s+)?(PRIMARY\s+KEY|UNIQUE)\s*\(([^)]+)\)/i);
+        if (keyMatch) {
+            this.pendingKeys.push({
+                tableName,
+                kind: /^PRIMARY/i.test(keyMatch[1]) ? 'primary_key' : 'unique',
+                columns: this.extractColumnList(`(${keyMatch[2]})`)
             });
         }
     }
@@ -471,6 +484,28 @@ export class SQLParser {
             };
             if (fk.onDelete) col.foreign_key.on_delete = fk.onDelete;
             if (fk.onUpdate) col.foreign_key.on_update = fk.onUpdate;
+        }
+    }
+
+    /**
+     * Apply primary key / unique constraints that were declared via ALTER TABLE.
+     * @param {string[]} errors
+     */
+    applyPendingKeys(errors) {
+        for (const key of this.pendingKeys) {
+            const table = this.tables[key.tableName];
+            if (!table) {
+                errors.push(`ALTER TABLE references unknown table "${key.tableName}"`);
+                continue;
+            }
+            for (const columnName of key.columns) {
+                const col = table.columns.find(c => c.name.toLowerCase() === columnName.toLowerCase());
+                if (!col) {
+                    errors.push(`ALTER TABLE references unknown column "${columnName}" in table "${key.tableName}"`);
+                    continue;
+                }
+                col[key.kind] = true;
+            }
         }
     }
 
