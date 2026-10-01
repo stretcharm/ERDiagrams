@@ -1,6 +1,6 @@
 // Layout Engine for ER Diagram Viewer
 
-import { CONFIG, SPACING_MULTIPLIERS } from './config.js?v=20261001-23';
+import { CONFIG, SPACING_MULTIPLIERS } from './config.js?v=20261002-2';
 import { rectanglesOverlap, distance } from './utils.js?v=20261001-23';
 
 /**
@@ -1416,92 +1416,6 @@ export class LayoutEngine {
     }
 
     /**
-     * Build dependency graph from table relationships
-     * @param {Array} tableNames - Array of table names
-     * @param {Object} tablesData - Table data object
-     * @returns {Object} Adjacency list representation
-     */
-    buildDependencyGraph(tableNames, tablesData) {
-        const graph = {};
-
-        // Initialize graph
-        tableNames.forEach(tableName => {
-            graph[tableName] = { incoming: [], outgoing: [] };
-        });
-
-        // Build edges from foreign keys
-        tableNames.forEach(tableName => {
-            const tableData = tablesData[tableName];
-            if (tableData && tableData.columns) {
-                tableData.columns.forEach(column => {
-                    if (column.foreign_key && column.foreign_key.table) {
-                        const targetTable = column.foreign_key.table;
-                        if (graph[targetTable]) {
-                            graph[tableName].outgoing.push(targetTable);
-                            graph[targetTable].incoming.push(tableName);
-                        }
-                    }
-                });
-            }
-        });
-
-        return graph;
-    }
-
-    /**
-     * Topological sort to determine table levels
-     * @param {Object} graph - Dependency graph
-     * @param {Array} tableNames - Array of table names
-     * @returns {Array} Array of levels, each containing table names
-     */
-    topologicalSort(graph, tableNames) {
-        const levels = [];
-        const visited = new Set();
-        const inDegree = {};
-
-        // Calculate in-degrees
-        tableNames.forEach(tableName => {
-            inDegree[tableName] = graph[tableName].incoming.length;
-        });
-
-        // Process tables level by level
-        while (visited.size < tableNames.length) {
-            const currentLevel = [];
-
-            // Find all tables with in-degree 0 that haven't been visited
-            tableNames.forEach(tableName => {
-                if (!visited.has(tableName) && inDegree[tableName] === 0) {
-                    currentLevel.push(tableName);
-                }
-            });
-
-            // If no tables found, break to avoid infinite loop (circular dependencies)
-            if (currentLevel.length === 0) {
-                // Add remaining tables to a final level
-                tableNames.forEach(tableName => {
-                    if (!visited.has(tableName)) {
-                        currentLevel.push(tableName);
-                    }
-                });
-            }
-
-            // Add current level and mark as visited
-            levels.push(currentLevel);
-            currentLevel.forEach(tableName => {
-                visited.add(tableName);
-                // Decrease in-degree for dependent tables
-                graph[tableName].outgoing.forEach(dependent => {
-                    inDegree[dependent]--;
-                });
-            });
-
-            if (currentLevel.length === 0) break;
-        }
-
-        return levels;
-    }
-
-    /**
      * Detect and resolve collisions between tables.
      * Uses a spatial grid to reduce from O(n²) per iteration to O(n·k)
      * where k is the average number of tables per grid cell neighbourhood.
@@ -1941,34 +1855,8 @@ export class LayoutEngine {
             groupMembers[groupKey].push(tableName);
         });
 
-        const makeGroupBox = (groupKey) => {
-            const members = groupMembers[groupKey] || [];
-            if (members.length === 0) {
-                return { x: 0, y: 0, width: 0, height: 0 };
-            }
-
-            let minX = Infinity;
-            let minY = Infinity;
-            let maxX = -Infinity;
-            let maxY = -Infinity;
-
-            members.forEach(tableName => {
-                const pos = optimized[tableName];
-                const dim = this.getTableDimensions(tableName, tablesData[tableName]);
-                minX = Math.min(minX, pos.x);
-                minY = Math.min(minY, pos.y);
-                maxX = Math.max(maxX, pos.x + dim.width);
-                maxY = Math.max(maxY, pos.y + dim.height);
-            });
-
-            const padding = 50;
-            return {
-                x: minX - padding,
-                y: minY - padding,
-                width: maxX - minX + padding * 2,
-                height: maxY - minY + padding * 2
-            };
-        };
+        const makeGroupBox = (groupKey) =>
+            this._computeGroupBox(groupMembers[groupKey] || [], optimized, tablesData);
 
         const groupBoxes = {};
         Object.keys(groupMembers).forEach(groupKey => {

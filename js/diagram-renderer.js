@@ -1,8 +1,8 @@
 // Diagram Renderer for ER Diagram Viewer
 
-import { CONFIG } from './config.js?v=20261001-23';
+import { CONFIG } from './config.js?v=20261002-2';
 import { createSVGElement, escapeHtml, rectanglesOverlap, pickTextColor } from './utils.js?v=20261001-23';
-import { layoutEngine } from './layout-engine.js?v=20261002-1';
+import { layoutEngine } from './layout-engine.js?v=20261002-2';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -133,47 +133,6 @@ export class DiagramRenderer {
         });
         arrowMarker.appendChild(arrowPolygon);
         defs.appendChild(arrowMarker);
-
-        // One-to-one marker
-        const oneMarker = createSVGElement('marker', {
-            id: 'one',
-            markerWidth: '15',
-            markerHeight: '10',
-            refX: '12',
-            refY: '5',
-            orient: 'auto'
-        });
-        const line1 = createSVGElement('line', {
-            x1: '0', y1: '0', x2: '0', y2: '10',
-            stroke: 'var(--connection-color)',
-            'stroke-width': '2'
-        });
-        const line2 = createSVGElement('line', {
-            x1: '5', y1: '0', x2: '5', y2: '10',
-            stroke: 'var(--connection-color)',
-            'stroke-width': '2'
-        });
-        oneMarker.appendChild(line1);
-        oneMarker.appendChild(line2);
-        defs.appendChild(oneMarker);
-
-        // Many marker
-        const manyMarker = createSVGElement('marker', {
-            id: 'many',
-            markerWidth: '15',
-            markerHeight: '15',
-            refX: '12',
-            refY: '7.5',
-            orient: 'auto'
-        });
-        const manyPolygon = createSVGElement('polygon', {
-            points: '0 0, 10 7.5, 0 15',
-            fill: 'none',
-            stroke: 'var(--connection-color)',
-            'stroke-width': '2'
-        });
-        manyMarker.appendChild(manyPolygon);
-        defs.appendChild(manyMarker);
 
         svg.appendChild(defs);
         this.svgLayer = svg;

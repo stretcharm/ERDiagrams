@@ -2,7 +2,6 @@
   "name": "er-diagram-viewer",
   "version": "2.0.0",
   "description": "Modern, interactive web-based ER diagram visualizer with YAML support",
-  "main": "index.html",
   "type": "module",
   "scripts": {
     "start": "npx http-server -p 8000 -o",
@@ -34,12 +33,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/yourusername/er-diagram-viewer.git"
+    "url": "https://github.com/stretcharm/ERDiagrams.git"
   },
   "bugs": {
-    "url": "https://github.com/yourusername/er-diagram-viewer/issues"
+    "url": "https://github.com/stretcharm/ERDiagrams/issues"
   },
-  "homepage": "https://github.com/yourusername/er-diagram-viewer#readme",
+  "homepage": "https://github.com/stretcharm/ERDiagrams#readme",
   "devDependencies": {
     "@babel/core": "^7.23.0",
     "@babel/preset-env": "^7.23.0",
@@ -53,18 +52,10 @@
     "http-server": "^14.1.1"
   },
   "dependencies": {},
-  "optionalDependencies": {
-    "html2canvas": "^1.4.1"
-  },
   "engines": {
     "node": ">=20.0.0",
     "npm": ">=10.0.0"
   },
-  "browserslist": [
-    "last 2 versions",
-    "> 1%",
-    "not dead"
-  ],
   "jest": {
     "testEnvironment": "jsdom",
     "moduleFileExtensions": ["js"],

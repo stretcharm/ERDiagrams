@@ -568,11 +568,6 @@ input:focus {
     z-index: 1000;
 }
 
-.table.highlighted {
-    border-color: var(--accent-color);
-    box-shadow: 0 0 20px rgba(74, 158, 255, 0.5);
-}
-
 .table-header {
     background: var(--accent-color);
     color: var(--accent-contrast);
@@ -696,12 +691,6 @@ input:focus {
 .field:hover {
     background: var(--bg-secondary);
     cursor: pointer;
-}
-
-.field-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
 }
 
 .field-name {
@@ -1140,162 +1129,6 @@ input:focus {
     font-size: 1rem;
 }
 
-/* ===== Minimap ===== */
-.minimap {
-    position: absolute;
-    top: 1rem;
-    right: 1rem;
-    width: 200px;
-    height: 150px;
-    background: var(--bg-secondary);
-    border: 2px solid var(--border-color);
-    border-radius: 0.5rem;
-    overflow: hidden;
-    z-index: 900;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-}
-
-.minimap canvas {
-    width: 100%;
-    height: 100%;
-}
-
-.viewport-indicator {
-    position: absolute;
-    border: 2px solid var(--accent-color);
-    background: rgba(74, 158, 255, 0.2);
-    pointer-events: none;
-}
-
-/* ===== Statistics Panel ===== */
-.stats-panel {
-    position: absolute;
-    top: 1rem;
-    left: 1rem;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    padding: 1rem;
-    font-size: 0.85rem;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-    z-index: 900;
-}
-
-.stats-panel h4 {
-    margin: 0 0 0.5rem 0;
-    color: var(--accent-color);
-}
-
-.stat-item {
-    display: flex;
-    justify-content: space-between;
-    margin: 0.25rem 0;
-    gap: 1rem;
-}
-
-.stat-label {
-    color: var(--text-secondary);
-}
-
-.stat-value {
-    font-weight: bold;
-    color: var(--text-primary);
-}
-
-/* ===== Legend ===== */
-.legend {
-    position: absolute;
-    bottom: 1rem;
-    left: 1rem;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    padding: 1rem;
-    font-size: 0.85rem;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-    z-index: 900;
-}
-
-.legend h4 {
-    margin: 0 0 0.75rem 0;
-    color: var(--accent-color);
-    font-size: 0.95rem;
-}
-
-.legend-item {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin: 0.5rem 0;
-}
-
-.legend-item .line {
-    width: 30px;
-    height: 2px;
-    background: var(--connection-color);
-}
-
-/* ===== Context Menu ===== */
-.context-menu {
-    display: none;
-    position: fixed;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-    z-index: 10000;
-    min-width: 150px;
-}
-
-.context-menu.show {
-    display: block;
-}
-
-.context-menu button {
-    width: 100%;
-    padding: 0.75rem 1rem;
-    background: transparent;
-    border: none;
-    color: var(--text-primary);
-    text-align: left;
-    cursor: pointer;
-    transition: background 0.2s ease;
-    font-size: 0.875rem;
-}
-
-.context-menu button:hover {
-    background: var(--bg-table);
-}
-
-.context-menu button:first-child {
-    border-radius: 0.5rem 0.5rem 0 0;
-}
-
-.context-menu button:last-child {
-    border-radius: 0 0 0.5rem 0.5rem;
-}
-
-/* ===== Loading Spinner ===== */
-.loading-spinner {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: 60px;
-    height: 60px;
-    border: 4px solid var(--border-color);
-    border-top-color: var(--accent-color);
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-    z-index: 10001;
-}
-
-@keyframes spin {
-    to {
-        transform: translate(-50%, -50%) rotate(360deg);
-    }
-}
-
 /* ===== Responsive Design ===== */
 @media (max-width: 1024px) {
     .header {
@@ -1347,9 +1180,7 @@ input:focus {
         padding: 1rem;
     }
 
-    .minimap-container,
-    .stats-panel,
-    .legend {
+    .minimap-container {
         display: none;
     }
 
@@ -1440,34 +1271,6 @@ input:focus {
 
 .visible {
     display: block !important;
-}
-
-.opacity-0 {
-    opacity: 0;
-}
-
-.opacity-50 {
-    opacity: 0.5;
-}
-
-.opacity-100 {
-    opacity: 1;
-}
-
-.no-select {
-    user-select: none;
-}
-
-.pointer {
-    cursor: pointer;
-}
-
-.grab {
-    cursor: grab;
-}
-
-.grabbing {
-    cursor: grabbing;
 }
 
 /* ===== SQL Import ===== */

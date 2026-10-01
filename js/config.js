@@ -31,11 +31,7 @@ export const CONFIG = {
 
     // Storage keys
     STORAGE: {
-        THEME: 'er-diagram-theme',
-        LAYOUT: 'er-diagram-layout',
-        SETTINGS: 'er-diagram-settings',
-        YAML_DATA: 'er-diagram-yaml',
-        POSITIONS: 'er-diagram-positions'
+        SETTINGS: 'er-diagram-settings'
     }
 };
 
@@ -138,21 +134,6 @@ export const SPACING_MULTIPLIERS = {
     compact: 0.8,
     normal: 1.0,
     wide: 1.5
-};
-
-// Line styles
-export const LINE_STYLES = {
-    curved: 'Curved',
-    orthogonal: 'Orthogonal (Round)',
-    'orthogonal-sharp': 'Orthogonal (Sharp)',
-    straight: 'Straight'
-};
-
-// Layout types
-export const LAYOUTS = {
-    grid: 'Grid',
-    circular: 'Circular',
-    hierarchical: 'Hierarchical'
 };
 
 // Sample YAML data
