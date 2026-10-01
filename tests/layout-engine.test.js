@@ -318,6 +318,88 @@ describe('LayoutEngine', () => {
             expect(Object.keys(positions).sort()).toEqual(tableNames);
         });
 
+        describe('circular layout sizing and ordering', () => {
+            const makeTables = n => {
+                const names = Array.from({ length: n }, (_, i) => `t${i}`);
+                const data = Object.fromEntries(names.map(name => [name, { columns: [] }]));
+                return { names, data };
+            };
+            const anyOverlap = (names, positions, data) => {
+                for (let i = 0; i < names.length; i++) {
+                    for (let j = i + 1; j < names.length; j++) {
+                        const pa = positions[names[i]];
+                        const pb = positions[names[j]];
+                        const da = engine.getTableDimensions(names[i], data[names[i]]);
+                        const db = engine.getTableDimensions(names[j], data[names[j]]);
+                        if (
+                            pa.x < pb.x + db.width &&
+                            pb.x < pa.x + da.width &&
+                            pa.y < pb.y + db.height &&
+                            pb.y < pa.y + da.height
+                        ) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+
+            test('100 tables stay far smaller than the old count * 80 radius and do not overlap', () => {
+                engine.setLayoutType('circular');
+                const { names, data } = makeTables(100);
+                const positions = engine.calculatePositions(names, data, {});
+
+                const xs = names.map(n => positions[n].x);
+                const extent = Math.max(...xs) - Math.min(...xs);
+                // Old layout: diameter 2 * 100 * 80 = 16000
+                expect(extent).toBeLessThan(16000 * 0.6);
+                expect(anyOverlap(names, positions, data)).toBe(false);
+            });
+
+            test('20 tables on a single ring do not overlap', () => {
+                engine.setLayoutType('circular');
+                const { names, data } = makeTables(20);
+                const positions = engine.calculatePositions(names, data, {});
+                expect(anyOverlap(names, positions, data)).toBe(false);
+            });
+
+            test('puts the highest-degree hub on the innermost ring', () => {
+                engine.setLayoutType('circular');
+                const { names, data } = makeTables(40);
+                names.slice(0, 39).forEach(n => {
+                    data[n].columns.push({ name: 'hub_id', foreign_key: { table: 't39' } });
+                });
+                const positions = engine.calculatePositions(names, data, {});
+                const centre = n => {
+                    const d = engine.getTableDimensions(n, data[n]);
+                    return [positions[n].x + d.width / 2, positions[n].y + d.height / 2];
+                };
+                const xs = names.map(n => centre(n)[0]);
+                const ys = names.map(n => centre(n)[1]);
+                const cx = (Math.max(...xs) + Math.min(...xs)) / 2;
+                const cy = (Math.max(...ys) + Math.min(...ys)) / 2;
+                const radius = n => Math.hypot(centre(n)[0] - cx, centre(n)[1] - cy);
+                const others = names.filter(n => n !== 't39');
+                expect(radius('t39')).toBeLessThanOrEqual(Math.min(...others.map(radius)) + 1e-6);
+            });
+
+            test('orders FK-connected tables adjacently', () => {
+                const names = ['a1', 'b1', 'a2', 'b2', 'a3', 'b3'];
+                const data = Object.fromEntries(names.map(n => [n, { columns: [] }]));
+                data.a2.columns.push({ name: 'x', foreign_key: { table: 'a1' } });
+                data.a3.columns.push({ name: 'x', foreign_key: { table: 'a2' } });
+                data.b2.columns.push({ name: 'x', foreign_key: { table: 'b1' } });
+                data.b3.columns.push({ name: 'x', foreign_key: { table: 'b2' } });
+
+                const adjacency = engine._buildAdjacency(names, data);
+                const ordered = engine._orderByConnectivity(names, adjacency);
+                expect(ordered).toHaveLength(6);
+                [['a1', 'a2'], ['a2', 'a3'], ['b1', 'b2'], ['b2', 'b3']].forEach(([p, q]) => {
+                    expect(Math.abs(ordered.indexOf(p) - ordered.indexOf(q))).toBe(1);
+                });
+            });
+        });
+
         test('routes grouped tables through calculateGroupedPositions when groups are present', () => {
             const tableNames = ['a', 'b', 'c'];
             const tablesData = Object.fromEntries(tableNames.map(n => [n, { columns: [] }]));

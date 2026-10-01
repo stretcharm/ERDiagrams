@@ -256,23 +256,108 @@ export class LayoutEngine {
      */
     calculateCircularLayout(tableNames, tablesData) {
         const positions = {};
+        if (tableNames.length === 0) return positions;
         const multiplier = SPACING_MULTIPLIERS[this.spacing];
-        const count = tableNames.length;
 
-        // Calculate radius based on number of tables and spacing
-        const baseRadius = Math.max(300, count * 80) * multiplier;
-        const centerX = baseRadius + 200;
-        const centerY = baseRadius + 200;
+        const dims = {};
+        let slot = 0;
+        tableNames.forEach(name => {
+            dims[name] = this.getTableDimensions(name, tablesData?.[name]);
+            slot = Math.max(slot, Math.hypot(dims[name].width, dims[name].height));
+        });
+        // Centres a full diagonal apart can never overlap, whatever the table sizes
+        slot += 40 * multiplier;
 
-        tableNames.forEach((tableName, index) => {
-            const angle = (index / count) * 2 * Math.PI - Math.PI / 2;
-            positions[tableName] = {
-                x: centerX + baseRadius * Math.cos(angle),
-                y: centerY + baseRadius * Math.sin(angle)
-            };
+        // Highest-degree tables first so hubs land on the innermost ring
+        const adjacency = this._buildAdjacency(tableNames, tablesData);
+        const byDegree = [...tableNames].sort(
+            (a, b) => adjacency[b].size - adjacency[a].size
+        );
+        const rings = this._partitionCircularRings(byDegree, slot);
+
+        const maxRadius = rings[rings.length - 1].radius;
+        const centerX = maxRadius + slot / 2 + 200;
+        const centerY = centerX;
+
+        rings.forEach(({ names, radius }) => {
+            const ordered = this._orderByConnectivity(names, adjacency);
+            ordered.forEach((tableName, index) => {
+                const angle = (index / ordered.length) * 2 * Math.PI - Math.PI / 2;
+                const { width, height } = dims[tableName];
+                positions[tableName] = {
+                    x: centerX + radius * Math.cos(angle) - width / 2,
+                    y: centerY + radius * Math.sin(angle) - height / 2,
+                };
+            });
         });
 
         return positions;
+    }
+
+    /**
+     * Undirected FK adjacency (table → Set of neighbours) for the given tables.
+     */
+    _buildAdjacency(tableNames, tablesData) {
+        const adjacency = {};
+        tableNames.forEach(name => { adjacency[name] = new Set(); });
+        this._extractFkEdges(tableNames, tablesData).forEach(({ from, to }) => {
+            adjacency[from].add(to);
+            adjacency[to].add(from);
+        });
+        return adjacency;
+    }
+
+    /**
+     * Split degree-sorted tables into concentric rings. A single ring is used up
+     * to CIRCULAR_MAX_SINGLE_RING tables; beyond that each ring is one slot
+     * further out and holds as many tables as fit on its circumference.
+     * @returns {Array} [{names, radius}] innermost first
+     */
+    _partitionCircularRings(sortedNames, slot) {
+        // Radius at which n slots fit end to end (chord between neighbours >= slot)
+        const radiusFor = n => (n < 2 ? 0 : slot / (2 * Math.sin(Math.PI / n)));
+        const MAX_SINGLE_RING = 24;
+        if (sortedNames.length <= MAX_SINGLE_RING) {
+            return [{ names: sortedNames, radius: radiusFor(sortedNames.length) }];
+        }
+
+        const rings = [];
+        let remaining = sortedNames;
+        let radius = radiusFor(8);
+        while (remaining.length > 0) {
+            const capacity = Math.floor(Math.PI / Math.asin(Math.min(1, slot / (2 * radius))));
+            rings.push({ names: remaining.slice(0, capacity), radius });
+            remaining = remaining.slice(capacity);
+            radius += slot;
+        }
+        return rings;
+    }
+
+    /**
+     * Order tables so FK-connected ones are adjacent (greedy nearest-neighbour):
+     * start at a least-connected linked table (an end of any chain), then repeatedly take the table with the
+     * most links to the previous one, falling back to links with any placed table.
+     */
+    _orderByConnectivity(names, adjacency) {
+        const remaining = new Set(names);
+        const placed = new Set();
+        const ordered = [];
+        let last = null;
+        while (remaining.size > 0) {
+            let best = null, bestScore = -1;
+            for (const candidate of remaining) {
+                const links = adjacency[candidate];
+                let score = last && links.has(last) ? 1000 : 0;
+                links.forEach(n => { if (placed.has(n)) score += 1; });
+                if (last === null) score = links.size ? 1000 - links.size : 0;
+                if (score > bestScore) { bestScore = score; best = candidate; }
+            }
+            ordered.push(best);
+            placed.add(best);
+            remaining.delete(best);
+            last = best;
+        }
+        return ordered;
     }
 
     /**
