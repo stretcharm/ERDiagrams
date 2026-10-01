@@ -595,6 +595,50 @@ describe('LayoutEngine', () => {
             expect(Math.abs(childCenter - parentCenter)).toBeLessThan(1);
         });
 
+        test('does not wrap layers whose real tables fit just because long edges add dummy nodes (#86)', () => {
+            engine.setLayoutType('hierarchical');
+            // Two chains (c1..c8, d1..d8) plus 7 sources that FK both chain heads
+            // and c8. The c8 edges span 8 layers, adding 7 dummy nodes to each
+            // middle layer, which used to push them past maxPerRow.
+            const tablesData = {};
+            ['c', 'd'].forEach(prefix => {
+                for (let i = 1; i <= 8; i++) {
+                    tablesData[`${prefix}${i}`] = {
+                        columns: i < 8 ? [{ name: 'next', foreign_key: { table: `${prefix}${i + 1}` } }] : []
+                    };
+                }
+            });
+            for (let i = 0; i < 7; i++) {
+                tablesData[`x${i}`] = {
+                    columns: [
+                        { name: 'a', foreign_key: { table: 'c1' } },
+                        { name: 'b', foreign_key: { table: 'd1' } },
+                        { name: 'c', foreign_key: { table: 'c8' } }
+                    ]
+                };
+            }
+            const names = Object.keys(tablesData);
+
+            const positions = engine.calculateHierarchicalLayout(names, tablesData);
+
+            // 9 layers (sources + 8 chain levels), each fits on one row
+            const rows = new Set(names.map(n => positions[n].y));
+            expect(rows.size).toBe(9);
+
+            // No overlapping tables
+            for (let i = 0; i < names.length; i++) {
+                for (let j = i + 1; j < names.length; j++) {
+                    const a = positions[names[i]];
+                    const b = positions[names[j]];
+                    const da = engine.getTableDimensions(names[i], tablesData[names[i]]);
+                    const db = engine.getTableDimensions(names[j], tablesData[names[j]]);
+                    const overlap = a.x < b.x + db.width && b.x < a.x + da.width
+                        && a.y < b.y + db.height && b.y < a.y + da.height;
+                    expect(overlap).toBe(false);
+                }
+            }
+        });
+
         test('aligns a hub above a wrapped fan-out layer instead of a stale packed position', () => {
             // 12 children forces the children layer to wrap into sub-rows
             // (maxPerRow is derived from sqrt(realCount)+2, well under 12).

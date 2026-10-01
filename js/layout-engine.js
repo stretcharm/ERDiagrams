@@ -624,7 +624,9 @@ export class LayoutEngine {
 
         const realCount = layers.flat().filter(n => !dummyNodes.has(n)).length;
         const maxPerRow = Math.max(4, Math.ceil(Math.sqrt(realCount)) + 2);
-        const wrapped = layers.map(layer => layer.length > maxPerRow);
+        // Only real tables decide wrapping; dummy nodes are zero-height pass-throughs
+        const realLayers = layers.map(layer => layer.filter(n => !dummyNodes.has(n)));
+        const wrapped = realLayers.map(layer => layer.length > maxPerRow);
 
         // Initial x-centres: pack each layer left-to-right. Wrapped layers are
         // packed into sub-rows immediately (their x doesn't depend on Y), so
@@ -640,9 +642,10 @@ export class LayoutEngine {
                 });
                 return;
             }
-            for (let i = 0; i < layer.length; i += maxPerRow) {
+            const real = realLayers[l];
+            for (let i = 0; i < real.length; i += maxPerRow) {
                 let cursor = 0;
-                layer.slice(i, i + maxPerRow).forEach(n => {
+                real.slice(i, i + maxPerRow).forEach(n => {
                     center.set(n, cursor + widthOf(n) / 2);
                     wrappedRowOf.set(n, i / maxPerRow);
                     cursor += widthOf(n) + gapX;
@@ -661,14 +664,27 @@ export class LayoutEngine {
             upNbrs.get(to)?.push(from);
         });
 
+        // Dummies in a wrapped layer take no sub-row slot: they sit at the mean
+        // x-centre of their neighbours so the long edge passes straight through.
+        const placeWrappedDummies = (l, nbrs) => {
+            layers[l].forEach(n => {
+                if (!dummyNodes.has(n)) return;
+                const list = nbrs.get(n);
+                if (list.length === 0) return;
+                center.set(n, list.reduce((sum, nb) => sum + center.get(nb), 0) / list.length);
+            });
+        };
+
         // Median-alignment sweeps (top-down then bottom-up); wrapped layers
         // keep their packed order and only serve as alignment anchors.
         for (let iter = 0; iter < 3; iter++) {
             for (let l = 1; l < layers.length; l++) {
-                if (!wrapped[l]) this._alignLayerToNeighbors(layers[l], center, widthOf, upNbrs, gapX);
+                if (wrapped[l]) placeWrappedDummies(l, upNbrs);
+                else this._alignLayerToNeighbors(layers[l], center, widthOf, upNbrs, gapX);
             }
             for (let l = layers.length - 2; l >= 0; l--) {
-                if (!wrapped[l]) this._alignLayerToNeighbors(layers[l], center, widthOf, downNbrs, gapX);
+                if (wrapped[l]) placeWrappedDummies(l, downNbrs);
+                else this._alignLayerToNeighbors(layers[l], center, widthOf, downNbrs, gapX);
             }
         }
 
@@ -686,7 +702,7 @@ export class LayoutEngine {
                 });
                 bandTop += Math.max(bandHeight, 40) + gapY;
             } else {
-                const rowCount = Math.ceil(layer.length / maxPerRow);
+                const rowCount = Math.ceil(realLayers[l].length / maxPerRow);
                 const rowHeights = new Array(rowCount).fill(0);
                 layer.forEach(n => {
                     if (dummyNodes.has(n)) return;
@@ -695,7 +711,7 @@ export class LayoutEngine {
                 });
                 const rowY = [bandTop];
                 for (let r = 1; r < rowCount; r++) {
-                    rowY[r] = rowY[r - 1] + Math.max(rowHeights[r - 1], 40) + gapX;
+                    rowY[r] = rowY[r - 1] + Math.max(rowHeights[r - 1], 40) + gapY;
                 }
                 layer.forEach(n => {
                     if (dummyNodes.has(n)) return;
