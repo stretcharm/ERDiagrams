@@ -54,7 +54,6 @@ class ERDiagramApp {
         // Focus/solo mode state
         this._focusedGroup = null;
         this._preFocusPositions = null;
-        this._yamlChangedWhileFocused = false;
 
         // Minimap state
         this._minimapCanvas = null;
@@ -530,6 +529,8 @@ class ERDiagramApp {
     restoreFromHistory(state) {
         if (!state.yamlData) return;
 
+        // History positions are already in state; don't overwrite them with the pre-focus map
+        this._dropFocusMode(false);
         const data = jsyaml.load(state.yamlData);
         this.yamlData = data;
         layoutEngine.setRenderSettings(state.settings);
@@ -655,10 +656,6 @@ class ERDiagramApp {
      */
     async loadYAMLText(yamlText, updateEditor = true, savedPositions = null) {
         try {
-            if (this._focusedGroup) {
-                this._yamlChangedWhileFocused = true;
-            }
-
             // Parse YAML
             const data = jsyaml.load(yamlText);
 
@@ -670,6 +667,9 @@ class ERDiagramApp {
                 this.setEditorStatus('error', validation.errors[0]);
                 return;
             }
+
+            // Leave focus mode (restoring the full layout) before replacing the model
+            this._dropFocusMode();
 
             // Store data
             this.yamlData = data;
@@ -862,6 +862,7 @@ class ERDiagramApp {
 
                 // Valid YAML — reload diagram without re-syncing back to editor
                 this.yamlData = data;
+                this._dropFocusMode();
                 stateManager.setState({ yamlData: yamlText }, yamlText, false);
                 this.elements.yamlInput.value = yamlText;
 
@@ -1419,6 +1420,8 @@ class ERDiagramApp {
     async relayoutFromData(fitAfter = false) {
         if (!this.yamlData) return;
 
+        this._dropFocusMode();
+
         const settings = stateManager.get('settings');
         layoutEngine.setRenderSettings(settings);
 
@@ -1466,7 +1469,9 @@ class ERDiagramApp {
     rerenderWithCurrentPositions() {
         if (!this.yamlData) return;
 
-        const livePositions = this.getCurrentTablePositions();
+        // Live DOM positions are the focused layout; use the restored full layout instead
+        const wasFocused = this._dropFocusMode();
+        const livePositions = wasFocused ? {} : this.getCurrentTablePositions();
         const fallback = stateManager.get('tablePositions') || {};
         const positions = Object.keys(livePositions).length > 0 ? livePositions : fallback;
 
@@ -2022,17 +2027,22 @@ class ERDiagramApp {
 
     enterFocusMode(groupKey) {
         if (!this.yamlData?.groups?.[groupKey]) return;
+        if (this._focusedGroup === groupKey) return;
 
-        // Save zoom/pan so we can restore on exit
-        const zoom = stateManager.get('zoom');
-        const pan = stateManager.get('pan') || { x: 0, y: 0 };
-        stateManager.setState({ focusedGroup: groupKey, preFocusTransform: { zoom, pan } }, undefined, false);
+        // Only capture the restore point when entering from the full diagram;
+        // switching groups keeps the original one
+        if (!this._focusedGroup) {
+            // Save zoom/pan so we can restore on exit
+            const zoom = stateManager.get('zoom');
+            const pan = stateManager.get('pan') || { x: 0, y: 0 };
+            stateManager.setState({ preFocusTransform: { zoom, pan } }, undefined, false);
+
+            // Stash the full pre-focus layout so exitFocusMode can restore manual
+            // arrangements instead of recalculating from scratch
+            this._preFocusPositions = stateManager.get('tablePositions');
+        }
+        stateManager.setState({ focusedGroup: groupKey }, undefined, false);
         this._focusedGroup = groupKey;
-
-        // Stash the full pre-focus layout so exitFocusMode can restore manual
-        // arrangements instead of recalculating from scratch
-        this._preFocusPositions = stateManager.get('tablePositions');
-        this._yamlChangedWhileFocused = false;
 
         // Layout only the focused group's tables
         const groupData = this.yamlData.groups[groupKey];
@@ -2056,6 +2066,7 @@ class ERDiagramApp {
 
     exitFocusMode() {
         const preFocus = stateManager.get('preFocusTransform');
+        const restorePositions = this._preFocusPositions;
         stateManager.setState({ focusedGroup: null, preFocusTransform: null }, undefined, false);
         this._focusedGroup = null;
         this.hideFocusBanner();
@@ -2063,9 +2074,9 @@ class ERDiagramApp {
         if (!this.yamlData) return;
 
         let positions;
-        if (!this._yamlChangedWhileFocused && this._preFocusPositions) {
+        if (restorePositions) {
             // Restore the manual arrangement instead of recalculating it away
-            positions = this._preFocusPositions;
+            positions = restorePositions;
         } else {
             const activeSettings = stateManager.get('settings');
             layoutEngine.setRenderSettings(activeSettings);
@@ -2084,6 +2095,26 @@ class ERDiagramApp {
         } else {
             afterLayout(() => this.fitToScreen(false, 0.25));
         }
+    }
+
+    /**
+     * Leave focus mode without re-rendering, for callers that render the full
+     * diagram themselves: restores the pre-focus layout and view, clears flags and banner.
+     * @param {boolean} [restorePositions=true] - Write the pre-focus positions back into state
+     * @returns {boolean} Whether focus mode was active
+     */
+    _dropFocusMode(restorePositions = true) {
+        if (!this._focusedGroup) return false;
+        const preFocus = stateManager.get('preFocusTransform');
+        if (restorePositions && this._preFocusPositions) {
+            stateManager.setState({ tablePositions: this._preFocusPositions }, undefined, false);
+        }
+        stateManager.setState({ focusedGroup: null, preFocusTransform: null }, undefined, false);
+        this._focusedGroup = null;
+        this._preFocusPositions = null;
+        this.hideFocusBanner();
+        if (preFocus) afterLayout(() => this.setViewTransform(preFocus.zoom, preFocus.pan));
+        return true;
     }
 
     showFocusBanner(groupName) {
@@ -2122,6 +2153,7 @@ class ERDiagramApp {
     // ──────────────────────────────────────────────
 
     toggleGroupCollapse(groupKey) {
+        this._dropFocusMode();
         const collapsed = stateManager.get('collapsedGroups') || {};
         const isNowCollapsed = !collapsed[groupKey];
         stateManager.setState({ collapsedGroups: { ...collapsed, [groupKey]: isNowCollapsed } }, undefined, false);
