@@ -443,3 +443,109 @@ export async function copyToClipboard(text) {
         return success;
     }
 }
+
+/**
+ * Set or remove one key of a table's `view:` block by editing the YAML text
+ * in place, so comments and formatting elsewhere are untouched.
+ * Returns null when the text has a shape it can't safely patch (flow-style
+ * table or view, missing table); callers should fall back to a full re-dump.
+ * @param {string} text - YAML source
+ * @param {string} tableName - Table key under `tables:`
+ * @param {string} key - View key (e.g. detail_mode)
+ * @param {string|number|null} value - New value, or null to remove the key
+ * @returns {string|null} Patched YAML, or null if it can't be patched
+ */
+export function patchTableViewYaml(text, tableName, key, value) {
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    const lines = text.split(/\r?\n/);
+    const indentOf = (line) => line.match(/^ */)[0].length;
+    const isContent = (line) => line.trim() !== '' && !line.trim().startsWith('#');
+    const keyMatch = (line, name) => {
+        const m = line.match(/^\s*(?:"([^"]*)"|'([^']*)'|([^\s:#'"][^:#]*?))\s*:(?:\s+(.*))?$/);
+        if (!m || (m[1] ?? m[2] ?? m[3]) !== name) return null;
+        const rest = (m[4] || '').replace(/^#.*$/, '').trim();
+        return { rest };
+    };
+    // End (exclusive) of the block opened at `start`: next content line with indent <= parentIndent
+    const blockEnd = (start, parentIndent, from = start + 1) => {
+        let last = start;
+        for (let i = from; i < lines.length; i++) {
+            if (!isContent(lines[i])) continue;
+            if (indentOf(lines[i]) <= parentIndent) break;
+            last = i;
+        }
+        return last + 1;
+    };
+    const childIndent = (start, end) => {
+        for (let i = start + 1; i < end; i++) {
+            if (isContent(lines[i])) return indentOf(lines[i]);
+        }
+        return -1;
+    };
+
+    const tablesIdx = lines.findIndex(l => /^tables\s*:\s*(#.*)?$/.test(l));
+    if (tablesIdx < 0) return null;
+    const tablesEnd = blockEnd(tablesIdx, 0);
+    const tableIndent = childIndent(tablesIdx, tablesEnd);
+    if (tableIndent < 0) return null;
+
+    let tableIdx = -1;
+    for (let i = tablesIdx + 1; i < tablesEnd; i++) {
+        if (isContent(lines[i]) && indentOf(lines[i]) === tableIndent && keyMatch(lines[i], tableName)) {
+            tableIdx = i;
+            break;
+        }
+    }
+    if (tableIdx < 0 || keyMatch(lines[tableIdx], tableName).rest !== '') return null;
+
+    const tableEnd = blockEnd(tableIdx, tableIndent);
+    const propIndent = childIndent(tableIdx, tableEnd);
+    if (propIndent < 0) return null;
+    const pad = ' '.repeat(propIndent);
+    const step = '  ';
+
+    let viewIdx = -1;
+    for (let i = tableIdx + 1; i < tableEnd; i++) {
+        if (isContent(lines[i]) && indentOf(lines[i]) === propIndent && keyMatch(lines[i], 'view')) {
+            viewIdx = i;
+            break;
+        }
+    }
+
+    if (viewIdx < 0) {
+        if (value === null) return lines.join(eol);
+        // Insert after the table's last content line so trailing comments stay with the next table
+        lines.splice(blockEnd(tableIdx, tableIndent), 0, `${pad}view:`, `${pad}${step}${key}: ${value}`);
+        return lines.join(eol);
+    }
+    if (keyMatch(lines[viewIdx], 'view').rest !== '') return null;
+
+    const viewEnd = blockEnd(viewIdx, propIndent);
+    const viewIndent = childIndent(viewIdx, viewEnd);
+    const vpad = viewIndent < 0 ? pad + step : ' '.repeat(viewIndent);
+    let keyIdx = -1;
+    for (let i = viewIdx + 1; i < viewEnd; i++) {
+        if (isContent(lines[i]) && indentOf(lines[i]) === viewIndent && keyMatch(lines[i], key)) {
+            keyIdx = i;
+            break;
+        }
+    }
+
+    if (keyIdx >= 0) {
+        if (value === null) {
+            lines.splice(keyIdx, 1);
+        } else {
+            const comment = lines[keyIdx].match(/\s+#.*$/);
+            lines[keyIdx] = `${vpad}${key}: ${value}${comment ? comment[0] : ''}`;
+        }
+    } else if (value !== null) {
+        lines.splice(blockEnd(viewIdx, propIndent), 0, `${vpad}${key}: ${value}`);
+    }
+
+    // Drop an emptied view: block
+    const newViewEnd = blockEnd(viewIdx, propIndent);
+    if (childIndent(viewIdx, newViewEnd) < 0) {
+        lines.splice(viewIdx, newViewEnd - viewIdx);
+    }
+    return lines.join(eol);
+}
