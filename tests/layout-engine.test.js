@@ -146,6 +146,40 @@ describe('LayoutEngine', () => {
             )).toBe(false);
         });
 
+        test('resolves ~500 clustered tables with no remaining overlaps', () => {
+            const positions = {};
+            const tablesData = {};
+            let seed = 42;
+            const rand = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+            for (let i = 0; i < 500; i++) {
+                positions[`t${i}`] = { x: 100 + rand() * 9000, y: 100 + rand() * 9000 };
+                tablesData[`t${i}`] = { columns: [] };
+            }
+
+            const resolved = engine.resolveCollisions(positions, tablesData);
+
+            const names = Object.keys(resolved);
+            let overlaps = 0;
+            for (let i = 0; i < names.length; i++) {
+                for (let j = i + 1; j < names.length; j++) {
+                    if (engine.checkCollision(
+                        resolved[names[i]], engine.getTableDimensions(names[i], tablesData[names[i]]),
+                        resolved[names[j]], engine.getTableDimensions(names[j], tablesData[names[j]])
+                    )) overlaps++;
+                }
+            }
+            expect(overlaps).toBe(0);
+        });
+
+        test('maxPasses caps the number of separation passes', () => {
+            const positions = { a: { x: 100, y: 100 }, b: { x: 100, y: 100 } };
+            const tablesData = { a: { columns: [] }, b: { columns: [] } };
+
+            engine.resolveCollisions(positions, tablesData, { maxPasses: 0 });
+
+            expect(positions.a).toEqual({ x: 100, y: 100 });
+        });
+
         test('leaves already-separated tables untouched', () => {
             const positions = {
                 a: { x: 0, y: 0 },
