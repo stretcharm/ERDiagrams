@@ -220,6 +220,7 @@ export class DiagramRenderer {
         this.virtualizationActive = CONFIG.PERFORMANCE.VIRTUAL_RENDERING ||
             tableCount > CONFIG.PERFORMANCE.VIRTUAL_RENDERING_THRESHOLD;
         const viewportRect = this.virtualizationActive ? settings.viewportRect : null;
+        if (viewportRect) this._lastViewportRect = viewportRect;
 
         const collapsedGroups = settings.collapsedGroups || {};
 
@@ -1102,8 +1103,10 @@ export class DiagramRenderer {
             const fromTable = this.tables.get(rel.from);
             const toTable = this.tables.get(rel.to);
 
-            // Both endpoints must be mounted — an unmounted (virtualized off-screen) table has no rect to anchor to
-            if (!fromTable?.element || !toTable?.element) return;
+            // Skip only when both endpoints are off-screen (virtualized); a single unmounted
+            // end is anchored from its stored position and dimensions instead
+            if (!fromTable || !toTable) return;
+            if (!fromTable.element && !toTable.element) return;
 
             // Skip edges between tables in the same collapsed group
             const fromGroup = this._collapsedTableToGroup[rel.from];
@@ -1115,7 +1118,9 @@ export class DiagramRenderer {
                     fromTable.element,
                     toTable.element,
                     rel,
-                    lineStyle
+                    lineStyle,
+                    fromTable.element ? null : this.getTableRect(rel.from),
+                    toTable.element ? null : this.getTableRect(rel.to)
                 );
 
                 this.svgLayer.appendChild(path);
@@ -1152,15 +1157,17 @@ export class DiagramRenderer {
      * @param {HTMLElement} toEl - Target table element
      * @param {Object} relationship - Relationship data
      * @param {string} lineStyle - Line style
+     * @param {Object|null} [fromRectOverride] - Rect to use when fromEl is unmounted (null)
+     * @param {Object|null} [toRectOverride] - Rect to use when toEl is unmounted (null)
      * @returns {SVGElement} Path element
      */
-    createConnectionPath(fromEl, toEl, relationship, lineStyle) {
-        // Find the specific field elements
-        const fromField = this.findFieldElement(fromEl, relationship.fromField);
-        const toField = this.findFieldElement(toEl, relationship.toField);
+    createConnectionPath(fromEl, toEl, relationship, lineStyle, fromRectOverride = null, toRectOverride = null) {
+        // Find the specific field elements (an unmounted end anchors at table centre-height)
+        const fromField = fromEl ? this.findFieldElement(fromEl, relationship.fromField) : null;
+        const toField = toEl ? this.findFieldElement(toEl, relationship.toField) : null;
 
-        const fromRect = this.getElementCanvasRect(fromEl);
-        const toRect = this.getElementCanvasRect(toEl);
+        const fromRect = fromEl ? this.getElementCanvasRect(fromEl) : fromRectOverride;
+        const toRect = toEl ? this.getElementCanvasRect(toEl) : toRectOverride;
 
         // Calculate connection points at field level
         const points = fromEl === toEl
