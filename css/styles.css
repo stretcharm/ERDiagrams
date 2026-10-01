@@ -457,10 +457,15 @@ input:focus {
     flex: 1;
     overflow: hidden;
     cursor: grab;
+    touch-action: none;
 }
 
 .viewport.panning {
     cursor: grabbing;
+}
+
+.viewport.panning .diagram-canvas {
+    transition: none;
 }
 
 .viewport.pan-ready {
