@@ -108,7 +108,8 @@ export class StateManager {
      */
     setState(updates, value = undefined, saveHistory = true) {
         // Handle dot-notation path
-        if (typeof updates === 'string') {
+        const isPath = typeof updates === 'string';
+        if (isPath) {
             const path = updates;
             updates = {};
             const parts = path.split('.');
@@ -122,6 +123,14 @@ export class StateManager {
 
         // Deep merge updates into state
         this.state = this.deepMerge(this.state, updates);
+
+        // Map-like keys passed as a whole object are replaced, not merged, so removed entries
+        // don't linger (dot-path updates still merge a single entry)
+        if (!isPath) {
+            for (const key of ['tablePositions', 'collapsedGroups']) {
+                if (updates[key] instanceof Object) this.state[key] = { ...updates[key] };
+            }
+        }
 
         // Record an undo step for edits that matter (YAML text, table positions)
         if (saveHistory && ('yamlData' in updates || 'tablePositions' in updates)) {

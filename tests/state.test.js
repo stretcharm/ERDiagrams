@@ -156,3 +156,41 @@ describe('StateManager saveState failure', () => {
         expect(sm.lastSaveTime).not.toBeNull();
     });
 });
+
+describe('StateManager map replacement', () => {
+    let sm;
+
+    beforeEach(() => {
+        localStorage.clear();
+        sm = new StateManager();
+        sm.autoSaveEnabled = false;
+    });
+
+    test('setting tablePositions drops tables no longer present', () => {
+        sm.setState({ tablePositions: { a: { x: 1, y: 1 }, b: { x: 2, y: 2 } } });
+        sm.setState({ tablePositions: { c: { x: 3, y: 3 } } });
+
+        expect(Object.keys(sm.get('tablePositions'))).toEqual(['c']);
+    });
+
+    test('setting collapsedGroups replaces the map', () => {
+        sm.setState({ collapsedGroups: { g1: true, g2: true } });
+        sm.setState({ collapsedGroups: { g2: false } });
+
+        expect(sm.get('collapsedGroups')).toEqual({ g2: false });
+    });
+
+    test('dot-path update still merges a single table', () => {
+        sm.setState({ tablePositions: { a: { x: 1, y: 1 }, b: { x: 2, y: 2 } } });
+        sm.setState('tablePositions.a', { x: 9, y: 9 });
+
+        expect(sm.get('tablePositions')).toEqual({ a: { x: 9, y: 9 }, b: { x: 2, y: 2 } });
+    });
+
+    test('other nested state such as settings still deep-merges', () => {
+        const before = sm.get('settings');
+        sm.setState({ settings: { theme: 'dark' } });
+
+        expect(sm.get('settings')).toEqual({ ...before, theme: 'dark' });
+    });
+});
