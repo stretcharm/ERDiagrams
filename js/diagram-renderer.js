@@ -1,8 +1,8 @@
 // Diagram Renderer for ER Diagram Viewer
 
 import { CONFIG } from './config.js?v=20260705-1';
-import { createSVGElement, escapeHtml, rectanglesOverlap } from './utils.js?v=20260705-2';
-import { layoutEngine } from './layout-engine.js?v=20261001-9';
+import { createSVGElement, escapeHtml, rectanglesOverlap } from './utils.js?v=20261001-11';
+import { layoutEngine } from './layout-engine.js?v=20261001-11';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));

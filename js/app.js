@@ -9,12 +9,12 @@ import {
     loadFromStorage,
     prefersDarkMode,
     copyToClipboard
-} from './utils.js?v=20260705-2';
-import { stateManager } from './state.js?v=20261001-9';
-import { layoutEngine } from './layout-engine.js?v=20261001-9';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-9';
-import { exportManager } from './export.js?v=20261001-10';
-import { sqlParser } from './sql-parser.js?v=20261001-9';
+} from './utils.js?v=20261001-11';
+import { stateManager } from './state.js?v=20261001-11';
+import { layoutEngine } from './layout-engine.js?v=20261001-11';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-11';
+import { exportManager } from './export.js?v=20261001-11';
+import { sqlParser } from './sql-parser.js?v=20261001-11';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -179,7 +179,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-9', { type: 'module' });
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-11', { type: 'module' });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;

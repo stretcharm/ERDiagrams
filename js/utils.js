@@ -34,10 +34,14 @@ export function deepClone(obj) {
     }
     if (obj instanceof Object) {
         const clonedObj = {};
-        for (const key in obj) {
-            if (obj.hasOwnProperty(key)) {
-                clonedObj[key] = deepClone(obj[key]);
-            }
+        for (const key of Object.keys(obj)) {
+            // defineProperty keeps an own "__proto__" key as data instead of setting the prototype
+            Object.defineProperty(clonedObj, key, {
+                value: deepClone(obj[key]),
+                writable: true,
+                enumerable: true,
+                configurable: true,
+            });
         }
         return clonedObj;
     }
