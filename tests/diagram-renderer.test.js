@@ -631,6 +631,52 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('virtualized edges with one unmounted endpoint (#79)', () => {
+        const mkEl = (left, top, name) => {
+            const el = document.createElement('div');
+            el.setAttribute('data-table-name', name);
+            const dims = { offsetLeft: left, offsetTop: top, offsetWidth: 200, offsetHeight: 100 };
+            Object.entries(dims).forEach(([k, v]) =>
+                Object.defineProperty(el, k, { value: v, configurable: true }));
+            return el;
+        };
+
+        beforeEach(() => {
+            renderer.svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            renderer.relationships = [
+                { from: 'orders', to: 'customers', fromField: 'customer_id', toField: 'id', cardinality: 'many-to-one' }
+            ];
+        });
+
+        test('draws the connector when only one end is mounted', () => {
+            renderer.tables.set('orders', { element: mkEl(0, 0, 'orders') });
+            renderer.tables.set('customers', {
+                element: null,
+                position: { x: 1500, y: 0 },
+                dimensions: { width: 200, height: 100 }
+            });
+
+            renderer.renderRelationships('straight', false);
+
+            const paths = renderer.svgLayer.querySelectorAll('path.connection-line');
+            expect(paths).toHaveLength(1);
+            const d = paths[0].getAttribute('d');
+            expect(d).not.toContain('NaN');
+            // docks on the unmounted table's left edge, at its vertical centre
+            expect(d.trim().endsWith('1500 50')).toBe(true);
+        });
+
+        test('still skips the edge when both ends are unmounted', () => {
+            const unmounted = x => ({ element: null, position: { x, y: 0 }, dimensions: { width: 200, height: 100 } });
+            renderer.tables.set('orders', unmounted(0));
+            renderer.tables.set('customers', unmounted(1500));
+
+            renderer.renderRelationships('straight', false);
+
+            expect(renderer.svgLayer.querySelectorAll('path.connection-line')).toHaveLength(0);
+        });
+    });
+
     describe('self-referencing relationships', () => {
         test('renders a loop path outside the table edge for a self-referencing FK', () => {
             const el = document.createElement('div');

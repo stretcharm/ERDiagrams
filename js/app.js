@@ -15,8 +15,8 @@ import {
 } from './utils.js?v=20261001-16';
 import { stateManager } from './state.js?v=20261001-16';
 import { layoutEngine } from './layout-engine.js?v=20261001-16';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-21';
-import { exportManager } from './export.js?v=20261001-21';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-22';
+import { exportManager } from './export.js?v=20261001-22';
 import { sqlParser } from './sql-parser.js?v=20261001-16';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
@@ -373,10 +373,7 @@ class ERDiagramApp {
 
         // Window resize
         window.addEventListener('resize', debounce(() => {
-            diagramRenderer.renderRelationships(
-                stateManager.get('settings.lineStyle'),
-                stateManager.get('settings.showCardinality')
-            );
+            this.refreshViewport();
         }, CONFIG.PERFORMANCE.DEBOUNCE_DELAY));
 
         // Close modals on escape
@@ -907,7 +904,7 @@ class ERDiagramApp {
         }
 
         // Redraw relationships after layout shift
-        afterLayout(() => this.redrawRelationships());
+        afterLayout(() => this.refreshViewport());
     }
 
     /**
@@ -1028,8 +1025,8 @@ class ERDiagramApp {
                 if (handle) handle.classList.remove('dragging');
                 document.body.style.cursor = '';
                 document.body.style.userSelect = '';
-                // Redraw relationships after resize
-                afterLayout(() => this.redrawRelationships());
+                // Refresh visible set and relationships after resize
+                afterLayout(() => this.refreshViewport());
             }
         });
     }
@@ -1227,6 +1224,18 @@ class ERDiagramApp {
     redrawRelationships(options = {}) {
         const settings = stateManager.get('settings');
         diagramRenderer.renderRelationships(settings.lineStyle, settings.showCardinality, options);
+    }
+
+    /**
+     * Re-sync virtualization, relationships and minimap after the viewport
+     * size changes without a pan/zoom (window resize, editor panel toggle/resize).
+     */
+    refreshViewport() {
+        const zoom = stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM;
+        const pan = this.currentTransform || stateManager.get('pan') || { x: 0, y: 0 };
+        this.applyCanvasTransform(zoom, pan);
+        this.redrawRelationships();
+        this.updateMinimap();
     }
 
     /**
