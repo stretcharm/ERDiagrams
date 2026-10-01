@@ -543,7 +543,7 @@ export class DiagramRenderer {
 
         // Register member tables → collapsed node so renderRelationships routes correctly
         memberTables.forEach(tableName => {
-            this.tables.set(tableName, { element: node, data: {}, position: pos });
+            this.tables.set(tableName, { element: node, data: {}, position: pos, collapsedGroup: groupKey });
         });
     }
 
@@ -845,7 +845,8 @@ export class DiagramRenderer {
     measureAndCacheTableDimensions(tablesData) {
         let changed = false;
         this.tables.forEach((entry, tableName) => {
-            if (!entry.element) return;
+            // Members of a collapsed group share the pill element; its size is not theirs
+            if (!entry.element || entry.collapsedGroup) return;
             const measured = {
                 width: entry.element.offsetWidth,
                 height: entry.element.offsetHeight
@@ -868,7 +869,8 @@ export class DiagramRenderer {
     applyTablePositions(positions) {
         Object.keys(positions).forEach(tableName => {
             const entry = this.tables.get(tableName);
-            if (!entry) return;
+            // The shared pill must not be dragged to each member's position in turn
+            if (!entry || entry.collapsedGroup) return;
             entry.position = positions[tableName];
             if (entry.element) {
                 entry.element.style.left = `${positions[tableName].x}px`;
