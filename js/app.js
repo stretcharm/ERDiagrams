@@ -486,7 +486,8 @@ class ERDiagramApp {
         }
 
         // Apply theme
-        this.changeTheme(savedSettings.theme);
+        this.elements.themeSelect.value = savedSettings.theme;
+        this.changeTheme(savedSettings.theme, true);
 
         // Apply other settings
         this.elements.lineStyleSelect.value = savedSettings.lineStyle;
@@ -732,7 +733,7 @@ class ERDiagramApp {
                 showToast('Invalid YAML: ' + validation.errors[0], 'error');
                 console.error('Validation errors:', validation.errors);
                 this.setEditorStatus('error', validation.errors[0]);
-                return;
+                return false;
             }
 
             // Leave focus mode (restoring the full layout) before replacing the model
@@ -759,7 +760,7 @@ class ERDiagramApp {
             const positions = restoring
                 ? restored
                 : await this._calculatePositionsAsync(tableNames, data.tables, data.groups);
-            if (!positions) return; // superseded by a newer request
+            if (!positions) return false; // superseded by a newer request
 
             // Store positions
             stateManager.setState({ tablePositions: positions });
@@ -796,10 +797,12 @@ class ERDiagramApp {
                 afterLayout(() => this.fitToScreen(false, 0.25));
             }
 
+            return true;
         } catch (error) {
             console.error('Error loading YAML:', error);
             showToast('Error parsing YAML: ' + error.message, 'error');
             this.setEditorStatus('error', error.message);
+            return false;
         }
     }
 
@@ -825,12 +828,13 @@ class ERDiagramApp {
 
     /**
      * Import SQL DDL → parse → convert to YAML → render diagram
+     * @returns {Promise<boolean>} Whether the diagram was loaded
      */
-    importSQL() {
+    async importSQL() {
         const sqlText = this.elements.sqlInput.value.trim();
         if (!sqlText) {
             showToast('Please enter SQL DDL', 'warning');
-            return;
+            return false;
         }
 
         // Parse SQL
@@ -848,7 +852,7 @@ class ERDiagramApp {
         const tableCount = Object.keys(result.tables).length;
         if (tableCount === 0) {
             showToast('No tables found in SQL. Check that your SQL contains CREATE TABLE statements.', 'error');
-            return;
+            return false;
         }
 
         // Convert to YAML text
@@ -856,7 +860,7 @@ class ERDiagramApp {
 
         // Load into the app
         this.elements.yamlInput.value = yamlText;
-        this.loadYAMLText(yamlText);
+        if (!(await this.loadYAMLText(yamlText))) return false;
 
         // Close the SQL modal
         this.hideSQLModal();
@@ -869,6 +873,7 @@ class ERDiagramApp {
         const relCount = Object.values(result.tables).reduce((sum, t) =>
             sum + t.columns.filter(c => c.foreign_key).length, 0);
         showToast(`Imported ${tableCount} tables and ${relCount} relationships from ${result.dialect} SQL`, 'success');
+        return true;
     }
 
     // ──────────────────────────────────────────────
@@ -1034,8 +1039,10 @@ class ERDiagramApp {
     setupFileDragDrop() {
         let dragCounter = 0;
         const overlay = this.elements.dropOverlay;
+        const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
 
         document.addEventListener('dragenter', (e) => {
+            if (!hasFiles(e)) return;
             e.preventDefault();
             dragCounter++;
             if (dragCounter === 1) {
@@ -1044,6 +1051,7 @@ class ERDiagramApp {
         });
 
         document.addEventListener('dragleave', (e) => {
+            if (!hasFiles(e)) return;
             e.preventDefault();
             dragCounter--;
             if (dragCounter === 0) {
@@ -1052,10 +1060,11 @@ class ERDiagramApp {
         });
 
         document.addEventListener('dragover', (e) => {
-            e.preventDefault();
+            if (hasFiles(e)) e.preventDefault();
         });
 
         document.addEventListener('drop', (e) => {
+            if (!hasFiles(e)) return;
             e.preventDefault();
             dragCounter = 0;
             overlay.style.display = 'none';
@@ -1066,20 +1075,22 @@ class ERDiagramApp {
             const file = files[0];
             const reader = new FileReader();
 
-            reader.onload = (evt) => {
+            reader.onload = async (evt) => {
                 const content = evt.target.result;
                 const ext = file.name.split('.').pop().toLowerCase();
 
                 if (ext === 'sql') {
                     // Import as SQL
                     this.elements.sqlInput.value = content;
-                    this.importSQL();
-                    showToast(`Imported SQL from ${file.name}`, 'success');
+                    if (await this.importSQL()) {
+                        showToast(`Imported SQL from ${file.name}`, 'success');
+                    }
                 } else if (ext === 'yml' || ext === 'yaml') {
                     // Load as YAML
                     this.elements.yamlInput.value = content;
-                    this.loadYAMLText(content);
-                    showToast(`Loaded YAML from ${file.name}`, 'success');
+                    if (await this.loadYAMLText(content)) {
+                        showToast(`Loaded YAML from ${file.name}`, 'success');
+                    }
                 } else {
                     // Try to detect content type
                     const trimmed = content.trim();
@@ -1569,9 +1580,10 @@ class ERDiagramApp {
     /**
      * Change theme
      */
-    changeTheme(theme) {
+    changeTheme(theme, silent = false) {
         document.body.setAttribute('data-theme', theme);
         stateManager.setState({ settings: { theme } });
+        if (silent) return;
         showToast(`Theme changed to ${theme}`, 'info', 2000);
     }
 
