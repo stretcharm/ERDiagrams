@@ -208,19 +208,21 @@ export class SQLParser {
             }
 
             // Table-level UNIQUE
-            if (/^(CONSTRAINT\s+\S+\s+)?UNIQUE/i.test(trimmed)) {
+            if (/^(CONSTRAINT\s+\S+\s+)?UNIQUE(\s+(KEY|INDEX)(\s+[^\s(]+)?)?\s*\(/i.test(trimmed)) {
                 const uniqCols = this.extractColumnList(trimmed);
                 tableUniqueConstraints.push(...uniqCols);
                 continue;
             }
 
             // Table-level CHECK
-            if (/^(CONSTRAINT\s+\S+\s+)?CHECK/i.test(trimmed)) {
+            if (/^(CONSTRAINT\s+\S+\s+)?CHECK\s*\(/i.test(trimmed)) {
                 continue; // skip CHECK constraints for now
             }
 
-            // Table-level KEY/INDEX (MySQL): not a column definition
-            if (/^(CONSTRAINT\s+\S+\s+)?(KEY|INDEX|FULLTEXT(\s+KEY|\s+INDEX)?|SPATIAL(\s+KEY|\s+INDEX)?)\b/i.test(trimmed)) {
+            // Table-level KEY/INDEX (MySQL): not a column definition. Requires an optional
+            // index name then a column list starting with an identifier, so a column named
+            // `key` (e.g. `key VARCHAR(100)`) is not mistaken for one.
+            if (/^(CONSTRAINT\s+\S+\s+)?(KEY|INDEX|FULLTEXT(\s+KEY|\s+INDEX)?|SPATIAL(\s+KEY|\s+INDEX)?)\s+(\S+\s*)?\(\s*[A-Za-z_`"[]/i.test(trimmed)) {
                 continue;
             }
 
@@ -325,9 +327,9 @@ export class SQLParser {
             };
 
             // ON DELETE / ON UPDATE
-            const onDelete = def.match(/\bON\s+DELETE\s+(\w+(?:\s+\w+)?)/i);
+            const onDelete = def.match(/\bON\s+DELETE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i);
             if (onDelete) column.foreign_key.on_delete = onDelete[1].toUpperCase();
-            const onUpdate = def.match(/\bON\s+UPDATE\s+(\w+(?:\s+\w+)?)/i);
+            const onUpdate = def.match(/\bON\s+UPDATE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i);
             if (onUpdate) column.foreign_key.on_update = onUpdate[1].toUpperCase();
         }
 
@@ -410,8 +412,8 @@ export class SQLParser {
             if (refTable.includes('.')) refTable = refTable.split('.').pop();
             const refColumn = this.unquote(fkMatch[3]);
 
-            const onDelete = stmt.match(/\bON\s+DELETE\s+(\w+(?:\s+\w+)?)/i);
-            const onUpdate = stmt.match(/\bON\s+UPDATE\s+(\w+(?:\s+\w+)?)/i);
+            const onDelete = stmt.match(/\bON\s+DELETE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i);
+            const onUpdate = stmt.match(/\bON\s+UPDATE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i);
 
             this.pendingForeignKeys.push({
                 tableName,
@@ -529,8 +531,8 @@ export class SQLParser {
         if (refTable.includes('.')) refTable = refTable.split('.').pop();
         const refColumn = this.unquote(match[3]);
 
-        const onDelete = def.match(/\bON\s+DELETE\s+(\w+(?:\s+\w+)?)/i);
-        const onUpdate = def.match(/\bON\s+UPDATE\s+(\w+(?:\s+\w+)?)/i);
+        const onDelete = def.match(/\bON\s+DELETE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i);
+        const onUpdate = def.match(/\bON\s+UPDATE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i);
 
         this.pendingForeignKeys.push({
             tableName,
