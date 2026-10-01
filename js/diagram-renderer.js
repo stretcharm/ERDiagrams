@@ -1,8 +1,8 @@
 // Diagram Renderer for ER Diagram Viewer
 
-import { CONFIG } from './config.js?v=20260705-1';
-import { createSVGElement, escapeHtml, rectanglesOverlap } from './utils.js?v=20261001-16';
-import { layoutEngine } from './layout-engine.js?v=20261001-16';
+import { CONFIG } from './config.js?v=20261001-23';
+import { createSVGElement, escapeHtml, rectanglesOverlap, pickTextColor } from './utils.js?v=20261001-23';
+import { layoutEngine } from './layout-engine.js?v=20261001-23';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -2558,21 +2558,12 @@ export class DiagramRenderer {
      * @returns {string} Readable text color
      */
     getContrastingTextColor(color) {
-        if (!color) {
-            return '#ffffff';
+        let resolved = color;
+        const varMatch = /^var\(\s*(--[\w-]+)/.exec((color || '').trim());
+        if (varMatch && typeof document !== 'undefined') {
+            resolved = getComputedStyle(document.documentElement).getPropertyValue(varMatch[1]);
         }
-
-        const hex = color.trim().replace('#', '');
-        if (!/^[0-9a-fA-F]{6}$/.test(hex)) {
-            return '#ffffff';
-        }
-
-        const r = Number.parseInt(hex.slice(0, 2), 16);
-        const g = Number.parseInt(hex.slice(2, 4), 16);
-        const b = Number.parseInt(hex.slice(4, 6), 16);
-        const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-
-        return luminance > 0.58 ? '#0d1f2d' : '#f8fbff';
+        return pickTextColor(resolved);
     }
 }
 

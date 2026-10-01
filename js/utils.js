@@ -566,3 +566,112 @@ export function patchTableViewYaml(text, tableName, key, value) {
     }
     return lines.join(eol);
 }
+
+const HEX_COLOR = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const RGB_COLOR = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/i;
+
+/**
+ * Parse a CSS colour into {r, g, b, a}. Handles #rgb, #rgba, #rrggbb, #rrggbbaa
+ * and rgb()/rgba(); anything else (named colours, hsl(), ...) is normalised via
+ * a canvas fillStyle round-trip when a canvas is available.
+ * @param {string} color - CSS colour string
+ * @returns {{r: number, g: number, b: number, a: number}|null} null if unparseable
+ */
+export function parseColor(color, allowCanvas = true) {
+    if (typeof color !== 'string') return null;
+    const value = color.trim();
+
+    if (HEX_COLOR.test(value)) {
+        let hex = value.slice(1);
+        if (hex.length <= 4) hex = hex.replace(/./g, '$&$&');
+        const alpha = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
+        return {
+            r: parseInt(hex.slice(0, 2), 16),
+            g: parseInt(hex.slice(2, 4), 16),
+            b: parseInt(hex.slice(4, 6), 16),
+            a: alpha
+        };
+    }
+
+    const rgb = RGB_COLOR.exec(value);
+    if (rgb) {
+        const alpha = rgb[4] === undefined
+            ? 1
+            : rgb[4].endsWith('%') ? parseFloat(rgb[4]) / 100 : parseFloat(rgb[4]);
+        return {
+            r: Math.min(255, Math.round(parseFloat(rgb[1]))),
+            g: Math.min(255, Math.round(parseFloat(rgb[2]))),
+            b: Math.min(255, Math.round(parseFloat(rgb[3]))),
+            a: Math.min(1, alpha)
+        };
+    }
+
+    if (!allowCanvas || !value || typeof document === 'undefined') return null;
+    try {
+        const ctx = document.createElement('canvas').getContext('2d');
+        if (!ctx) return null;
+        // An invalid colour leaves fillStyle unchanged, so probe with two different seeds.
+        ctx.fillStyle = '#000000';
+        ctx.fillStyle = value;
+        const first = ctx.fillStyle;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = value;
+        if (first !== ctx.fillStyle) return null;
+        return parseColor(first, false);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * WCAG relative luminance of an {r, g, b} colour.
+ * @param {{r: number, g: number, b: number}} rgb
+ * @returns {number}
+ */
+export function relativeLuminance({ r, g, b }) {
+    const [lr, lg, lb] = [r, g, b].map(channel => {
+        const v = channel / 255;
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+}
+
+/**
+ * WCAG contrast ratio between two parsed colours (1 to 21).
+ * @param {{r: number, g: number, b: number}} a
+ * @param {{r: number, g: number, b: number}} b
+ * @returns {number}
+ */
+export function contrastRatio(a, b) {
+    const la = relativeLuminance(a);
+    const lb = relativeLuminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/**
+ * Pick whichever of the dark/light text colours has the higher contrast ratio
+ * against the background. Falls back to the light colour if the background
+ * cannot be parsed.
+ * @param {string} background - CSS colour string
+ * @param {string} [dark] - Dark text candidate (#rrggbb)
+ * @param {string} [light] - Light text candidate (#rrggbb)
+ * @returns {string} The chosen text colour
+ */
+export function pickTextColor(background, dark = '#0d1f2d', light = '#f8fbff') {
+    const bg = parseColor(background);
+    if (!bg) return light;
+    return contrastRatio(bg, parseColor(dark)) > contrastRatio(bg, parseColor(light))
+        ? dark
+        : light;
+}
+
+/**
+ * Return a colour as rgba() with the given alpha; unparseable input is returned unchanged.
+ * @param {string} color - CSS colour string
+ * @param {number} alpha - 0..1
+ * @returns {string}
+ */
+export function withAlpha(color, alpha) {
+    const c = parseColor(color);
+    return c ? `rgba(${c.r}, ${c.g}, ${c.b}, ${alpha})` : color;
+}

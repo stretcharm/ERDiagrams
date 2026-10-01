@@ -1,6 +1,6 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, THEMES, DEFAULT_SETTINGS } from './config.js?v=20260705-1';
+import { CONFIG, SAMPLE_DATA, THEMES, DEFAULT_SETTINGS } from './config.js?v=20261001-23';
 import {
     showToast,
     validateYAML,
@@ -11,13 +11,14 @@ import {
     copyToClipboard,
     patchTableViewYaml,
     clamp,
-    zoomAnchoredPan
-} from './utils.js?v=20261001-16';
-import { stateManager } from './state.js?v=20261001-16';
-import { layoutEngine } from './layout-engine.js?v=20261001-16';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-22';
-import { exportManager } from './export.js?v=20261001-22';
-import { sqlParser } from './sql-parser.js?v=20261001-16';
+    zoomAnchoredPan,
+    withAlpha
+} from './utils.js?v=20261001-23';
+import { stateManager } from './state.js?v=20261001-23';
+import { layoutEngine } from './layout-engine.js?v=20261001-23';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-23';
+import { exportManager } from './export.js?v=20261001-23';
+import { sqlParser } from './sql-parser.js?v=20261001-23';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -185,7 +186,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-16', { type: 'module' });
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-23', { type: 'module' });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;
@@ -1411,8 +1412,8 @@ class ERDiagramApp {
                 });
                 if (!Number.isFinite(gMinX)) return;
                 const color = gData.color || '#4a9eff';
-                ctx.fillStyle = color + '28';
-                ctx.strokeStyle = color + '99';
+                ctx.fillStyle = withAlpha(color, 0.16);
+                ctx.strokeStyle = withAlpha(color, 0.6);
                 ctx.lineWidth = 0.5;
                 ctx.fillRect(
                     offsetX + (gMinX - minX - 20) * scale,

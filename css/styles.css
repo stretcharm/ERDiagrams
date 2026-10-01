@@ -17,6 +17,7 @@
     --text-secondary: #cccccc;
     --border-color: #555555;
     --accent-color: #4a9eff;
+    --accent-contrast: #0d1f2d;
     --pk-color: #ffd700;
     --fk-color: #ff6b6b;
     --connection-color: #4a9eff;
@@ -37,6 +38,7 @@
     --text-secondary: #666666;
     --border-color: #cccccc;
     --accent-color: #2196f3;
+    --accent-contrast: #0d1f2d;
     --pk-color: #ff9800;
     --fk-color: #e91e63;
     --connection-color: #2196f3;
@@ -52,6 +54,7 @@
     --text-secondary: #c8e6c9;
     --border-color: #558b55;
     --accent-color: #4caf50;
+    --accent-contrast: #0d1f2d;
     --pk-color: #ffeb3b;
     --fk-color: #ff7043;
     --connection-color: #66bb6a;
@@ -67,6 +70,7 @@
     --text-secondary: #b2ebf2;
     --border-color: #455a64;
     --accent-color: #00bcd4;
+    --accent-contrast: #0d1f2d;
     --pk-color: #ffc107;
     --fk-color: #ff5722;
     --connection-color: #26c6da;
@@ -82,6 +86,7 @@
     --text-secondary: #ffe0b2;
     --border-color: #8d6e63;
     --accent-color: #ff9800;
+    --accent-contrast: #0d1f2d;
     --pk-color: #ffeb3b;
     --fk-color: #f44336;
     --connection-color: #ffab40;
@@ -570,7 +575,7 @@ input:focus {
 
 .table-header {
     background: var(--accent-color);
-    color: white;
+    color: var(--accent-contrast);
     padding: 0.45rem 0.6rem;
     font-weight: bold;
     border-radius: 0.375rem 0.375rem 0 0;
@@ -589,7 +594,7 @@ input:focus {
 .table-header-description {
     font-size: 0.78em;
     font-weight: normal;
-    opacity: 0.85;
+    opacity: 0.95;
     padding-top: 0.2rem;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -614,8 +619,8 @@ input:focus {
 
 .table-control-btn {
     background: rgba(255, 255, 255, 0.2);
-    border: 1px solid rgba(255, 255, 255, 0.35);
-    color: #fff;
+    border: 1px solid var(--accent-contrast);
+    color: var(--accent-contrast);
     border-radius: 0.25rem;
     font-size: 0.82rem;
     font-weight: 700;
