@@ -12,12 +12,15 @@ import {
 } from './utils.js?v=20261001-11';
 import { stateManager } from './state.js?v=20261001-11';
 import { layoutEngine } from './layout-engine.js?v=20261001-11';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-11';
-import { exportManager } from './export.js?v=20261001-11';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-13';
+import { exportManager } from './export.js?v=20261001-13';
 import { sqlParser } from './sql-parser.js?v=20261001-11';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
+
+// Elements that can take focus inside a modal
+const MODAL_FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -34,6 +37,7 @@ class ERDiagramApp {
         this._dragRenderScheduled = false;
         this.isPanning = false;
         this.spaceKeyDown = false;
+        this.modalStack = [];
         this.panStart = { x: 0, y: 0 };
         this.currentTransform = { x: 0, y: 0 };
 
@@ -373,13 +377,30 @@ class ERDiagramApp {
         // Close modals on escape
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
-                this.hideYamlModal();
-                this.hideSampleModal();
-                this.hideSQLModal();
-                this.hideSettingsModal();
+                // Close only the top-most open modal; otherwise dismiss menu/help
+                if (this.modalStack.length) {
+                    this.closeModal(this.modalStack[this.modalStack.length - 1].modal);
+                    return;
+                }
+                const menuWasOpen = this.elements.actionsMenu?.classList.contains('show');
                 this.hideActionsMenu();
+                if (menuWasOpen) this.elements.menuBtn.focus();
                 this.elements.keyboardHelp.classList.remove('show');
+            } else if (e.key === 'Tab' && this.modalStack.length) {
+                this.trapModalFocus(e);
             }
+        });
+
+        // YAML format reference modal (opened from keyboard help)
+        this.elements.yamlFormatModal = document.getElementById('yamlFormatModal');
+        document.getElementById('openYamlFormatBtn').addEventListener('click', () => {
+            this.elements.keyboardHelp.classList.remove('show');
+            this.openModal(this.elements.yamlFormatModal);
+        });
+
+        // Modal close (x) buttons
+        document.querySelectorAll('.modal .close-btn').forEach((btn) => {
+            btn.addEventListener('click', () => this.closeModal(btn.closest('.modal')));
         });
 
         // Close modal on background click
@@ -545,11 +566,62 @@ class ERDiagramApp {
     }
 
     /**
+     * Open a modal: remember the trigger, focus the first control, track for Escape/Tab trap.
+     */
+    openModal(modal) {
+        if (!modal || modal.classList.contains('show')) return;
+        this.modalStack.push({ modal, trigger: document.activeElement });
+        modal.classList.add('show');
+        modal.style.display = 'flex';
+        const target = modal.querySelector(MODAL_FOCUSABLE) || modal.querySelector('.modal-content');
+        if (target) {
+            if (!target.matches(MODAL_FOCUSABLE)) target.tabIndex = -1;
+            target.focus();
+        }
+    }
+
+    /**
+     * Close a modal and return focus to the element that opened it.
+     */
+    closeModal(modal) {
+        if (!modal) return;
+        const index = this.modalStack.findIndex((entry) => entry.modal === modal);
+        modal.classList.remove('show');
+        modal.style.display = 'none';
+        if (index === -1) return;
+        const [{ trigger }] = this.modalStack.splice(index, 1);
+        if (trigger && trigger.isConnected && typeof trigger.focus === 'function') trigger.focus();
+    }
+
+    /**
+     * Keep Tab / Shift+Tab inside the top-most open modal.
+     */
+    trapModalFocus(e) {
+        const { modal } = this.modalStack[this.modalStack.length - 1];
+        const items = [...modal.querySelectorAll(MODAL_FOCUSABLE)].filter((el) => el.offsetParent !== null);
+        if (!items.length) {
+            e.preventDefault();
+            return;
+        }
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (!modal.contains(document.activeElement)) {
+            e.preventDefault();
+            first.focus();
+        } else if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+        }
+    }
+
+    /**
      * Show YAML input modal
      */
     showYamlModal() {
-        this.elements.yamlModal.classList.add('show');
-        this.elements.yamlModal.style.display = 'flex';
+        this.openModal(this.elements.yamlModal);
         this.elements.yamlInput.focus();
     }
 
@@ -557,8 +629,7 @@ class ERDiagramApp {
      * Hide YAML input modal
      */
     hideYamlModal() {
-        this.elements.yamlModal.classList.remove('show');
-        this.elements.yamlModal.style.display = 'none';
+        this.closeModal(this.elements.yamlModal);
     }
 
     /**
@@ -566,16 +637,14 @@ class ERDiagramApp {
      */
     showSampleModal() {
         this.elements.sampleYamlDisplay.textContent = SAMPLE_DATA;
-        this.elements.sampleModal.classList.add('show');
-        this.elements.sampleModal.style.display = 'flex';
+        this.openModal(this.elements.sampleModal);
     }
 
     /**
      * Hide sample modal
      */
     hideSampleModal() {
-        this.elements.sampleModal.classList.remove('show');
-        this.elements.sampleModal.style.display = 'none';
+        this.closeModal(this.elements.sampleModal);
     }
 
     /**
@@ -583,8 +652,7 @@ class ERDiagramApp {
      */
     showSettingsModal() {
         if (!this.elements.settingsModal) return;
-        this.elements.settingsModal.classList.add('show');
-        this.elements.settingsModal.style.display = 'flex';
+        this.openModal(this.elements.settingsModal);
     }
 
     /**
@@ -592,8 +660,7 @@ class ERDiagramApp {
      */
     hideSettingsModal() {
         if (!this.elements.settingsModal) return;
-        this.elements.settingsModal.classList.remove('show');
-        this.elements.settingsModal.style.display = 'none';
+        this.closeModal(this.elements.settingsModal);
     }
 
     /**
@@ -744,8 +811,7 @@ class ERDiagramApp {
      * Show SQL import modal
      */
     showSQLModal() {
-        this.elements.sqlModal.classList.add('show');
-        this.elements.sqlModal.style.display = 'flex';
+        this.openModal(this.elements.sqlModal);
         this.elements.sqlInput.focus();
         this.elements.sqlParseErrors.style.display = 'none';
     }
@@ -754,8 +820,7 @@ class ERDiagramApp {
      * Hide SQL import modal
      */
     hideSQLModal() {
-        this.elements.sqlModal.classList.remove('show');
-        this.elements.sqlModal.style.display = 'none';
+        this.closeModal(this.elements.sqlModal);
     }
 
     /**
