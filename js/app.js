@@ -10,7 +10,7 @@ import {
     prefersDarkMode,
     copyToClipboard
 } from './utils.js?v=20260705-1';
-import { stateManager } from './state.js?v=20260620-2';
+import { stateManager } from './state.js?v=20260715-1';
 import { layoutEngine } from './layout-engine.js?v=20260702-3';
 import { diagramRenderer } from './diagram-renderer.js?v=20260705-1';
 import { exportManager } from './export.js?v=20260705-2';
@@ -494,9 +494,33 @@ class ERDiagramApp {
             zoomDisplay.textContent = Math.round(state.zoom * 100) + '%';
         }
 
+        if (updates.action === 'undo' || updates.action === 'redo') {
+            this.restoreFromHistory(state);
+        }
+
         // Auto-save if enabled
         if (state.settings.autoSave && updates.action !== 'undo' && updates.action !== 'redo') {
             stateManager.scheduleAutoSave();
+        }
+    }
+
+    /**
+     * Re-render the diagram and sync the YAML editor after an undo/redo
+     * @param {Object} state - Restored state
+     */
+    restoreFromHistory(state) {
+        if (!state.yamlData) return;
+
+        const data = jsyaml.load(state.yamlData);
+        this.yamlData = data;
+        layoutEngine.setRenderSettings(state.settings);
+        this.renderDiagram(data, state.tablePositions);
+
+        this.elements.yamlInput.value = state.yamlData;
+        if (this.editorOpen) {
+            this.editorSyncPaused = true;
+            this.elements.editorTextarea.value = state.yamlData;
+            this.editorSyncPaused = false;
         }
     }
 
@@ -628,7 +652,8 @@ class ERDiagramApp {
 
             // Store data
             this.yamlData = data;
-            stateManager.setState({ yamlData: yamlText }, yamlText);
+            // History is recorded by the tablePositions update below, so one load is one undo step
+            stateManager.setState({ yamlData: yamlText }, yamlText, false);
 
             this.applyYAMLSettingsOverrides(data);
 
@@ -804,7 +829,7 @@ class ERDiagramApp {
 
                 // Valid YAML — reload diagram without re-syncing back to editor
                 this.yamlData = data;
-                stateManager.setState({ yamlData: yamlText }, yamlText);
+                stateManager.setState({ yamlData: yamlText }, yamlText, false);
                 this.elements.yamlInput.value = yamlText;
 
                 this.applyYAMLSettingsOverrides(data);
@@ -1153,7 +1178,7 @@ class ERDiagramApp {
         if (!moved) return;
 
         diagramRenderer.applyTablePositions(corrected);
-        stateManager.setState({ tablePositions: corrected });
+        stateManager.setState({ tablePositions: corrected }, undefined, false);
         this.makeDraggable();
         afterLayout(() => {
             if (data.groups) {
@@ -1877,6 +1902,20 @@ class ERDiagramApp {
             e.preventDefault();
             this.copyYamlToClipboard();
             return;
+        }
+
+        // Ctrl+Z: undo, Ctrl+Y / Ctrl+Shift+Z: redo (keydown only, so it fires once)
+        if ((e.ctrlKey || e.metaKey) && e.type === 'keydown') {
+            const key = e.key.toLowerCase();
+            if (key === 'z' || key === 'y') {
+                e.preventDefault();
+                if (key === 'y' || e.shiftKey) {
+                    stateManager.redo();
+                } else {
+                    stateManager.undo();
+                }
+                return;
+            }
         }
 
         switch(e.key) {
