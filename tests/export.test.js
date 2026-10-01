@@ -10,6 +10,8 @@ jest.mock('../js/diagram-renderer.js', () => ({
 }));
 
 import { ExportManager } from '../js/export.js';
+import { diagramRenderer } from '../js/diagram-renderer.js';
+import { downloadFile } from '../js/utils.js';
 import { SQLParser } from '../js/sql-parser.js';
 
 describe('ExportManager.generateSQL', () => {
@@ -257,5 +259,52 @@ describe('share links', () => {
 
     test('returns null when there is no data', async () => {
         expect(await exportManager.loadFromShareableURL()).toBeNull();
+    });
+});
+
+describe('exportAsSVG', () => {
+    const ns = 'http://www.w3.org/2000/svg';
+    let exported;
+
+    beforeEach(() => {
+        document.documentElement.style.setProperty('--group-border', '#4a9eff');
+        document.body.innerHTML = `
+            <div id="canvas">
+                <div class="table-group" id="g1" style="border-color: var(--group-border)"></div>
+            </div>
+            <svg id="svg"></svg>`;
+        const svg = document.getElementById('svg');
+        svg.innerHTML = `
+            <defs>
+                <marker id="one"><line x1="0" y1="0" x2="0" y2="10"/><line x1="5" y1="0" x2="5" y2="10"/></marker>
+                <marker id="arrow"><path d="M0,0 L7,2.5 L0,5 z"/></marker>
+            </defs>
+            <path d="M10,10 L100,100" marker-start="url(#one)" marker-end="url(#arrow)"/>`;
+        diagramRenderer.getElementCanvasRect = () => ({ x: 10, y: 10, width: 100, height: 50 });
+        downloadFile.mockClear();
+        const em = new ExportManager();
+        em.init(document.getElementById('canvas'), svg);
+        console.warn(em.exportAsSVG(), downloadFile.mock.calls[0] && downloadFile.mock.calls[0][0], require("../js/utils.js").showToast.mock.calls);
+        // HTML parser: jsdom serialises a duplicate xmlns that the XML parser rejects
+        const holder = document.createElement('div');
+        holder.innerHTML = downloadFile.mock.calls[0][0].replace(/^<\?xml[^>]*>/, '');
+        exported = holder.querySelector('svg');
+    });
+
+    test('markers stay in <defs>; no marker glyphs at the top level', () => {
+        const root = exported;
+        expect(root.querySelectorAll('defs > marker')).toHaveLength(2);
+        const topLevel = Array.from(root.children).map(el => el.tagName.toLowerCase());
+        expect(topLevel).not.toContain('line');
+        const connector = root.querySelector(':scope > path');
+        expect(connector.getAttribute('marker-start')).toBe('url(#one)');
+        expect(connector.getAttribute('marker-end')).toBe('url(#arrow)');
+    });
+
+    test('group without explicit colour gets a concrete stroke', () => {
+        const rect = exported.querySelector('g rect');
+        const stroke = rect.getAttribute('stroke');
+        expect(stroke).toBeTruthy();
+        expect(stroke).not.toContain('var(');
     });
 });

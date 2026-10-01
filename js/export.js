@@ -137,7 +137,7 @@ export class ExportManager {
             // Reuse existing connector paths verbatim (already canvas-local)
             containerSVG.appendChild(svgClone.querySelector('defs').cloneNode(true));
             svgClone
-                .querySelectorAll('path, line, text')
+                .querySelectorAll(':scope > path, :scope > line, :scope > text')
                 .forEach(el => containerSVG.appendChild(el.cloneNode(true)));
 
             tableGroups.forEach(group =>
@@ -174,6 +174,7 @@ export class ExportManager {
             bgHeader: get('--bg-header') || get('--bg-table'),
             bgPrimary: get('--bg-primary'),
             borderColor: get('--border-color'),
+            groupBorder: get('--group-border') || get('--border-color'),
             textPrimary: get('--text-primary'),
             textSecondary: get('--text-secondary'),
             connectionColor: get('--connection-color'),
@@ -189,6 +190,7 @@ export class ExportManager {
             'var(--text-primary)': colors.textPrimary,
             'var(--border-color)': colors.borderColor,
             'var(--bg-primary)': colors.bgPrimary,
+            'var(--group-border)': colors.groupBorder,
         };
         svgEl.querySelectorAll('*').forEach(el => {
             ['fill', 'stroke'].forEach(attr => {
@@ -323,7 +325,10 @@ export class ExportManager {
         bg.setAttribute('width', w);
         bg.setAttribute('height', h);
         bg.setAttribute('fill', colors.bgTable + '18');
-        bg.setAttribute('stroke', group.style.borderColor || colors.borderColor);
+        // Computed style resolves var(--group-border) for groups without an explicit colour
+        const computedBorder = getComputedStyle(group).borderColor;
+        const border = computedBorder && !computedBorder.includes('var(') ? computedBorder : '';
+        bg.setAttribute('stroke', border || colors.groupBorder);
         bg.setAttribute('stroke-width', '2');
         bg.setAttribute('stroke-dasharray', '6,4');
         bg.setAttribute('rx', '12');

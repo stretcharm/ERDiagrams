@@ -13,7 +13,7 @@ import {
 import { stateManager } from './state.js?v=20261001-9';
 import { layoutEngine } from './layout-engine.js?v=20261001-9';
 import { diagramRenderer } from './diagram-renderer.js?v=20261001-9';
-import { exportManager } from './export.js?v=20261001-9';
+import { exportManager } from './export.js?v=20261001-10';
 import { sqlParser } from './sql-parser.js?v=20261001-9';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
