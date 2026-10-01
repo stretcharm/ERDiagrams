@@ -10,7 +10,7 @@ import {
     prefersDarkMode,
     copyToClipboard
 } from './utils.js?v=20260705-1';
-import { stateManager } from './state.js?v=20260716-1';
+import { stateManager } from './state.js?v=20261001-7';
 import { layoutEngine } from './layout-engine.js?v=20260702-3';
 import { diagramRenderer } from './diagram-renderer.js?v=20260705-1';
 import { exportManager } from './export.js?v=20261001-3';
@@ -2044,7 +2044,8 @@ class ERDiagramApp {
         layoutEngine.setRenderSettings(activeSettings);
 
         const positions = layoutEngine.calculatePositions(groupTableKeys, focusedTablesData, null);
-        stateManager.setState({ tablePositions: positions }, undefined, false);
+        // Keep the full map in state so autosave doesn't persist only the focused subset
+        stateManager.setState({ tablePositions: { ...this._preFocusPositions, ...positions } }, undefined, false);
 
         diagramRenderer.render(this.yamlData, positions, { ...activeSettings, focusedGroup: groupKey });
         this.makeDraggable();
@@ -2123,7 +2124,7 @@ class ERDiagramApp {
     toggleGroupCollapse(groupKey) {
         const collapsed = stateManager.get('collapsedGroups') || {};
         const isNowCollapsed = !collapsed[groupKey];
-        stateManager.setState({ collapsedGroups: { [groupKey]: isNowCollapsed } }, undefined, false);
+        stateManager.setState({ collapsedGroups: { ...collapsed, [groupKey]: isNowCollapsed } }, undefined, false);
 
         const positions = stateManager.get('tablePositions') || {};
         this.renderDiagram(this.yamlData, positions);
