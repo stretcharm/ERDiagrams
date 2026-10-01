@@ -108,7 +108,7 @@ Imports use version query strings for cache-busting without a build step:
 ```javascript
 import { CONFIG } from './config.js?v=20260523-4';
 ```
-When modifying a module, bump the version string in **all** files that import it, including `index.html` script tags.
+When modifying a module, bump the version string in **all** files that import it, including `new Worker(...)` URLs and `index.html` script tags. Because the importer's content then changes, cascade the bump up the import chain: if `utils.js` changes, bump every module that imports `utils.js`, then bump `app.js` (and `index.html`) if they import those modules.
 
 ### State Flow
 1. User action (drag, YAML load, layout change) → `app.js` handler
@@ -156,7 +156,7 @@ There is no Webpack, Vite, or Rollup. Editing a `.js` file and refreshing the br
 
 ## Common Pitfalls
 
-- **Don't forget the version string** when editing a module — stale browser cache will silently use the old file
+- **Don't forget the version string** when editing a module — stale browser cache will silently use the old file; remember to bump `new Worker(...)` URLs and cascade the bump up the import chain
 - **`state.js` is the only place** that should write to localStorage — don't call `localStorage` directly elsewhere
 - **SVG vs DOM**: tables are DOM elements; connections/arrows are SVG paths in an overlay — they use different coordinate systems
 - **Collision detection runs after layout** — if you change position logic, verify collision resolution still fires
