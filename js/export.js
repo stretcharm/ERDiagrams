@@ -3,6 +3,25 @@
 import { showToast, downloadFile } from './utils.js?v=20260705-1';
 import { diagramRenderer } from './diagram-renderer.js?v=20260705-1';
 
+// Run bytes through a Compression/DecompressionStream and collect the output
+async function pipeThrough(bytes, stream) {
+    const writer = stream.writable.getWriter();
+    writer.write(bytes);
+    writer.close();
+    const chunks = [];
+    const reader = stream.readable.getReader();
+    for (let r = await reader.read(); !r.done; r = await reader.read()) {
+        chunks.push(r.value);
+    }
+    const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+    let offset = 0;
+    chunks.forEach((c) => {
+        out.set(c, offset);
+        offset += c.length;
+    });
+    return out;
+}
+
 /**
  * Export Manager class for handling various export formats
  */
@@ -710,15 +729,20 @@ export class ExportManager {
     }
 
     /**
-     * Export shareable URL with embedded data
+     * Export shareable URL with embedded data. The data is deflate-compressed,
+     * base64url-encoded and placed in the URL fragment so it is never sent to servers.
      * @param {string} yamlText - YAML text
-     * @returns {string} Shareable URL
+     * @returns {Promise<string|null>} Shareable URL
      */
-    generateShareableURL(yamlText) {
+    async generateShareableURL(yamlText) {
         try {
-            const compressed = btoa(encodeURIComponent(yamlText));
+            const bytes = await pipeThrough(new TextEncoder().encode(yamlText), new CompressionStream('deflate-raw'));
+            let binary = '';
+            bytes.forEach((b) => (binary += String.fromCharCode(b)));
+            const encoded = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
             const url = new URL(window.location.href);
-            url.searchParams.set('data', compressed);
+            url.search = '';
+            url.hash = 'data=' + encoded;
             return url.toString();
         } catch (error) {
             console.error('Error generating shareable URL:', error);
@@ -728,14 +752,21 @@ export class ExportManager {
 
     /**
      * Load data from shareable URL
-     * @returns {string|null} YAML text or null
+     * Reads the #data= fragment, falling back to the legacy ?data= query parameter.
+     * @returns {Promise<string|null>} YAML text or null
      */
-    loadFromShareableURL() {
+    async loadFromShareableURL() {
         try {
-            const params = new URLSearchParams(window.location.search);
-            const compressed = params.get('data');
-            if (compressed) {
-                return decodeURIComponent(atob(compressed));
+            const fragment = new URLSearchParams(window.location.hash.slice(1)).get('data');
+            if (fragment) {
+                const binary = atob(fragment.replace(/-/g, '+').replace(/_/g, '/'));
+                const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+                const inflated = await pipeThrough(bytes, new DecompressionStream('deflate-raw'));
+                return new TextDecoder().decode(inflated);
+            }
+            const legacy = new URLSearchParams(window.location.search).get('data');
+            if (legacy) {
+                return decodeURIComponent(atob(legacy));
             }
             return null;
         } catch (error) {

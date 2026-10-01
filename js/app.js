@@ -13,8 +13,11 @@ import {
 import { stateManager } from './state.js?v=20260716-1';
 import { layoutEngine } from './layout-engine.js?v=20260702-3';
 import { diagramRenderer } from './diagram-renderer.js?v=20260705-1';
-import { exportManager } from './export.js?v=20261001-2';
+import { exportManager } from './export.js?v=20261001-3';
 import { sqlParser } from './sql-parser.js?v=20261001-4';
+
+// Share links longer than this may be rejected by some browsers, servers or chat apps
+const MAX_SHARE_URL_LENGTH = 8192;
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -69,7 +72,7 @@ class ERDiagramApp {
     /**
      * Initialize the application
      */
-    init() {
+    async init() {
         console.warn('Initializing ER Diagram Viewer...');
 
         // Initialize DOM references
@@ -85,7 +88,7 @@ class ERDiagramApp {
         this.applySavedSettings();
 
         // Check for URL data
-        this.checkURLData();
+        await this.checkURLData();
 
         // Restore the saved diagram, or load sample data when nothing is saved
         if (!this.yamlData) {
@@ -242,6 +245,11 @@ class ERDiagramApp {
         document.getElementById('exportSVGBtn').addEventListener('click', () => this.exportAsSVG());
         document.getElementById('exportSQLBtn').addEventListener('click', () => this.exportAsSQL());
         document.getElementById('copyShareLinkBtn').addEventListener('click', () => this.copyShareLink());
+        window.addEventListener('hashchange', () => {
+            if (window.location.hash.includes('data=')) {
+                this.checkURLData();
+            }
+        });
 
         // Settings modal
         const settingsBtn = document.getElementById('settingsBtn');
@@ -481,8 +489,8 @@ class ERDiagramApp {
     /**
      * Check for data in URL parameters
      */
-    checkURLData() {
-        const urlData = exportManager.loadFromShareableURL();
+    async checkURLData() {
+        const urlData = await exportManager.loadFromShareableURL();
         if (urlData) {
             this.elements.yamlInput.value = urlData;
             this.loadFromYaml();
@@ -2135,21 +2143,22 @@ class ERDiagramApp {
         exportManager.exportAsSQL(this.yamlData, 'postgresql', 'schema.sql');
     }
 
-    copyShareLink() {
-        const yaml = this.elements.yamlInput.value.trim();
+    async copyShareLink() {
+        const yaml = stateManager.get('yamlData');
         if (!yaml) {
             showToast('No diagram to share', 'warning');
             return;
         }
-        const url = exportManager.generateShareableURL(yaml);
+        const url = await exportManager.generateShareableURL(yaml);
         if (!url) {
             showToast('Failed to generate share link', 'error');
             return;
         }
-        navigator.clipboard.writeText(url).then(
-            () => showToast('Share link copied to clipboard', 'success'),
-            () => showToast('Copy failed — share link: ' + url, 'warning', 5000),
-        );
+        const ok = await copyToClipboard(url);
+        showToast(ok ? 'Share link copied to clipboard' : 'Failed to copy share link', ok ? 'success' : 'error');
+        if (url.length > MAX_SHARE_URL_LENGTH) {
+            showToast('Share link is very long (' + Math.round(url.length / 1024) + ' KB) and may not work in all browsers or apps', 'warning', 5000);
+        }
     }
 
     // ──────────────────────────────────────────────
