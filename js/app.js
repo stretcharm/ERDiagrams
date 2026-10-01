@@ -9,13 +9,15 @@ import {
     loadFromStorage,
     prefersDarkMode,
     copyToClipboard,
-    patchTableViewYaml
-} from './utils.js?v=20261001-15';
-import { stateManager } from './state.js?v=20261001-15';
-import { layoutEngine } from './layout-engine.js?v=20261001-15';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-15';
-import { exportManager } from './export.js?v=20261001-15';
-import { sqlParser } from './sql-parser.js?v=20261001-15';
+    patchTableViewYaml,
+    clamp,
+    zoomAnchoredPan
+} from './utils.js?v=20261001-16';
+import { stateManager } from './state.js?v=20261001-16';
+import { layoutEngine } from './layout-engine.js?v=20261001-16';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-16';
+import { exportManager } from './export.js?v=20261001-16';
+import { sqlParser } from './sql-parser.js?v=20261001-16';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -183,7 +185,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-15', { type: 'module' });
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-16', { type: 'module' });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;
@@ -362,10 +364,12 @@ class ERDiagramApp {
         document.addEventListener('keydown', (e) => this.handleKeyboard(e));
         document.addEventListener('keyup', (e) => this.handleKeyboard(e));
 
-        // Mouse events for panning
-        this.elements.viewport.addEventListener('mousedown', (e) => this.startPan(e));
-        document.addEventListener('mousemove', (e) => this.handlePan(e));
-        document.addEventListener('mouseup', () => this.endPan());
+        // Pointer events for panning (mouse, touch, pen)
+        this.elements.viewport.addEventListener('pointerdown', (e) => this.startPan(e));
+        document.addEventListener('pointermove', (e) => this.handlePan(e));
+        document.addEventListener('pointerup', () => this.endPan());
+        document.addEventListener('pointercancel', () => this.endPan());
+        this.elements.viewport.addEventListener('wheel', (e) => this.handleWheel(e), { passive: false });
 
         // Window resize
         window.addEventListener('resize', debounce(() => {
@@ -1821,8 +1825,7 @@ class ERDiagramApp {
      */
     zoomIn() {
         const currentZoom = stateManager.get('zoom');
-        const newZoom = Math.min(currentZoom + CONFIG.CANVAS.ZOOM_STEP, CONFIG.CANVAS.MAX_ZOOM);
-        this.setZoom(newZoom);
+        this.setZoom(currentZoom + CONFIG.CANVAS.ZOOM_STEP);
     }
 
     /**
@@ -1830,8 +1833,7 @@ class ERDiagramApp {
      */
     zoomOut() {
         const currentZoom = stateManager.get('zoom');
-        const newZoom = Math.max(currentZoom - CONFIG.CANVAS.ZOOM_STEP, CONFIG.CANVAS.MIN_ZOOM);
-        this.setZoom(newZoom);
+        this.setZoom(currentZoom - CONFIG.CANVAS.ZOOM_STEP);
     }
 
     /**
@@ -1842,11 +1844,34 @@ class ERDiagramApp {
     }
 
     /**
-     * Set zoom level
+     * Set zoom level (clamped), keeping a screen point fixed.
+     * @param {number} zoom - Target zoom
+     * @param {{x: number, y: number}} [anchor] - Point relative to the viewport; defaults to its centre
      */
-    setZoom(zoom) {
-        const pan = stateManager.get('pan') || { x: 0, y: 0 };
-        this.setViewTransform(zoom, pan);
+    setZoom(zoom, anchor) {
+        const current = stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM;
+        const pan = this.currentTransform || stateManager.get('pan') || { x: 0, y: 0 };
+        const newZoom = clamp(zoom, CONFIG.CANVAS.MIN_ZOOM, CONFIG.CANVAS.MAX_ZOOM);
+        const point = anchor || {
+            x: this.elements.viewport.clientWidth / 2,
+            y: this.elements.viewport.clientHeight / 2
+        };
+        this.setViewTransform(newZoom, zoomAnchoredPan(current, pan, newZoom, point));
+    }
+
+    /**
+     * Wheel / trackpad-pinch (ctrl+wheel) zoom anchored at the cursor.
+     */
+    handleWheel(e) {
+        e.preventDefault();
+        const unit = e.deltaMode === 1 ? 16 : 1;
+        const sensitivity = e.ctrlKey ? 0.01 : 0.002;
+        const rect = this.elements.viewport.getBoundingClientRect();
+        const zoom = stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM;
+        this.setZoom(zoom * Math.exp(-e.deltaY * unit * sensitivity), {
+            x: e.clientX - rect.left,
+            y: e.clientY - rect.top
+        });
     }
 
     /**
@@ -2004,7 +2029,9 @@ class ERDiagramApp {
         }
 
         this.isPanning = true;
+        this.elements.viewport.setPointerCapture?.(e.pointerId);
         this.panStart = { x: e.clientX, y: e.clientY };
+        this.panOrigin = { ...this.currentTransform };
         this.elements.viewport.classList.add('panning');
     }
 
@@ -2015,16 +2042,18 @@ class ERDiagramApp {
         if (!this.isPanning || this.isDragging) return;
 
         const zoom = stateManager.get('zoom');
-        const deltaX = e.clientX - this.panStart.x;
-        const deltaY = e.clientY - this.panStart.y;
-
-        this.currentTransform.x += deltaX;
-        this.currentTransform.y += deltaY;
+        this.currentTransform = {
+            x: this.panOrigin.x + e.clientX - this.panStart.x,
+            y: this.panOrigin.y + e.clientY - this.panStart.y
+        };
 
         this.applyCanvasTransform(zoom, this.currentTransform);
-        this.updateMinimap();
-
-        this.panStart = { x: e.clientX, y: e.clientY };
+        if (!this._panMinimapFrame) {
+            this._panMinimapFrame = requestAnimationFrame(() => {
+                this._panMinimapFrame = 0;
+                this.updateMinimap();
+            });
+        }
     }
 
     /**

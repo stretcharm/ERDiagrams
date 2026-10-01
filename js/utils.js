@@ -251,6 +251,23 @@ export function clamp(value, min, max) {
 }
 
 /**
+ * Pan that keeps the screen point `anchor` fixed while zooming from zoom to newZoom.
+ * pan' = p - (p - pan) * newZoom / zoom
+ * @param {number} zoom - Current zoom
+ * @param {{x: number, y: number}} pan - Current pan in screen pixels
+ * @param {number} newZoom - Target zoom
+ * @param {{x: number, y: number}} anchor - Screen point relative to the viewport
+ * @returns {{x: number, y: number}} New pan
+ */
+export function zoomAnchoredPan(zoom, pan, newZoom, anchor) {
+    const ratio = newZoom / zoom;
+    return {
+        x: anchor.x - (anchor.x - pan.x) * ratio,
+        y: anchor.y - (anchor.y - pan.y) * ratio
+    };
+}
+
+/**
  * Save data to localStorage
  * @param {string} key - Storage key
  * @param {*} data - Data to save

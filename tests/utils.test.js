@@ -9,7 +9,8 @@ import {
     distance,
     clamp,
     escapeHtml,
-    patchTableViewYaml
+    patchTableViewYaml,
+    zoomAnchoredPan
 } from '../js/utils.js';
 
 describe('Utility Functions', () => {
@@ -517,5 +518,20 @@ describe('patchTableViewYaml', () => {
         expect(patchTableViewYaml(src, 'missing', 'detail_mode', 'simple')).toBeNull();
         expect(patchTableViewYaml('tables:\n  t: {columns: []}\n', 't', 'detail_mode', 'simple')).toBeNull();
         expect(patchTableViewYaml('tables:\n  t:\n    view: {a: 1}\n', 't', 'detail_mode', 'simple')).toBeNull();
+    });
+});
+
+describe('zoomAnchoredPan', () => {
+    test('keeps the anchor point fixed in world space', () => {
+        const pan = { x: 40, y: -20 };
+        const anchor = { x: 300, y: 200 };
+        const world = { x: (anchor.x - pan.x) / 1, y: (anchor.y - pan.y) / 1 };
+        const next = zoomAnchoredPan(1, pan, 2, anchor);
+        expect(next.x + world.x * 2).toBeCloseTo(anchor.x);
+        expect(next.y + world.y * 2).toBeCloseTo(anchor.y);
+    });
+
+    test('is a no-op when zoom is unchanged', () => {
+        expect(zoomAnchoredPan(1.5, { x: 10, y: 20 }, 1.5, { x: 99, y: 7 })).toEqual({ x: 10, y: 20 });
     });
 });
