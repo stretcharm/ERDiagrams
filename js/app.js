@@ -15,9 +15,9 @@ import {
     withAlpha
 } from './utils.js?v=20261001-23';
 import { stateManager } from './state.js?v=20261001-23';
-import { layoutEngine } from './layout-engine.js?v=20261001-31';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-31';
-import { exportManager } from './export.js?v=20261001-31';
+import { layoutEngine } from './layout-engine.js?v=20261001-32';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-32';
+import { exportManager } from './export.js?v=20261001-32';
 import { sqlParser } from './sql-parser.js?v=20261001-23';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
@@ -186,7 +186,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-31', { type: 'module' });
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-32', { type: 'module' });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;
@@ -1293,6 +1293,9 @@ class ERDiagramApp {
         if (layoutEngine.layoutType === 'hierarchical') collisionOptions.axis = 'x';
 
         const corrected = JSON.parse(JSON.stringify(positions));
+        if (layoutEngine.layoutType === 'hierarchical' && !data.groups) {
+            layoutEngine.pushLayersDown(corrected, data.tables);
+        }
         layoutEngine.resolveCollisions(corrected, data.tables, collisionOptions);
         if (data.groups) {
             layoutEngine._resolveGroupBoxOverlaps(corrected, data.tables, groupMembers);

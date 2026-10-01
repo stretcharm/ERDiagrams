@@ -1528,6 +1528,47 @@ export class LayoutEngine {
     }
 
     /**
+     * Push hierarchical layers down so taller-than-estimated tables no longer
+     * overlap the layer below. Tables sharing a y form a band; each band moves
+     * as a unit by the largest overlap with the bands above, so x positions
+     * and layer alignment are preserved.
+     * @param {Object} positions - Positions, adjusted in place
+     * @param {Object} tablesData - Table data object
+     * @returns {Object} Adjusted positions
+     */
+    pushLayersDown(positions, tablesData) {
+        const padding = CONFIG.TABLE.PADDING * SPACING_MULTIPLIERS[this.spacing];
+        const dims = {};
+        const bands = new Map();
+        Object.keys(positions).forEach(name => {
+            dims[name] = this.getTableDimensions(name, tablesData[name]);
+            const y = positions[name].y;
+            if (!bands.has(y)) bands.set(y, []);
+            bands.get(y).push(name);
+        });
+
+        const placed = [];
+        [...bands.keys()].sort((a, b) => a - b).forEach(y => {
+            const names = bands.get(y);
+            let shift = 0;
+            names.forEach(name => {
+                const { x } = positions[name];
+                placed.forEach(other => {
+                    const o = positions[other];
+                    if (x < o.x + dims[other].width + padding && o.x < x + dims[name].width + padding) {
+                        shift = Math.max(shift, o.y + dims[other].height + padding - y);
+                    }
+                });
+            });
+            names.forEach(name => {
+                positions[name].y += shift;
+                placed.push(name);
+            });
+        });
+        return positions;
+    }
+
+    /**
      * Check if two tables collide
      * @param {Object} pos1 - Position of table 1
      * @param {Object} dim1 - Dimensions of table 1
