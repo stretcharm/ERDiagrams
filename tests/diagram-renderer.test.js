@@ -677,6 +677,49 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('updateVirtualViewport incremental re-route (#80)', () => {
+        const mkEl = (left, name) => {
+            const el = document.createElement('div');
+            el.setAttribute('data-table-name', name);
+            const dims = { offsetLeft: left, offsetTop: 0, offsetWidth: 200, offsetHeight: 100 };
+            Object.entries(dims).forEach(([k, v]) =>
+                Object.defineProperty(el, k, { value: v, configurable: true }));
+            return el;
+        };
+
+        test('re-routes only edges incident to tables whose mounted state changed', () => {
+            renderer.svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            renderer.virtualizationActive = true;
+            renderer.renderSettings = { lineStyle: 'straight', showCardinality: false };
+            const xs = { a: 0, b: 300, c: 600, d: 20000 };
+            Object.entries(xs).forEach(([name, x]) => {
+                renderer.tables.set(name, {
+                    data: {},
+                    element: x < 20000 ? mkEl(x, name) : null,
+                    position: { x, y: 0 },
+                    dimensions: { width: 200, height: 100 }
+                });
+            });
+            renderer.renderTable = (name, data, position) => {
+                renderer.tables.get(name).element = mkEl(position.x, name);
+            };
+            renderer.relationships = [
+                { from: 'a', to: 'b', fromField: 'x', toField: 'y', cardinality: 'many-to-one' },
+                { from: 'b', to: 'c', fromField: 'x', toField: 'y', cardinality: 'many-to-one' },
+                { from: 'c', to: 'd', fromField: 'x', toField: 'y', cardinality: 'many-to-one' }
+            ];
+            renderer.renderRelationships('straight', false);
+            expect(renderer.svgLayer.querySelectorAll('path.connection-line')).toHaveLength(3);
+
+            const spy = jest.spyOn(renderer, 'createConnectionPath');
+            const changed = renderer.updateVirtualViewport({ x: 0, y: 0, width: 30000, height: 1000 });
+
+            expect(changed).toBe(true);
+            expect(spy).toHaveBeenCalledTimes(1);
+            expect(renderer.svgLayer.querySelectorAll('path.connection-line')).toHaveLength(3);
+        });
+    });
+
     describe('self-referencing relationships', () => {
         test('renders a loop path outside the table edge for a self-referencing FK', () => {
             const el = document.createElement('div');

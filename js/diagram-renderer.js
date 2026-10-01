@@ -908,7 +908,7 @@ export class DiagramRenderer {
 
         this._lastViewportRect = viewportRect;
         const expanded = this._expandRect(viewportRect);
-        let changed = false;
+        const changedTables = new Set();
 
         this.tables.forEach((entry, tableName) => {
             if (this._collapsedTableToGroup[tableName]) return;
@@ -921,20 +921,21 @@ export class DiagramRenderer {
 
             if (shouldBeMounted && !isMounted) {
                 this.renderTable(tableName, entry.data, entry.position);
-                changed = true;
+                changedTables.add(tableName);
             } else if (!shouldBeMounted && isMounted) {
                 entry.position = { x: entry.element.offsetLeft, y: entry.element.offsetTop };
                 entry.element.remove();
                 entry.element = null;
-                changed = true;
+                changedTables.add(tableName);
             }
         });
 
-        if (changed) {
-            this.renderRelationships(this.renderSettings.lineStyle, this.renderSettings.showCardinality);
+        if (changedTables.size > 0) {
+            // Only edges incident to a table whose mounted state changed need re-routing
+            this.renderRelationships(this.renderSettings.lineStyle, this.renderSettings.showCardinality, { onlyTable: changedTables });
         }
 
-        return changed;
+        return changedTables.size > 0;
     }
 
     /**
@@ -1069,8 +1070,8 @@ export class DiagramRenderer {
      * Render all relationships
      * @param {string} lineStyle - Line style (curved, orthogonal, straight)
      * @param {boolean} showCardinality - Show cardinality labels
-     * @param {Object} options - { onlyTable } - when set, only the connections
-     *   touching this table are removed/recreated; every other connection's DOM
+     * @param {Object} options - { onlyTable } - a table name (or Set of names); when set, only the connections
+     *   touching those tables are removed/recreated; every other connection's DOM
      *   is left untouched. Used during table drag so each mousemove only pays
      *   for the edges that actually moved, instead of a full re-render.
      */
@@ -1078,11 +1079,14 @@ export class DiagramRenderer {
         // Build obstacle caches once for all connections this render pass
         this._buildRoutingCache();
 
-        const relationshipsToRender = onlyTable
-            ? this.relationships.filter(rel => rel.from === onlyTable || rel.to === onlyTable)
+        const onlyTables = onlyTable ? (onlyTable instanceof Set ? onlyTable : new Set([onlyTable])) : null;
+        const touchesOnly = (from, to) => onlyTables.has(from) || onlyTables.has(to);
+
+        const relationshipsToRender = onlyTables
+            ? this.relationships.filter(rel => touchesOnly(rel.from, rel.to))
             : this.relationships;
 
-        if (onlyTable) {
+        if (onlyTables) {
             // Bridges depend on every currently-rendered path, so always clear
             // them; only the affected paths/labels are removed and rebuilt.
             // Scoped to .bridge-line, not every <line> — svgLayer also holds
@@ -1090,7 +1094,7 @@ export class DiagramRenderer {
             // selector would strip on every drag frame.
             this.svgLayer.querySelectorAll('line.bridge-line').forEach(el => el.remove());
             this.svgLayer.querySelectorAll('path.connection-line, text.cardinality-text').forEach(el => {
-                if (el.getAttribute('data-from') === onlyTable || el.getAttribute('data-to') === onlyTable) {
+                if (touchesOnly(el.getAttribute('data-from'), el.getAttribute('data-to'))) {
                     el.remove();
                 }
             });

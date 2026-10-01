@@ -16,8 +16,8 @@ import {
 } from './utils.js?v=20261001-23';
 import { stateManager } from './state.js?v=20261001-23';
 import { layoutEngine } from './layout-engine.js?v=20261001-23';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-23';
-import { exportManager } from './export.js?v=20261001-23';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-24';
+import { exportManager } from './export.js?v=20261001-24';
 import { sqlParser } from './sql-parser.js?v=20261001-23';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
@@ -2057,10 +2057,12 @@ class ERDiagramApp {
             y: this.panOrigin.y + e.clientY - this.panStart.y
         };
 
-        this.applyCanvasTransform(zoom, this.currentTransform);
+        // Move the canvas immediately; coalesce virtualization (mount/unmount + re-route) and minimap to one per frame
+        this.elements.canvas.style.transform = `translate(${this.currentTransform.x}px, ${this.currentTransform.y}px) scale(${zoom})`;
         if (!this._panMinimapFrame) {
             this._panMinimapFrame = requestAnimationFrame(() => {
                 this._panMinimapFrame = 0;
+                this.applyCanvasTransform(stateManager.get('zoom'), this.currentTransform);
                 this.updateMinimap();
             });
         }
