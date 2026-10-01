@@ -322,6 +322,17 @@ describe('Utility Functions', () => {
             expect(cloned[2]).not.toBe(arr[2]);
         });
 
+        test('should clone keys that shadow Object.prototype members', () => {
+            const obj = JSON.parse('{"hasOwnProperty":{"x":1},"constructor":2,"__proto__":{"polluted":true}}');
+            const cloned = deepClone(obj);
+
+            expect(cloned.hasOwnProperty).toEqual({ x: 1 });
+            expect(cloned.constructor).toBe(2);
+            expect(Object.keys(cloned)).toEqual(['hasOwnProperty', 'constructor', '__proto__']);
+            expect(Object.getPrototypeOf(cloned)).toBe(Object.prototype);
+            expect({}.polluted).toBeUndefined();
+        });
+
         test('should handle null and undefined', () => {
             expect(deepClone(null)).toBe(null);
             expect(deepClone(undefined)).toBe(undefined);
