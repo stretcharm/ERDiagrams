@@ -436,3 +436,167 @@ GO
         });
     });
 });
+
+describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause FKs (#59)', () => {
+    const parse = sql => new SQLParser().parse(sql);
+    const col = (r, t, c) => r.tables[t].columns.find(x => x.name === c);
+
+    test('DEFAULT at the end of a column definition is kept', () => {
+        const r = parse(`
+            CREATE TABLE t (
+                a int DEFAULT 5,
+                b text DEFAULT 'x',
+                c timestamp DEFAULT now(),
+                d int DEFAULT (0),
+                e varchar(10) DEFAULT 'a, b',
+                f text DEFAULT 'x'::text,
+                g int DEFAULT -1,
+                \`status\` enum('active','off') NOT NULL DEFAULT 'active'
+            );
+        `);
+        expect(col(r, 't', 'a').default).toBe('5');
+        expect(col(r, 't', 'b').default).toBe('x');
+        expect(col(r, 't', 'c').default).toBe('now()');
+        expect(col(r, 't', 'd').default).toBe('(0)');
+        expect(col(r, 't', 'e').default).toBe('a, b');
+        expect(col(r, 't', 'f').default).toBe("'x'::text");
+        expect(col(r, 't', 'g').default).toBe('-1');
+        expect(col(r, 't', 'status').default).toBe('active');
+        expect(col(r, 't', 'status').not_null).toBe(true);
+    });
+
+    test('DEFAULT followed by another keyword and ON DELETE SET DEFAULT', () => {
+        const r = parse(`
+            CREATE TABLE p (id int PRIMARY KEY);
+            CREATE TABLE t (
+                a int DEFAULT 5 NOT NULL,
+                b text DEFAULT 'x' UNIQUE,
+                p_id int REFERENCES p (id) ON DELETE SET DEFAULT
+            );
+        `);
+        expect(col(r, 't', 'a').default).toBe('5');
+        expect(col(r, 't', 'a').not_null).toBe(true);
+        expect(col(r, 't', 'b').default).toBe('x');
+        expect(col(r, 't', 'b').unique).toBe(true);
+        expect(col(r, 't', 'p_id').default).toBeUndefined();
+        expect(col(r, 't', 'p_id').foreign_key.on_delete).toBe('SET DEFAULT');
+    });
+
+    test('toYAML emits default', () => {
+        const parser = new SQLParser();
+        const yaml = parser.toYAML(parser.parse(`CREATE TABLE t (a int DEFAULT 5);`));
+        expect(yaml).toContain('default: "5"');
+    });
+
+    test('character varying and numeric keep their lengths', () => {
+        const r = parse(`
+            CREATE TABLE t (
+                a character varying(255) NOT NULL,
+                b character varying (50),
+                c numeric(10, 2),
+                d decimal(8,3) DEFAULT 0,
+                f double precision,
+                g character varying
+            );
+        `);
+        expect(col(r, 't', 'a').type).toBe('VARCHAR(255)');
+        expect(col(r, 't', 'b').type).toBe('VARCHAR(50)');
+        expect(col(r, 't', 'c').type).toBe('numeric(10, 2)');
+        expect(col(r, 't', 'd').type).toBe('decimal(8,3)');
+        expect(col(r, 't', 'f').type).toBe('DOUBLE PRECISION');
+        expect(col(r, 't', 'g').type).toBe('VARCHAR');
+    });
+
+    test('text after the table body does not leak into the last column', () => {
+        const r = parse(`CREATE TABLE child (id int, extra text) INHERITS (parent);`);
+        expect(r.errors).toEqual([]);
+        expect(col(r, 'child', 'extra').type).toBe('text');
+    });
+
+    test('composite table-level FOREIGN KEY links each column pair', () => {
+        const r = parse(`
+            CREATE TABLE orgs (id int, region_id int, PRIMARY KEY (id, region_id));
+            CREATE TABLE t (
+                org_id int, region_id int,
+                CONSTRAINT fk FOREIGN KEY (org_id, region_id) REFERENCES orgs (id, region_id) ON DELETE CASCADE
+            );
+        `);
+        expect(r.errors).toEqual([]);
+        expect(col(r, 't', 'org_id').foreign_key).toEqual({
+            table: 'orgs', column: 'id', cardinality: 'many-to-one', on_delete: 'CASCADE'
+        });
+        expect(col(r, 't', 'region_id').foreign_key.column).toBe('region_id');
+    });
+
+    test('composite FK with mismatched column counts is reported, not dropped silently', () => {
+        const r = parse(`
+            CREATE TABLE o (id int, r int);
+            CREATE TABLE t (a int, b int, FOREIGN KEY (a, b) REFERENCES o (id));
+        `);
+        expect(r.errors).toHaveLength(1);
+        expect(r.errors[0]).toMatch(/2 column\(s\) but references 1/);
+        expect(col(r, 't', 'a').foreign_key).toBeUndefined();
+    });
+
+    test('REFERENCES without a column list defaults to the target primary key', () => {
+        const r = parse(`
+            CREATE TABLE settings (id int PRIMARY KEY);
+            CREATE TABLE t (
+                id int,
+                parent_id INT REFERENCES settings ON DELETE SET NULL,
+                FOREIGN KEY (id) REFERENCES settings
+            );
+        `);
+        expect(r.errors).toEqual([]);
+        expect(col(r, 't', 'parent_id').foreign_key).toEqual({
+            table: 'settings', column: 'id', cardinality: 'many-to-one', on_delete: 'SET NULL'
+        });
+        expect(col(r, 't', 'id').foreign_key.column).toBe('id');
+    });
+
+    test('REFERENCES without a column list and no target primary key is reported', () => {
+        const r = parse(`
+            CREATE TABLE s (id int);
+            CREATE TABLE t (s_id int REFERENCES s);
+        `);
+        expect(r.errors).toHaveLength(1);
+        expect(r.errors[0]).toMatch(/no primary key/);
+    });
+
+    test('multi-clause ALTER TABLE keeps every foreign key with its own actions', () => {
+        const r = parse(`
+            CREATE TABLE a (id int PRIMARY KEY);
+            CREATE TABLE b (id int PRIMARY KEY);
+            CREATE TABLE t (a_id int, b_id int);
+            ALTER TABLE t
+                ADD CONSTRAINT fk1 FOREIGN KEY (a_id) REFERENCES a (id) ON DELETE CASCADE,
+                ADD CONSTRAINT fk2 FOREIGN KEY (b_id) REFERENCES b (id) ON DELETE SET NULL;
+        `);
+        expect(r.errors).toEqual([]);
+        expect(col(r, 't', 'a_id').foreign_key).toEqual({
+            table: 'a', column: 'id', cardinality: 'many-to-one', on_delete: 'CASCADE'
+        });
+        expect(col(r, 't', 'b_id').foreign_key).toEqual({
+            table: 'b', column: 'id', cardinality: 'many-to-one', on_delete: 'SET NULL'
+        });
+    });
+
+    test('composite UNIQUE does not mark each column unique', () => {
+        const r = parse(`
+            CREATE TABLE t (a int, b int, c int, UNIQUE (a, b), UNIQUE (c));
+            ALTER TABLE t ADD CONSTRAINT u UNIQUE (a, c);
+        `);
+        expect(col(r, 't', 'a').unique).toBeUndefined();
+        expect(col(r, 't', 'b').unique).toBeUndefined();
+        expect(col(r, 't', 'c').unique).toBe(true);
+    });
+
+    test('CREATE TEMPORARY / UNLOGGED TABLE are parsed', () => {
+        const r = parse(`
+            CREATE TEMPORARY TABLE a (id int);
+            CREATE UNLOGGED TABLE IF NOT EXISTS b (id int);
+            CREATE GLOBAL TEMP TABLE c (id int);
+        `);
+        expect(Object.keys(r.tables)).toEqual(['a', 'b', 'c']);
+    });
+});
