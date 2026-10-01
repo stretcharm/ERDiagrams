@@ -474,9 +474,12 @@ export class SQLParser {
                 errors.push(`ALTER TABLE references unknown table "${fk.tableName}"`);
                 continue;
             }
+            // Resolve the target case-insensitively and use the spelling as declared
+            const refTableName = Object.keys(this.tables).find(n => n.toLowerCase() === fk.refTable.toLowerCase()) || fk.refTable;
+            const declaredRefTable = this.tables[refTableName];
             let refColumns = fk.refColumns;
             if (!refColumns) {
-                const refTable = this.tables[fk.refTable];
+                const refTable = declaredRefTable;
                 refColumns = refTable ? refTable.columns.filter(c => c.primary_key).map(c => c.name) : [];
                 if (!refColumns.length) {
                     errors.push(`Foreign key on "${fk.tableName}" references "${fk.refTable}" without columns and no primary key was found`);
@@ -489,14 +492,15 @@ export class SQLParser {
             }
             // The schema has no composite foreign key: each column is linked to its positional counterpart
             fk.columns.forEach((columnName, i) => {
+                const refCol = declaredRefTable && declaredRefTable.columns.find(c => c.name.toLowerCase() === refColumns[i].toLowerCase());
                 const col = table.columns.find(c => c.name.toLowerCase() === columnName.toLowerCase());
                 if (!col) {
                     errors.push(`ALTER TABLE references unknown column "${columnName}" in table "${fk.tableName}"`);
                     return;
                 }
                 col.foreign_key = {
-                    table: fk.refTable,
-                    column: refColumns[i],
+                    table: refTableName,
+                    column: refCol ? refCol.name : refColumns[i],
                     cardinality: 'many-to-one'
                 };
                 if (fk.onDelete) col.foreign_key.on_delete = fk.onDelete;
@@ -777,15 +781,15 @@ export class SQLParser {
         lines.push('tables:');
 
         for (const [tableName, tableData] of Object.entries(schema.tables)) {
-            lines.push(`  ${tableName}:`);
+            lines.push(`  ${this.yamlScalar(tableName)}:`);
             if (tableData.description) {
-                lines.push(`    description: "${this.escapeYAMLString(tableData.description)}"`);
+                lines.push(`    description: ${this.yamlScalar(tableData.description, true)}`);
             }
             lines.push(`    columns:`);
 
             for (const col of tableData.columns) {
-                lines.push(`      - name: ${col.name}`);
-                lines.push(`        type: ${col.type}`);
+                lines.push(`      - name: ${this.yamlScalar(col.name)}`);
+                lines.push(`        type: ${this.yamlScalar(col.type)}`);
 
                 if (col.primary_key) {
                     lines.push(`        primary_key: true`);
@@ -800,12 +804,12 @@ export class SQLParser {
                     lines.push(`        unique: true`);
                 }
                 if (col.default !== undefined) {
-                    lines.push(`        default: "${this.escapeYAMLString(col.default)}"`);
+                    lines.push(`        default: ${this.yamlScalar(String(col.default), true)}`);
                 }
                 if (col.foreign_key) {
                     lines.push(`        foreign_key:`);
-                    lines.push(`          table: ${col.foreign_key.table}`);
-                    lines.push(`          column: ${col.foreign_key.column}`);
+                    lines.push(`          table: ${this.yamlScalar(col.foreign_key.table)}`);
+                    lines.push(`          column: ${this.yamlScalar(col.foreign_key.column)}`);
                     lines.push(`          cardinality: "${col.foreign_key.cardinality || 'many-to-one'}"`);
                     if (col.foreign_key.on_delete) {
                         lines.push(`          on_delete: ${col.foreign_key.on_delete}`);
@@ -822,13 +826,17 @@ export class SQLParser {
     }
 
     /**
-     * Escape special characters in a YAML string value.
+     * Render a string as a YAML scalar. Plain identifiers stay bare; anything else
+     * (spaces, colons, '#', keywords such as yes/null, numbers) becomes a JSON
+     * double-quoted string, which is valid YAML.
      * @param {string} str
+     * @param {boolean} [force] - always quote
      * @returns {string}
      */
-    escapeYAMLString(str) {
-        if (!str) return '';
-        return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    yamlScalar(str, force = false) {
+        const s = String(str);
+        const plain = /^[A-Za-z_][A-Za-z0-9_]*$/.test(s) && !/^(y|n|yes|no|true|false|on|off|null)$/i.test(s);
+        return plain && !force ? s : JSON.stringify(s);
     }
 }
 
