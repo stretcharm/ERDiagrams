@@ -600,3 +600,42 @@ describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause
         expect(Object.keys(r.tables)).toEqual(['a', 'b', 'c']);
     });
 });
+
+describe('SQLParser - YAML quoting and FK case resolution (#60)', () => {
+    const jsyaml = require('js-yaml');
+    const roundTrip = (sql) => {
+        const p = new SQLParser();
+        return jsyaml.load(p.toYAML(p.parse(sql)));
+    };
+
+    test('awkward table and column names round-trip exactly', () => {
+        const y = roundTrip(`
+            CREATE TABLE "order items" ("yes" int, "null" int, "123" int, "a:b" int, "#tag" int, "col # 1" int);
+            CREATE TABLE "no" (id int);
+        `);
+        expect(Object.keys(y.tables)).toEqual(['order items', 'no']);
+        expect(y.tables['order items'].columns.map(c => c.name))
+            .toEqual(['yes', 'null', '123', 'a:b', '#tag', 'col # 1']);
+    });
+
+    test('defaults and FK targets are quoted', () => {
+        const y = roundTrip(`
+            CREATE TABLE "my tbl" ("my id" int PRIMARY KEY);
+            CREATE TABLE t (r int DEFAULT 5, s text DEFAULT 'a: b # c', f int REFERENCES "my tbl"("my id"));
+        `);
+        const cols = y.tables.t.columns;
+        expect(cols[0].default).toBe('5');
+        expect(cols[1].default).toBe('a: b # c');
+        expect(cols[2].foreign_key).toMatchObject({ table: 'my tbl', column: 'my id' });
+    });
+
+    test('FK references resolve case-insensitively to the declared spelling', () => {
+        const p = new SQLParser();
+        const r = p.parse(`
+            CREATE TABLE users (id int PRIMARY KEY);
+            CREATE TABLE posts (uid int REFERENCES Users(ID));
+        `);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.posts.columns[0].foreign_key).toMatchObject({ table: 'users', column: 'id' });
+    });
+});

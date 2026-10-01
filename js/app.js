@@ -14,7 +14,7 @@ import { stateManager } from './state.js?v=20260716-1';
 import { layoutEngine } from './layout-engine.js?v=20260702-3';
 import { diagramRenderer } from './diagram-renderer.js?v=20260705-1';
 import { exportManager } from './export.js?v=20261001-3';
-import { sqlParser } from './sql-parser.js?v=20261001-4';
+import { sqlParser } from './sql-parser.js?v=20261001-5';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
