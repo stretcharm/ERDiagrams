@@ -80,6 +80,7 @@ export class DiagramRenderer {
             maxVisibleColumns: 10
         };
         this.connectorEgressGap = 20;
+        this.selfLoopOffset = 40;
         this._collapsedTableToGroup = {};
         // Routing caches built once per renderRelationships call
         this._routingObstacles = null;
@@ -1144,9 +1145,9 @@ export class DiagramRenderer {
         const toRect = this.getElementCanvasRect(toEl);
 
         // Calculate connection points at field level
-        const points = this.calculateFieldConnectionPoints(
-            fromRect, toRect, fromField, toField
-        );
+        const points = fromEl === toEl
+            ? this.calculateSelfLoopPoints(fromRect, fromField, toField)
+            : this.calculateFieldConnectionPoints(fromRect, toRect, fromField, toField);
 
         const direction = points.from.x <= points.to.x ? 1 : -1;
         const fromOuter = {
@@ -1160,7 +1161,12 @@ export class DiagramRenderer {
 
         // Create path based on style
         let pathData;
-        switch (lineStyle) {
+        if (fromEl === toEl) {
+            // Self-referencing FK: loop out of the right edge and back in
+            const bulge = points.from.x + this.selfLoopOffset;
+            pathData = `M ${points.from.x} ${points.from.y} ` +
+                `C ${bulge} ${points.from.y} ${bulge} ${points.to.y} ${points.to.x} ${points.to.y}`;
+        } else switch (lineStyle) {
             case 'straight':
                 pathData = this.createPolylinePath([points.from, fromOuter, toOuter, points.to]);
                 break;
@@ -1247,6 +1253,23 @@ export class DiagramRenderer {
         }
 
         return tableRect.y + field.offsetTop + field.offsetHeight / 2;
+    }
+
+    /**
+     * Connection points for a self-referencing FK: both ends on the table's
+     * right edge, at the FK row and the referenced row.
+     * @param {Object} tableRect - Table rect
+     * @param {HTMLElement|null} fromField - FK field element
+     * @param {HTMLElement|null} toField - Referenced field element
+     * @returns {Object} Connection points {from, to}
+     */
+    calculateSelfLoopPoints(tableRect, fromField, toField) {
+        const x = tableRect.x + tableRect.width;
+        const fromY = this.getFieldCenterY(fromField, tableRect);
+        let toY = this.getFieldCenterY(toField, tableRect);
+        // Keep the loop visible when both ends land on the same row
+        if (Math.abs(toY - fromY) < 16) toY = fromY + 16;
+        return { from: { x, y: fromY }, to: { x, y: toY } };
     }
 
     /**

@@ -15,8 +15,8 @@ import {
 } from './utils.js?v=20261001-16';
 import { stateManager } from './state.js?v=20261001-16';
 import { layoutEngine } from './layout-engine.js?v=20261001-16';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-17';
-import { exportManager } from './export.js?v=20261001-17';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-18';
+import { exportManager } from './export.js?v=20261001-18';
 import { sqlParser } from './sql-parser.js?v=20261001-16';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps

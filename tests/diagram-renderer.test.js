@@ -576,6 +576,29 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('self-referencing relationships', () => {
+        test('renders a loop path outside the table edge for a self-referencing FK', () => {
+            const el = document.createElement('div');
+            const dims = { offsetLeft: 100, offsetTop: 100, offsetWidth: 200, offsetHeight: 150 };
+            Object.entries(dims).forEach(([k, v]) =>
+                Object.defineProperty(el, k, { value: v, configurable: true }));
+            renderer.svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            renderer.tables.set('emp', { element: el });
+            renderer.relationships = [
+                { from: 'emp', to: 'emp', fromField: 'manager_id', toField: 'id', cardinality: 'many-to-one' }
+            ];
+
+            renderer.renderRelationships('curved', false);
+
+            const paths = renderer.svgLayer.querySelectorAll('path.connection-line');
+            expect(paths).toHaveLength(1);
+            const d = paths[0].getAttribute('d');
+            expect(d).toMatch(/^M 300 \d+/);
+            expect(d).toContain('C 340');
+            expect(d).not.toContain('NaN');
+        });
+    });
+
     describe('measureAndCacheTableDimensions / applyTablePositions', () => {
         const makeFakeTable = (x, y, width, height, name) => {
             const el = document.createElement('div');
