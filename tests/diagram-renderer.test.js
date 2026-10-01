@@ -654,6 +654,42 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('egress direction for horizontally overlapping tables (#77)', () => {
+        test('egress points leave outward from the docked sides', () => {
+            const mkEl = (left, top) => {
+                const el = document.createElement('div');
+                const dims = { offsetLeft: left, offsetTop: top, offsetWidth: 280, offsetHeight: 100 };
+                Object.entries(dims).forEach(([k, v]) =>
+                    Object.defineProperty(el, k, { value: v, configurable: true }));
+                return el;
+            };
+            // child (x 200-480) sits under parent (x 100-380): child docks on its
+            // left edge (200), parent on its right edge (380)
+            const child = mkEl(200, 300);
+            const parent = mkEl(100, 50);
+            const gap = renderer.connectorEgressGap;
+            const d = renderer.createConnectionPath(
+                child, parent, { fromField: 'parent_id', toField: 'id' }, 'straight'
+            ).getAttribute('d');
+            const nums = d.match(/-?\d+(\.\d+)?/g).map(Number);
+            // polyline: from, fromOuter, toOuter, to (x,y pairs)
+            const xs = nums.filter((_, i) => i % 2 === 0);
+            expect(xs).toEqual([200, 200 - gap, 380 + gap, 380]);
+
+            // curved fallback (no routing): control points also leave outward
+            const pts = renderer.calculateFieldConnectionPoints(
+                { x: 200, y: 300, width: 280, height: 100 },
+                { x: 100, y: 50, width: 280, height: 100 }, null, null
+            );
+            const fromOuter = { x: pts.from.x - gap, y: pts.from.y };
+            const toOuter = { x: pts.to.x + gap, y: pts.to.y };
+            const curved = renderer.createCurvedPath(pts.from, pts.to, fromOuter, toOuter);
+            const m = curved.match(/C (-?[\d.]+) [\d.]+, (-?[\d.]+)/);
+            expect(Number(m[1])).toBeLessThan(fromOuter.x);
+            expect(Number(m[2])).toBeGreaterThan(toOuter.x);
+        });
+    });
+
     describe('measureAndCacheTableDimensions / applyTablePositions', () => {
         const makeFakeTable = (x, y, width, height, name) => {
             const el = document.createElement('div');

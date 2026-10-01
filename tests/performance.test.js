@@ -55,23 +55,18 @@ describe.each([10, 50, 150])('synthetic schema (%i tables)', tableCount => {
 // Builds the from/to dock points and per-edge obstacle list exactly the way
 // production rendering does, so these tests exercise the same inputs
 // createOrthogonalPath would ever actually hand to the router:
-// - calculateFieldConnectionPoints picks the dock edge from table centers.
-// - The egress-gap direction is *re-derived from those same centers*, not
-//   from createConnectionPath's own `points.from.x <= points.to.x` check on
-//   the already-chosen edge coordinates. Those two can disagree whenever two
-//   tables overlap in x (common across hierarchical-layout layers), which
-//   pushes the egress gap into the wrong table — a pre-existing
-//   createConnectionPath quirk, unrelated to issue #3's routing algorithm
-//   and out of scope here, so these tests sidestep it rather than exercise it.
+// - calculateFieldConnectionPoints picks the dock edge from table centers,
+//   and createConnectionPath derives each egress gap from that docked side.
 // - The edge's own source/destination table is excluded from the obstacle
 //   list, matching getRoutingObstacles (a route may pass near the space
 //   immediately around its own departure/arrival table).
 function dockPoints(renderer, fromRect, toRect) {
     const points = renderer.calculateFieldConnectionPoints(fromRect, toRect, null, null);
-    const direction = (fromRect.x + fromRect.width / 2) <= (toRect.x + toRect.width / 2) ? 1 : -1;
+    const fromDir = points.fromSide === 'right' ? 1 : -1;
+    const toDir = points.toSide === 'right' ? 1 : -1;
     return {
-        from: { x: points.from.x + direction * renderer.connectorEgressGap, y: points.from.y },
-        to: { x: points.to.x - direction * renderer.connectorEgressGap, y: points.to.y }
+        from: { x: points.from.x + fromDir * renderer.connectorEgressGap, y: points.from.y },
+        to: { x: points.to.x + toDir * renderer.connectorEgressGap, y: points.to.y }
     };
 }
 

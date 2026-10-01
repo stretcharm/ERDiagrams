@@ -1167,13 +1167,13 @@ export class DiagramRenderer {
             ? this.calculateSelfLoopPoints(fromRect, fromField, toField)
             : this.calculateFieldConnectionPoints(fromRect, toRect, fromField, toField);
 
-        const direction = points.from.x <= points.to.x ? 1 : -1;
+        // Egress leaves outward from the edge each end actually docks on
         const fromOuter = {
-            x: points.from.x + direction * this.connectorEgressGap,
+            x: points.from.x + (points.fromSide === 'right' ? 1 : -1) * this.connectorEgressGap,
             y: points.from.y
         };
         const toOuter = {
-            x: points.to.x - direction * this.connectorEgressGap,
+            x: points.to.x + (points.toSide === 'right' ? 1 : -1) * this.connectorEgressGap,
             y: points.to.y
         };
 
@@ -1243,7 +1243,7 @@ export class DiagramRenderer {
      * @param {DOMRect} toTableRect - Target table bounding rect
      * @param {HTMLElement|null} fromField - Source field element
     * @param {HTMLElement|null} toField - Target field element
-     * @returns {Object} Connection points {from, to}
+     * @returns {Object} Connection points {from, to, fromSide, toSide}
      */
     /**
      * Return an element rectangle in canvas-local coordinates.
@@ -1279,7 +1279,7 @@ export class DiagramRenderer {
      * @param {Object} tableRect - Table rect
      * @param {HTMLElement|null} fromField - FK field element
      * @param {HTMLElement|null} toField - Referenced field element
-     * @returns {Object} Connection points {from, to}
+     * @returns {Object} Connection points {from, to, fromSide, toSide}
      */
     calculateSelfLoopPoints(tableRect, fromField, toField) {
         const x = tableRect.x + tableRect.width;
@@ -1287,7 +1287,7 @@ export class DiagramRenderer {
         let toY = this.getFieldCenterY(toField, tableRect);
         // Keep the loop visible when both ends land on the same row
         if (Math.abs(toY - fromY) < 16) toY = fromY + 16;
-        return { from: { x, y: fromY }, to: { x, y: toY } };
+        return { from: { x, y: fromY }, to: { x, y: toY }, fromSide: 'right', toSide: 'right' };
     }
 
     /**
@@ -1296,7 +1296,7 @@ export class DiagramRenderer {
      * @param {Object} toTableRect - Target table rect
      * @param {HTMLElement|null} fromField - Source field element
      * @param {HTMLElement|null} toField - Target field element
-     * @returns {Object} Connection points {from, to}
+     * @returns {Object} Connection points {from, to, fromSide, toSide}
      */
     calculateFieldConnectionPoints(fromTableRect, toTableRect, fromField, toField) {
         const fromFieldY = this.getFieldCenterY(fromField, fromTableRect);
@@ -1313,13 +1313,17 @@ export class DiagramRenderer {
         if (fromCenterX < toCenterX) {
             return {
                 from: { x: fromRight, y: fromFieldY },
-                to: { x: toLeft, y: toFieldY }
+                to: { x: toLeft, y: toFieldY },
+                fromSide: 'right',
+                toSide: 'left'
             };
         }
 
         return {
             from: { x: fromLeft, y: fromFieldY },
-            to: { x: toRight, y: toFieldY }
+            to: { x: toRight, y: toFieldY },
+            fromSide: 'left',
+            toSide: 'right'
         };
     }
 
@@ -1357,8 +1361,11 @@ export class DiagramRenderer {
         const direction = dx >= 0 ? 1 : -1;
         const curve = Math.max(30, Math.min(180, absDx * 0.45));
 
-        const c1x = start.x + direction * curve;
-        const c2x = end.x - direction * curve;
+        // Control points follow each end's egress direction; fall back to dx when there is no egress gap
+        const fromDir = Math.sign(start.x - from.x) || direction;
+        const toDir = Math.sign(end.x - to.x) || -direction;
+        const c1x = start.x + fromDir * curve;
+        const c2x = end.x + toDir * curve;
 
         return `M ${from.x} ${from.y} L ${start.x} ${start.y} C ${c1x} ${start.y}, ${c2x} ${end.y}, ${end.x} ${end.y} L ${to.x} ${to.y}`;
     }
