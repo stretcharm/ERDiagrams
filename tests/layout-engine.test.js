@@ -202,6 +202,36 @@ describe('LayoutEngine', () => {
                 box1.y + box1.height <= box2.y || box2.y + box2.height <= box1.y;
             expect(noOverlap).toBe(true);
         });
+
+        test('translates a group rigidly at the canvas edge so members never stack (#84)', () => {
+            const tablesData = Object.fromEntries(['a1', 'a2', 'b1', 'b2'].map(n => [n, { columns: [] }]));
+            const positions = {
+                a1: { x: 50, y: 80 },
+                a2: { x: 360, y: 80 },
+                b1: { x: 600, y: 80 },
+                b2: { x: 910, y: 80 }
+            };
+            const groupMembers = { g1: ['a1', 'a2'], g2: ['b1', 'b2'] };
+
+            engine._resolveGroupBoxOverlaps(positions, tablesData, groupMembers);
+
+            expect(positions.a2.x - positions.a1.x).toBeCloseTo(310);
+            expect(positions.b2.x - positions.b1.x).toBeCloseTo(310);
+            Object.values(positions).forEach(p => {
+                expect(p.x).toBeGreaterThanOrEqual(40);
+                expect(p.y).toBeGreaterThanOrEqual(40);
+            });
+            const names = Object.keys(positions);
+            names.forEach((n1, i) => names.slice(i + 1).forEach(n2 => {
+                const d1 = engine.getTableDimensions(n1, tablesData[n1]);
+                const d2 = engine.getTableDimensions(n2, tablesData[n2]);
+                const separated = positions[n1].x + d1.width <= positions[n2].x ||
+                    positions[n2].x + d2.width <= positions[n1].x ||
+                    positions[n1].y + d1.height <= positions[n2].y ||
+                    positions[n2].y + d2.height <= positions[n1].y;
+                expect(separated).toBe(true);
+            }));
+        });
     });
 
     describe('getTableDimensions', () => {
