@@ -218,3 +218,44 @@ describe('ExportManager.generateSQL dialect handling', () => {
         db.close();
     });
 });
+
+describe('share links', () => {
+    const exportManager = new ExportManager();
+    const yaml = 'tables:\n  users:\n    columns:\n      - name: id\n        type: INTEGER\n        primary_key: true\n  café:\n    description: "ünïcode ✓"\n';
+
+    beforeAll(() => {
+        // jsdom does not expose the Node web-stream globals
+        const web = globalThis.process.getBuiltinModule('node:stream/web');
+        globalThis.CompressionStream = globalThis.CompressionStream || web.CompressionStream;
+        globalThis.DecompressionStream = globalThis.DecompressionStream || web.DecompressionStream;
+        globalThis.TextEncoder = globalThis.TextEncoder || globalThis.process.getBuiltinModule('node:util').TextEncoder;
+        globalThis.TextDecoder = globalThis.TextDecoder || globalThis.process.getBuiltinModule('node:util').TextDecoder;
+    });
+
+    afterEach(() => {
+        window.history.replaceState(null, '', '/');
+    });
+
+    test('puts data in the fragment, never the query string', async () => {
+        const url = new URL(await exportManager.generateShareableURL(yaml));
+        expect(url.hash.startsWith('#data=')).toBe(true);
+        expect(url.search).toBe('');
+        expect(url.hash).toMatch(/^#data=[A-Za-z0-9_-]+$/);
+    });
+
+    test('round-trips YAML through generate -> load', async () => {
+        const url = new URL(await exportManager.generateShareableURL(yaml));
+        window.history.replaceState(null, '', url.pathname + url.hash);
+        expect(await exportManager.loadFromShareableURL()).toBe(yaml);
+    });
+
+    test('still reads legacy ?data= links', async () => {
+        const legacy = btoa(encodeURIComponent('tables:\n  a: {}\n'));
+        window.history.replaceState(null, '', '/?data=' + legacy);
+        expect(await exportManager.loadFromShareableURL()).toBe('tables:\n  a: {}\n');
+    });
+
+    test('returns null when there is no data', async () => {
+        expect(await exportManager.loadFromShareableURL()).toBeNull();
+    });
+});
