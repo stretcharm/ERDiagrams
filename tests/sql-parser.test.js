@@ -363,3 +363,76 @@ describe('real SQLParser: constraint detection and ON DELETE/UPDATE capture (#57
         expect(fk.on_update).toBe('NO ACTION');
     });
 });
+
+describe('SQLParser - quoted, schema-qualified and bracketed identifiers (#58)', () => {
+    const parse = sql => new SQLParser().parse(sql);
+    const col = (r, t, c) => r.tables[t].columns.find(x => x.name === c);
+
+    test('quoted table and column names with spaces', () => {
+        const r = parse(`
+            CREATE TABLE "Order Items" ("Item Id" INT PRIMARY KEY, "weird: name" TEXT);
+            CREATE TABLE \`Order Notes\` (\`Note Id\` INT, item INT REFERENCES "Order Items" ("Item Id"));
+        `);
+        expect(Object.keys(r.tables)).toEqual(['Order Items', 'Order Notes']);
+        expect(r.tables['Order Items'].columns.map(c => c.name)).toEqual(['Item Id', 'weird: name']);
+        expect(col(r, 'Order Items', 'Item Id').primary_key).toBe(true);
+        expect(col(r, 'Order Notes', 'item').foreign_key.table).toBe('Order Items');
+        expect(col(r, 'Order Notes', 'item').foreign_key.column).toBe('Item Id');
+    });
+
+    test('schema-qualified names use the last part', () => {
+        const r = parse(`
+            CREATE TABLE public.users (id INT PRIMARY KEY);
+            CREATE TABLE public."Order Items" (id INT, uid INT REFERENCES public.users(id));
+            CREATE TABLE "public"."posts" (id INT, uid INT);
+            ALTER TABLE "public"."posts" ADD FOREIGN KEY (uid) REFERENCES \`shop\`.\`users\` (id);
+        `);
+        expect(Object.keys(r.tables)).toEqual(['users', 'Order Items', 'posts']);
+        expect(col(r, 'Order Items', 'uid').foreign_key.table).toBe('users');
+        expect(col(r, 'posts', 'uid').foreign_key.table).toBe('users');
+        expect(r.errors).toEqual([]);
+    });
+
+    test('SSMS-style script with GO separators and bracketed identifiers', () => {
+        const r = parse(`
+SET ANSI_NULLS ON
+GO
+SET QUOTED_IDENTIFIER ON
+GO
+CREATE TABLE [dbo].[Customers](
+    [Id] [int] IDENTITY(1,1) NOT NULL,
+    [Name] [nvarchar](100) NOT NULL,
+ CONSTRAINT [PK_Customers] PRIMARY KEY CLUSTERED
+(
+    [Id] ASC
+)WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF) ON [PRIMARY]
+) ON [PRIMARY]
+GO
+CREATE TABLE [dbo].[Orders](
+    [Id] [int] IDENTITY(1,1) NOT NULL,
+    [CustomerId] [int] NOT NULL,
+    [Order Date] [datetime] NULL,
+ CONSTRAINT [PK_Orders] PRIMARY KEY CLUSTERED ([Id] ASC) WITH (PAD_INDEX = OFF) ON [PRIMARY]
+) ON [PRIMARY]
+GO
+ALTER TABLE [dbo].[Orders]  WITH CHECK ADD  CONSTRAINT [FK_Orders_Customers] FOREIGN KEY([CustomerId])
+REFERENCES [dbo].[Customers] ([Id])
+GO
+ALTER TABLE [dbo].[Orders] CHECK CONSTRAINT [FK_Orders_Customers]
+GO
+`);
+        expect(r.errors).toEqual([]);
+        expect(Object.keys(r.tables)).toEqual(['Customers', 'Orders']);
+        expect(r.tables.Orders.columns.map(c => c.name)).toEqual(['Id', 'CustomerId', 'Order Date']);
+        expect(col(r, 'Orders', 'Id').primary_key).toBe(true);
+        expect(col(r, 'Orders', 'Id').auto_increment).toBe(true);
+        expect(col(r, 'Orders', 'Id').type).toBe('int');
+        expect(col(r, 'Orders', 'Order Date').primary_key).toBeUndefined();
+        expect(col(r, 'Customers', 'Id').primary_key).toBe(true);
+        expect(col(r, 'Orders', 'CustomerId').foreign_key).toEqual({
+            table: 'Customers',
+            column: 'Id',
+            cardinality: 'many-to-one'
+        });
+    });
+});
