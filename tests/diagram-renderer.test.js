@@ -1,6 +1,7 @@
 // Test Suite for Diagram Renderer (routing/pathfinding internals)
 
 import { DiagramRenderer, MinHeap } from '../js/diagram-renderer.js';
+import { layoutEngine } from '../js/layout-engine.js';
 
 describe('MinHeap', () => {
     test('pop returns items in ascending f order', () => {
@@ -906,6 +907,35 @@ describe('DiagramRenderer', () => {
             expect(renderer.tables.get('a').position).toEqual({ x: 42, y: 84 });
             expect(el.style.left).toBe('42px');
             expect(el.style.top).toBe('84px');
+        });
+
+        test('does not cache a collapsed group pill size under its member tables, and expanding re-measures them', () => {
+            const tablesData = { ma: { columns: [] }, mb: { columns: [] } };
+            const groups = { g: { name: 'G', tables: ['ma', 'mb'] } };
+            const positions = { ma: { x: 10, y: 20 }, mb: { x: 300, y: 20 } };
+            layoutEngine.tableDimensions.clear();
+            const estimated = layoutEngine.getTableDimensions('ma', tablesData.ma);
+
+            renderer.canvas = document.createElement('div');
+            renderer.renderCollapsedGroupNode('g', groups.g, positions);
+            const pill = renderer.tables.get('ma').element;
+            Object.defineProperty(pill, 'offsetWidth', { value: 200, configurable: true });
+            Object.defineProperty(pill, 'offsetHeight', { value: 36, configurable: true });
+
+            expect(renderer.measureAndCacheTableDimensions(tablesData)).toBe(false);
+            expect(layoutEngine.getTableDimensions('ma', tablesData.ma)).toEqual(estimated);
+            renderer.applyTablePositions({ ma: { x: 500, y: 500 }, mb: { x: 600, y: 600 } });
+            expect(pill.style.left).toBe('10px');
+
+            // Expand: members mount as real tables and are measured with their own size
+            renderer.tables.clear();
+            renderer.tables.set('ma', {
+                element: makeFakeTable(0, 0, 240, 500, 'ma'),
+                position: { x: 10, y: 20 },
+                dimensions: estimated
+            });
+            expect(renderer.measureAndCacheTableDimensions(tablesData)).toBe(true);
+            expect(layoutEngine.getTableDimensions('ma', tablesData.ma)).toEqual({ width: 240, height: 500 });
         });
     });
 });
