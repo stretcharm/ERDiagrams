@@ -257,3 +257,45 @@ describe('SQLParser', () => {
         });
     });
 });
+
+describe('real SQLParser: ALTER TABLE PRIMARY KEY / UNIQUE (#56)', () => {
+    const parse = sql => new SQLParser().parse(sql);
+    const col = (r, t, c) => r.tables[t].columns.find(x => x.name === c);
+
+    test('pg_dump ALTER TABLE ONLY ... ADD CONSTRAINT PRIMARY KEY marks column', () => {
+        const r = parse(`
+            CREATE TABLE public.users (id integer NOT NULL, email text);
+            ALTER TABLE ONLY public.users ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+        `);
+        expect(r.errors).toEqual([]);
+        expect(col(r, 'users', 'id').primary_key).toBe(true);
+        expect(col(r, 'users', 'email').primary_key).toBeUndefined();
+    });
+
+    test('composite PRIMARY KEY marks both columns', () => {
+        const r = parse(`
+            CREATE TABLE t (a int, b int, c int);
+            ALTER TABLE t ADD PRIMARY KEY (a, b);
+        `);
+        expect(col(r, 't', 'a').primary_key).toBe(true);
+        expect(col(r, 't', 'b').primary_key).toBe(true);
+        expect(col(r, 't', 'c').primary_key).toBeUndefined();
+    });
+
+    test('ADD CONSTRAINT UNIQUE marks column unique', () => {
+        const r = parse(`
+            CREATE TABLE public.users (id integer, email text);
+            ALTER TABLE ONLY public.users ADD CONSTRAINT users_email_key UNIQUE (email);
+        `);
+        expect(col(r, 'users', 'email').unique).toBe(true);
+        expect(col(r, 'users', 'id').unique).toBeUndefined();
+    });
+
+    test('ALTER before CREATE still applies', () => {
+        const r = parse(`
+            ALTER TABLE t ADD CONSTRAINT t_pkey PRIMARY KEY (id);
+            CREATE TABLE t (id int);
+        `);
+        expect(col(r, 't', 'id').primary_key).toBe(true);
+    });
+});
