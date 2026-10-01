@@ -2,7 +2,7 @@
 // Parses CREATE TABLE, ALTER TABLE, and CREATE INDEX statements
 // into the YAML schema format used by the diagram tool.
 
-import { showToast } from './utils.js?v=20260705-1';
+import { showToast } from './utils.js?v=20260705-2';
 
 // One identifier part: "quoted", `quoted`, [bracketed] or a bare word.
 const ID_PART = String.raw`(?:"[^"]+"|\`[^\`]+\`|\[[^\]]+\]|[\w$#@]+)`;

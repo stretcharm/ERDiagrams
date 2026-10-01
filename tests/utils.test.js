@@ -50,6 +50,24 @@ describe('Utility Functions', () => {
             expect(result.valid).toBe(false);
         });
 
+        test.each([
+            ['null table', { tables: { users: null } }, /Table "users"/],
+            ['scalar table', { tables: { users: 'oops' } }, /Table "users"/],
+            ['null columns', { tables: { users: { columns: null } } }, /Table "users" is missing columns/],
+            ['null column entry', { tables: { users: { columns: [null] } } }, /Column at index 0/],
+            ['scalar column entry', { tables: { users: { columns: ['id'] } } }, /Column at index 0/],
+            ['scalar foreign_key', { tables: { users: { columns: [{ name: 'id', type: 'INTEGER', foreign_key: 'x' }] } } }, /Foreign key in column "id"/],
+            ['null group', { tables: { users: { columns: [{ name: 'id', type: 'INTEGER' }] } }, groups: { g: null } }, /Group "g"/],
+            ['scalar groups', { tables: { users: { columns: [{ name: 'id', type: 'INTEGER' }] } }, groups: 'x' }, /"groups"/],
+            ['null tables', { tables: null }, /"tables"/],
+            ['tables as list', { tables: [{ columns: [{ name: 'id', type: 'INTEGER' }] }] }, /"tables"/],
+        ])('should return an error instead of throwing for %s', (_label, data, pattern) => {
+            let result;
+            expect(() => { result = validateYAML(data); }).not.toThrow();
+            expect(result.valid).toBe(false);
+            expect(result.errors.some(e => pattern.test(e))).toBe(true);
+        });
+
         test('should detect invalid foreign key references', () => {
             const invalidData = {
                 tables: {

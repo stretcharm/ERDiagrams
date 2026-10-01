@@ -50,6 +50,8 @@ export function deepClone(obj) {
  */
 const VALID_CARDINALITIES = new Set(['one-to-one', 'one-to-many', 'many-to-one', 'many-to-many']);
 
+const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
 export function validateYAML(data) {
     const errors = [];
     const warnings = [];
@@ -59,7 +61,7 @@ export function validateYAML(data) {
         return { valid: false, errors, warnings };
     }
 
-    if (!data.tables || typeof data.tables !== 'object') {
+    if (!isPlainObject(data.tables)) {
         errors.push('Missing or invalid "tables" property');
         return { valid: false, errors, warnings };
     }
@@ -73,6 +75,11 @@ export function validateYAML(data) {
     // Validate each table
     tableNames.forEach(tableName => {
         const table = data.tables[tableName];
+
+        if (!isPlainObject(table)) {
+            errors.push(`Table "${tableName}" must be an object with a columns array`);
+            return;
+        }
 
         if (!table.columns || !Array.isArray(table.columns)) {
             errors.push(`Table "${tableName}" is missing columns array`);
@@ -89,6 +96,10 @@ export function validateYAML(data) {
         let pkCount = 0;
 
         table.columns.forEach((column, index) => {
+            if (!isPlainObject(column)) {
+                errors.push(`Column at index ${index} in table "${tableName}" must be an object`);
+                return;
+            }
             if (!column.name) {
                 errors.push(`Column at index ${index} in table "${tableName}" is missing a name`);
             }
@@ -109,6 +120,10 @@ export function validateYAML(data) {
             // Validate foreign key references
             if (column.foreign_key) {
                 const fk = column.foreign_key;
+                if (!isPlainObject(fk)) {
+                    errors.push(`Foreign key in column "${column.name}" of table "${tableName}" must be an object`);
+                    return;
+                }
                 if (!fk.table) {
                     errors.push(`Foreign key in column "${column.name}" of table "${tableName}" is missing table reference`);
                 } else if (!tableNames.includes(fk.table)) {
@@ -117,7 +132,7 @@ export function validateYAML(data) {
                     // Verify FK target column exists on the referenced table
                     const refTable = data.tables[fk.table];
                     const refCols = Array.isArray(refTable?.columns) ? refTable.columns : [];
-                    if (!refCols.some(c => c.name === fk.column)) {
+                    if (!refCols.some(c => c?.name === fk.column)) {
                         errors.push(`Foreign key in column "${column.name}" of table "${tableName}" references non-existent column "${fk.column}" on table "${fk.table}"`);
                     }
                 }
@@ -138,10 +153,16 @@ export function validateYAML(data) {
     });
 
     // Validate groups if they exist
-    if (data.groups) {
+    if (data.groups && !isPlainObject(data.groups)) {
+        errors.push('"groups" must be an object');
+    } else if (data.groups) {
         const tableToGroups = {};
         Object.keys(data.groups).forEach(groupKey => {
             const group = data.groups[groupKey];
+            if (!isPlainObject(group)) {
+                errors.push(`Group "${groupKey}" must be an object with a name and tables array`);
+                return;
+            }
             if (!group.name) {
                 errors.push(`Group "${groupKey}" is missing a name`);
             }
