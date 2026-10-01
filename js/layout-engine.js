@@ -1100,6 +1100,27 @@ export class LayoutEngine {
     }
 
     /**
+     * Translate a group's members as one rigid block. The delta is clamped once
+     * per group (by the members' minimum x/y) so the group never moves below the
+     * 40px canvas margin, but its internal arrangement is preserved.
+     * @param {Object} positions - Table positions (modified in place)
+     * @param {Array} members - Table names in the group
+     * @param {number} dx - Requested x offset
+     * @param {number} dy - Requested y offset
+     */
+    _shiftGroup(positions, members, dx, dy) {
+        if (!members || members.length === 0) return;
+        const minX = Math.min(...members.map(t => positions[t].x));
+        const minY = Math.min(...members.map(t => positions[t].y));
+        const moveX = Math.max(dx, 40 - minX);
+        const moveY = Math.max(dy, 40 - minY);
+        members.forEach(t => {
+            positions[t].x += moveX;
+            positions[t].y += moveY;
+        });
+    }
+
+    /**
      * Push whole groups apart (translating every member together) until no two
      * group boxes overlap. Keeps each group's internal arrangement intact —
      * the fix for cross-group overlap is a group-level shift, never a
@@ -1150,14 +1171,8 @@ export class LayoutEngine {
                         if (c1y <= c2y) shiftY = -shiftY;
                     }
 
-                    (groupMembers[g1] || []).forEach(tableName => {
-                        positions[tableName].x = Math.max(40, positions[tableName].x + shiftX);
-                        positions[tableName].y = Math.max(40, positions[tableName].y + shiftY);
-                    });
-                    (groupMembers[g2] || []).forEach(tableName => {
-                        positions[tableName].x = Math.max(40, positions[tableName].x - shiftX);
-                        positions[tableName].y = Math.max(40, positions[tableName].y - shiftY);
-                    });
+                    this._shiftGroup(positions, groupMembers[g1], shiftX, shiftY);
+                    this._shiftGroup(positions, groupMembers[g2], -shiftX, -shiftY);
                     boxes[g1] = this._computeGroupBox(groupMembers[g1], positions, tablesData);
                     boxes[g2] = this._computeGroupBox(groupMembers[g2], positions, tablesData);
                 }
@@ -1902,10 +1917,7 @@ export class LayoutEngine {
                     return;
                 }
 
-                (groupMembers[groupKey] || []).forEach(tableName => {
-                    optimized[tableName].x = Math.max(40, optimized[tableName].x + fx);
-                    optimized[tableName].y = Math.max(40, optimized[tableName].y + fy);
-                });
+                this._shiftGroup(optimized, groupMembers[groupKey], fx, fy);
 
                 groupBoxes[groupKey] = makeGroupBox(groupKey);
             });
@@ -1944,14 +1956,8 @@ export class LayoutEngine {
                         }
                     }
 
-                    (groupMembers[g1] || []).forEach(tableName => {
-                        optimized[tableName].x = Math.max(40, optimized[tableName].x + shiftX);
-                        optimized[tableName].y = Math.max(40, optimized[tableName].y + shiftY);
-                    });
-                    (groupMembers[g2] || []).forEach(tableName => {
-                        optimized[tableName].x = Math.max(40, optimized[tableName].x - shiftX);
-                        optimized[tableName].y = Math.max(40, optimized[tableName].y - shiftY);
-                    });
+                    this._shiftGroup(optimized, groupMembers[g1], shiftX, shiftY);
+                    this._shiftGroup(optimized, groupMembers[g2], -shiftX, -shiftY);
 
                     groupBoxes[g1] = makeGroupBox(g1);
                     groupBoxes[g2] = makeGroupBox(g2);
