@@ -44,6 +44,13 @@ describe('DiagramRenderer', () => {
         renderer = new DiagramRenderer();
     });
 
+    describe('createSVGLayer', () => {
+        test('connector SVG does not clip connectors beyond the 5000x3000 canvas (#75)', () => {
+            renderer.createSVGLayer();
+            expect(renderer.svgLayer.style.overflow).toBe('visible');
+        });
+    });
+
     describe('shortestPath (A*)', () => {
         test('finds the known-shortest route on a small hand-built graph', () => {
             // start -- 1 -- mid -- 1 -- end   (direct path, cost 2)
