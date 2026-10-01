@@ -115,7 +115,7 @@
         <div class="viewport">
             <div id="diagramCanvas" class="diagram-canvas" role="region" aria-label="ER Diagram">
                 <!-- SVG Layer for connections -->
-                <svg id="connections" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none;">
+                <svg id="connections" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: visible; z-index: 1; pointer-events: none;">
                     <defs>
                         <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
                             <polygon points="0 0, 10 3.5, 0 7" fill="var(--connection-color)" />
@@ -473,10 +473,10 @@ tables:     # required — table definitions</code></pre>
     <script type="module" src="js/utils.js?v=20261001-16"></script>
     <script type="module" src="js/state.js?v=20261001-16"></script>
     <script type="module" src="js/layout-engine.js?v=20261001-16"></script>
-    <script type="module" src="js/diagram-renderer.js?v=20261001-16"></script>
-    <script type="module" src="js/export.js?v=20261001-16"></script>
+    <script type="module" src="js/diagram-renderer.js?v=20261001-17"></script>
+    <script type="module" src="js/export.js?v=20261001-17"></script>
     <script type="module" src="js/sql-parser.js?v=20261001-16"></script>
-    <script type="module" src="js/app.js?v=20261001-16"></script>
+    <script type="module" src="js/app.js?v=20261001-17"></script>
 
     <!-- Service Worker for PWA support (optional) -->
     <script>

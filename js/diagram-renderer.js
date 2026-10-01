@@ -108,7 +108,7 @@ export class DiagramRenderer {
     createSVGLayer() {
         const svg = createSVGElement('svg', {
             id: 'connections',
-            style: 'position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none;'
+            style: 'position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: visible; z-index: 1; pointer-events: none;'
         });
 
         // Create defs for markers
