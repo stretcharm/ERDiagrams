@@ -305,7 +305,10 @@ export class StateManager {
                 collapsedGroups: this.state.collapsedGroups
             };
 
-            saveToStorage(CONFIG.STORAGE.SETTINGS, stateToSave);
+            if (!saveToStorage(CONFIG.STORAGE.SETTINGS, stateToSave)) {
+                this.notifyObservers({ action: 'saveFailed' });
+                return false;
+            }
             this.lastSaveTime = Date.now();
             return true;
         } catch (error) {

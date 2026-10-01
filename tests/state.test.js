@@ -124,3 +124,35 @@ describe('StateManager history', () => {
         expect(sm.state.tablePositions.a).toEqual({ x: 2, y: 2 });
     });
 });
+
+describe('StateManager saveState failure', () => {
+    let sm;
+
+    beforeEach(() => {
+        localStorage.clear();
+        sm = new StateManager();
+        sm.autoSaveEnabled = false;
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    test('returns false, keeps lastSaveTime and notifies observers when storage throws', () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new Error('QuotaExceededError');
+        });
+        const observer = jest.fn();
+        sm.subscribe(observer);
+
+        expect(sm.saveState()).toBe(false);
+        expect(sm.lastSaveTime).toBeNull();
+        expect(observer).toHaveBeenCalledWith(expect.anything(), { action: 'saveFailed' });
+    });
+
+    test('returns true and sets lastSaveTime on success', () => {
+        expect(sm.saveState()).toBe(true);
+        expect(sm.lastSaveTime).not.toBeNull();
+    });
+});
