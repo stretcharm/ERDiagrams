@@ -16,7 +16,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" integrity="sha512-BNaRQnYJYiPSqHHDb58B0yaPfCu+Wgds8Gp/gU33kqBtgNS4tSPHuGibyoeqMV/TJlSKda6FXzoEyYGjTe+vXA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 
     <!-- Styles -->
-    <link rel="stylesheet" href="css/styles.css?v=20260620-2">
+    <link rel="stylesheet" href="css/styles.css?v=20261001-13">
 </head>
 <body data-theme="dark">
     <!-- Skip to main content link for accessibility -->
@@ -49,13 +49,13 @@
                 <button id="menuBtn" class="btn btn-secondary" aria-label="Open actions menu" aria-expanded="false" aria-controls="actionsMenu">
                     ☰ Menu
                 </button>
-                <div id="actionsMenu" class="actions-menu" role="menu" aria-label="Actions menu">
+                <div id="actionsMenu" class="actions-menu" aria-label="Actions menu">
                     <div class="actions-menu-section">
                         <div class="actions-menu-title">Data</div>
-                        <button id="loadYamlBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Load YAML data" role="menuitem">📁 Load YAML</button>
-                        <button id="importSQLBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Import SQL DDL" role="menuitem">🗄️ Import SQL</button>
-                        <button id="sampleBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Load sample data" role="menuitem">📋 Sample</button>
-                        <button id="toggleEditorBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Toggle YAML editor panel" role="menuitem">📝 Toggle Editor</button>
+                        <button id="loadYamlBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Load YAML data">📁 Load YAML</button>
+                        <button id="importSQLBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Import SQL DDL">🗄️ Import SQL</button>
+                        <button id="sampleBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Load sample data">📋 Sample</button>
+                        <button id="toggleEditorBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Toggle YAML editor panel">📝 Toggle Editor</button>
                     </div>
 
                     <div class="actions-menu-section">
@@ -76,16 +76,16 @@
                                 <option value="wide">Wide</option>
                             </select>
                         </div>
-                        <button id="optimizeBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Optimize layout" role="menuitem">⚡ Optimize</button>
-                        <button id="resetBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Reset view" role="menuitem">🔄 Reset</button>
+                        <button id="optimizeBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Optimize layout">⚡ Optimize</button>
+                        <button id="resetBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Reset view">🔄 Reset</button>
                     </div>
 
                     <div class="actions-menu-section">
                         <div class="actions-menu-title">Export</div>
-                        <button id="exportPNGBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as PNG" role="menuitem">🖼️ PNG</button>
-                        <button id="exportSVGBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as SVG" role="menuitem">📐 SVG</button>
-                        <button id="exportSQLBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as SQL" role="menuitem">💾 SQL</button>
-                        <button id="copyShareLinkBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Copy shareable link" role="menuitem">🔗 Copy Link</button>
+                        <button id="exportPNGBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as PNG">🖼️ PNG</button>
+                        <button id="exportSVGBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as SVG">📐 SVG</button>
+                        <button id="exportSQLBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as SQL">💾 SQL</button>
+                        <button id="copyShareLinkBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Copy shareable link">🔗 Copy Link</button>
                     </div>
                 </div>
             </div>
@@ -216,8 +216,7 @@
                 <span class="shortcut-key">Esc</span>
             </div>
             <div style="margin-top:0.75rem; padding-top:0.6rem; border-top: 1px solid rgba(255,255,255,0.15);">
-                <button class="btn" style="width:100%; font-size:0.85rem; padding:0.35rem 0.5rem;"
-                    onclick="document.getElementById('keyboardHelp').classList.remove('show'); document.getElementById('yamlFormatModal').style.display='flex';"
+                <button id="openYamlFormatBtn" class="btn" style="width:100%; font-size:0.85rem; padding:0.35rem 0.5rem;"
                     title="Open YAML format reference">
                     📄 YAML Format Reference
                 </button>
@@ -228,7 +227,7 @@
     <!-- YAML Input Modal -->
     <div id="yamlModal" class="modal" role="dialog" aria-labelledby="yamlModalTitle" aria-modal="true">
         <div class="modal-content">
-            <span class="close-btn" onclick="document.getElementById('yamlModal').style.display='none'" aria-label="Close modal">&times;</span>
+            <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
             <h3 id="yamlModalTitle">Load YAML Data</h3>
             <p>Paste your YAML schema below:</p>
             <textarea
@@ -247,7 +246,7 @@
     <!-- Sample Data Modal -->
     <div id="sampleModal" class="modal" role="dialog" aria-labelledby="sampleModalTitle" aria-modal="true">
         <div class="modal-content">
-            <span class="close-btn" onclick="document.getElementById('sampleModal').style.display='none'" aria-label="Close modal">&times;</span>
+            <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
             <h3 id="sampleModalTitle">Sample YAML Data</h3>
             <p>This is a sample ER diagram showing a database schema with tables, relationships, and groups.</p>
             <div class="sample-yaml" id="sampleYamlDisplay" aria-label="Sample YAML data"></div>
@@ -261,7 +260,7 @@
     <!-- SQL Import Modal -->
     <div id="sqlModal" class="modal" role="dialog" aria-labelledby="sqlModalTitle" aria-modal="true">
         <div class="modal-content modal-content-wide">
-            <span class="close-btn" onclick="document.getElementById('sqlModal').style.display='none'" aria-label="Close modal">&times;</span>
+            <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
             <h3 id="sqlModalTitle">🗄️ Import SQL DDL</h3>
             <p>Paste your SQL CREATE TABLE statements below. Supports PostgreSQL, MySQL, and SQLite.</p>
             <textarea
@@ -294,7 +293,7 @@ CREATE TABLE posts (
     <!-- Settings Modal -->
     <div id="settingsModal" class="modal" role="dialog" aria-labelledby="settingsModalTitle" aria-modal="true">
         <div class="modal-content">
-            <span class="close-btn" onclick="document.getElementById('settingsModal').style.display='none'" aria-label="Close modal">&times;</span>
+            <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
             <h3 id="settingsModalTitle">Settings</h3>
 
             <div class="settings-stack">
@@ -353,7 +352,7 @@ CREATE TABLE posts (
     <!-- YAML Format Reference Modal -->
     <div id="yamlFormatModal" class="modal" role="dialog" aria-labelledby="yamlFormatModalTitle" aria-modal="true">
         <div class="modal-content" style="max-width:760px; max-height:88vh; display:flex; flex-direction:column;">
-            <span class="close-btn" onclick="document.getElementById('yamlFormatModal').style.display='none'" aria-label="Close">&times;</span>
+            <button type="button" class="close-btn" aria-label="Close">&times;</button>
             <h3 id="yamlFormatModalTitle" style="margin:0 0 1rem;">📄 YAML Format Reference</h3>
             <div style="overflow-y:auto; flex:1; font-size:0.88rem; line-height:1.55;">
 
@@ -474,10 +473,10 @@ tables:     # required — table definitions</code></pre>
     <script type="module" src="js/utils.js?v=20261001-11"></script>
     <script type="module" src="js/state.js?v=20261001-11"></script>
     <script type="module" src="js/layout-engine.js?v=20261001-11"></script>
-    <script type="module" src="js/diagram-renderer.js?v=20261001-11"></script>
-    <script type="module" src="js/export.js?v=20261001-11"></script>
+    <script type="module" src="js/diagram-renderer.js?v=20261001-13"></script>
+    <script type="module" src="js/export.js?v=20261001-13"></script>
     <script type="module" src="js/sql-parser.js?v=20261001-11"></script>
-    <script type="module" src="js/app.js?v=20261001-12"></script>
+    <script type="module" src="js/app.js?v=20261001-13"></script>
 
     <!-- Service Worker for PWA support (optional) -->
     <script>

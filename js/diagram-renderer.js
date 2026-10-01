@@ -631,8 +631,10 @@ export class DiagramRenderer {
 
         const fitBtn = document.createElement('button');
         fitBtn.className = 'group-fit-btn';
+        fitBtn.type = 'button';
         fitBtn.textContent = '⊡';
         fitBtn.title = 'Fit view to group';
+        fitBtn.setAttribute('aria-label', `Fit "${groupData.name}" to screen`);
         fitBtn.style.color = title.style.color;
         title.appendChild(fitBtn);
 
