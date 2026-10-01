@@ -1110,22 +1110,40 @@ export class DiagramRenderer {
             const toGroup = this._collapsedTableToGroup[rel.to];
             if (fromGroup && fromGroup === toGroup) return;
 
-            const path = this.createConnectionPath(
-                fromTable.element,
-                toTable.element,
-                rel,
-                lineStyle
-            );
+            try {
+                const path = this.createConnectionPath(
+                    fromTable.element,
+                    toTable.element,
+                    rel,
+                    lineStyle
+                );
 
-            this.svgLayer.appendChild(path);
+                this.svgLayer.appendChild(path);
 
-            if (showCardinality) {
-                this.addCardinalityLabels(path, rel);
+                if (showCardinality) {
+                    this.addCardinalityLabels(path, rel);
+                }
+            } catch (error) {
+                console.warn(`Failed to render relationship ${rel.from} -> ${rel.to}:`, error);
             }
         });
 
         // Render bridge overlays at crossing points
         this.renderBridges();
+    }
+
+    /**
+     * Find a field element by column name. Compares attribute values directly
+     * rather than building a selector, so names containing quotes/backslashes are safe.
+     * @param {HTMLElement} tableEl - Table element
+     * @param {string} name - Column name
+     * @returns {HTMLElement|null} Field element
+     */
+    findFieldElement(tableEl, name) {
+        for (const field of tableEl.querySelectorAll('.field')) {
+            if (field.getAttribute('data-field') === name) return field;
+        }
+        return null;
     }
 
     /**
@@ -1138,8 +1156,8 @@ export class DiagramRenderer {
      */
     createConnectionPath(fromEl, toEl, relationship, lineStyle) {
         // Find the specific field elements
-        const fromField = fromEl.querySelector(`.field[data-field="${relationship.fromField}"]`);
-        const toField = toEl.querySelector(`.field[data-field="${relationship.toField}"]`);
+        const fromField = this.findFieldElement(fromEl, relationship.fromField);
+        const toField = this.findFieldElement(toEl, relationship.toField);
 
         const fromRect = this.getElementCanvasRect(fromEl);
         const toRect = this.getElementCanvasRect(toEl);

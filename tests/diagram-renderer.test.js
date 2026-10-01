@@ -576,6 +576,61 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('column names with selector-special characters', () => {
+        const makeTable = (name, x, fields) => {
+            const el = document.createElement('div');
+            el.setAttribute('data-table-name', name);
+            const dims = { offsetLeft: x, offsetTop: 0, offsetWidth: 100, offsetHeight: 50 };
+            Object.entries(dims).forEach(([k, v]) =>
+                Object.defineProperty(el, k, { value: v, configurable: true }));
+            fields.forEach(f => {
+                const field = document.createElement('div');
+                field.className = 'field';
+                field.setAttribute('data-field', f);
+                el.appendChild(field);
+            });
+            return el;
+        };
+
+        test('renders connectors for names containing quotes, brackets and backslashes', () => {
+            renderer.svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            renderer.tables.set('a', { element: makeTable('a', 0, ['a"b]', 'x\\y', 'id']) });
+            renderer.tables.set('b', { element: makeTable('b', 300, ['id']) });
+            renderer.relationships = [
+                { from: 'a', to: 'b', fromField: 'a"b]', toField: 'id', cardinality: 'many-to-one' },
+                { from: 'a', to: 'b', fromField: 'x\\y', toField: 'id', cardinality: 'many-to-one' },
+                { from: 'a', to: 'b', fromField: 'id', toField: 'id', cardinality: 'many-to-one' }
+            ];
+
+            renderer.renderRelationships('curved', false);
+
+            expect(renderer.svgLayer.querySelectorAll('path.connection-line')).toHaveLength(3);
+        });
+
+        test('one failing relationship does not abort the others', () => {
+            const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+            renderer.svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            renderer.tables.set('a', { element: makeTable('a', 0, ['id']) });
+            renderer.tables.set('b', { element: makeTable('b', 300, ['id']) });
+            renderer.relationships = [
+                { from: 'a', to: 'b', fromField: 'id', toField: 'id', cardinality: 'many-to-one' },
+                { from: 'b', to: 'a', fromField: 'id', toField: 'id', cardinality: 'many-to-one' }
+            ];
+            const original = renderer.createConnectionPath.bind(renderer);
+            let calls = 0;
+            renderer.createConnectionPath = (...args) => {
+                if (calls++ === 0) throw new Error('boom');
+                return original(...args);
+            };
+
+            renderer.renderRelationships('curved', false);
+
+            expect(renderer.svgLayer.querySelectorAll('path.connection-line')).toHaveLength(1);
+            expect(warn).toHaveBeenCalled();
+            warn.mockRestore();
+        });
+    });
+
     describe('self-referencing relationships', () => {
         test('renders a loop path outside the table edge for a self-referencing FK', () => {
             const el = document.createElement('div');
