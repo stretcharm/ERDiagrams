@@ -1011,21 +1011,18 @@ export class LayoutEngine {
         const groupedTables = {};
         const ungroupedTables = [];
 
+        // A table listed in several groups is laid out only in the first one
+        // listed; counting it in every group would pull the group boxes apart.
         tableNames.forEach(tableName => {
-            let assigned = false;
-            Object.keys(groups).forEach(groupKey => {
-                const group = groups[groupKey];
-                if (group.tables && group.tables.includes(tableName)) {
-                    if (!groupedTables[groupKey]) {
-                        groupedTables[groupKey] = [];
-                    }
-                    groupedTables[groupKey].push(tableName);
-                    assigned = true;
-                }
-            });
-            if (!assigned) {
+            const groupKey = Object.keys(groups).find(key => groups[key].tables?.includes(tableName));
+            if (groupKey === undefined) {
                 ungroupedTables.push(tableName);
+                return;
             }
+            if (!groupedTables[groupKey]) {
+                groupedTables[groupKey] = [];
+            }
+            groupedTables[groupKey].push(tableName);
         });
 
         // Build ordered list of groups sorted by inter-group connectivity (+ ungrouped as final entry)
@@ -1806,7 +1803,7 @@ export class LayoutEngine {
         Object.keys(groups).forEach(groupKey => {
             const tables = groups[groupKey]?.tables || [];
             tables.forEach(tableName => {
-                groupByTable[tableName] = groupKey;
+                if (!groupByTable[tableName]) groupByTable[tableName] = groupKey;
             });
         });
 

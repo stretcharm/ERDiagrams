@@ -453,6 +453,29 @@ describe('LayoutEngine', () => {
             expect(Object.keys(positions).sort()).toEqual(tableNames);
         });
 
+        test('a table listed in two groups is laid out once, in the first group (#85)', () => {
+            const tableNames = ['a1', 'a2', 'a3', 'a4', 'b1', 'b2', 'shared'];
+            const tablesData = Object.fromEntries(tableNames.map(n => [n, { columns: [] }]));
+            const shareBoth = {
+                A: { tables: ['a1', 'a2', 'a3', 'a4', 'shared'] },
+                B: { tables: ['b1', 'b2', 'shared'] }
+            };
+            const shareOnce = {
+                A: { tables: ['a1', 'a2', 'a3', 'a4', 'shared'] },
+                B: { tables: ['b1', 'b2'] }
+            };
+
+            const both = engine.calculateGroupedPositions(tableNames, tablesData, shareBoth);
+            const once = engine.calculateGroupedPositions(tableNames, tablesData, shareOnce);
+
+            // Same layout as when the duplicate membership is absent: no runaway separation
+            expect(both).toEqual(once);
+
+            // Group A is packed with no hole: shared occupies a slot, no two tables coincide
+            const spots = tableNames.map(n => `${both[n].x},${both[n].y}`);
+            expect(new Set(spots).size).toBe(tableNames.length);
+        });
+
         test('handles more than 8 groups (square grid branch)', () => {
             const tableNames = Array.from({ length: 9 }, (_, i) => `t${i}`);
             const tablesData = Object.fromEntries(tableNames.map(n => [n, { columns: [] }]));

@@ -15,9 +15,9 @@ import {
     withAlpha
 } from './utils.js?v=20261001-23';
 import { stateManager } from './state.js?v=20261001-23';
-import { layoutEngine } from './layout-engine.js?v=20261001-30';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-30';
-import { exportManager } from './export.js?v=20261001-30';
+import { layoutEngine } from './layout-engine.js?v=20261001-31';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-31';
+import { exportManager } from './export.js?v=20261001-31';
 import { sqlParser } from './sql-parser.js?v=20261001-23';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
@@ -186,7 +186,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-30', { type: 'module' });
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-31', { type: 'module' });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;
@@ -1281,7 +1281,8 @@ class ERDiagramApp {
         const groupOf = {};
         if (data.groups) {
             Object.keys(data.groups).forEach(groupKey => {
-                const tables = data.groups[groupKey].tables || [];
+                // First listed group owns a shared table (matches the layout)
+                const tables = (data.groups[groupKey].tables || []).filter(t => !groupOf[t]);
                 groupMembers[groupKey] = tables;
                 tables.forEach(tableName => { groupOf[tableName] = groupKey; });
             });

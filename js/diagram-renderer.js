@@ -2,7 +2,7 @@
 
 import { CONFIG } from './config.js?v=20261001-23';
 import { createSVGElement, escapeHtml, rectanglesOverlap, pickTextColor } from './utils.js?v=20261001-23';
-import { layoutEngine } from './layout-engine.js?v=20261001-30';
+import { layoutEngine } from './layout-engine.js?v=20261001-31';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -227,11 +227,24 @@ export class DiagramRenderer {
 
         const collapsedGroups = settings.collapsedGroups || {};
 
-        // Build collapsed-table lookup for renderRelationships to filter intra-group edges
-        if (data.groups) {
+        // A table listed in several groups belongs only to the first one listed
+        // (same rule as the layout), so it counts toward just that group's box.
+        let groups = data.groups;
+        if (groups) {
+            const claimed = new Set();
+            groups = {};
             Object.keys(data.groups).forEach(gKey => {
+                const tables = (data.groups[gKey].tables || []).filter(t => !claimed.has(t));
+                tables.forEach(t => claimed.add(t));
+                groups[gKey] = { ...data.groups[gKey], tables };
+            });
+        }
+
+        // Build collapsed-table lookup for renderRelationships to filter intra-group edges
+        if (groups) {
+            Object.keys(groups).forEach(gKey => {
                 if (collapsedGroups[gKey]) {
-                    (data.groups[gKey].tables || []).forEach(t => {
+                    (groups[gKey].tables || []).forEach(t => {
                         this._collapsedTableToGroup[t] = gKey;
                     });
                 }
@@ -239,8 +252,8 @@ export class DiagramRenderer {
         }
 
         // Render groups (collapsed → compact node; expanded → full box)
-        if (data.groups) {
-            this.renderGroups(data.groups, positions, data.tables, collapsedGroups);
+        if (groups) {
+            this.renderGroups(groups, positions, data.tables, collapsedGroups);
         }
 
         // Render tables, skipping those inside collapsed groups
@@ -263,10 +276,10 @@ export class DiagramRenderer {
         });
 
         // Refit only expanded group boxes
-        if (data.groups) {
+        if (groups) {
             const expandedGroups = {};
-            Object.keys(data.groups).forEach(gKey => {
-                if (!collapsedGroups[gKey]) expandedGroups[gKey] = data.groups[gKey];
+            Object.keys(groups).forEach(gKey => {
+                if (!collapsedGroups[gKey]) expandedGroups[gKey] = groups[gKey];
             });
             if (Object.keys(expandedGroups).length > 0) {
                 afterLayout(() => this.refitGroups(expandedGroups, positions));
