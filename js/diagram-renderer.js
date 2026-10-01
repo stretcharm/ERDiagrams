@@ -2,7 +2,7 @@
 
 import { CONFIG } from './config.js?v=20261001-23';
 import { createSVGElement, escapeHtml, rectanglesOverlap, pickTextColor } from './utils.js?v=20261001-23';
-import { layoutEngine } from './layout-engine.js?v=20261001-33';
+import { layoutEngine } from './layout-engine.js?v=20261001-34';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));

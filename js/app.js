@@ -15,9 +15,9 @@ import {
     withAlpha
 } from './utils.js?v=20261001-23';
 import { stateManager } from './state.js?v=20261001-23';
-import { layoutEngine } from './layout-engine.js?v=20261001-33';
-import { diagramRenderer } from './diagram-renderer.js?v=20261001-33';
-import { exportManager } from './export.js?v=20261001-33';
+import { layoutEngine } from './layout-engine.js?v=20261001-34';
+import { diagramRenderer } from './diagram-renderer.js?v=20261001-34';
+import { exportManager } from './export.js?v=20261001-34';
 import { sqlParser } from './sql-parser.js?v=20261001-23';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
@@ -186,7 +186,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-33', { type: 'module' });
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261001-34', { type: 'module' });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;
@@ -1279,6 +1279,7 @@ class ERDiagramApp {
 
         const groupMembers = {};
         const groupOf = {};
+        const ungrouped = [];
         if (data.groups) {
             Object.keys(data.groups).forEach(groupKey => {
                 // First listed group owns a shared table (matches the layout)
@@ -1286,6 +1287,17 @@ class ERDiagramApp {
                 groupMembers[groupKey] = tables;
                 tables.forEach(tableName => { groupOf[tableName] = groupKey; });
             });
+            // Ungrouped tables share one collision key (so they still separate
+            // from each other) but are not a group box: they are pushed out of
+            // group boxes individually below.
+            const ungroupedKey = layoutEngine.ungroupedKey(data.groups);
+            Object.keys(positions).forEach(t => {
+                if (!groupOf[t]) {
+                    groupOf[t] = ungroupedKey;
+                    ungrouped.push(t);
+                }
+            });
+        }
         }
 
         const collisionOptions = {};
@@ -1299,6 +1311,9 @@ class ERDiagramApp {
         layoutEngine.resolveCollisions(corrected, data.tables, collisionOptions);
         if (data.groups) {
             layoutEngine._resolveGroupBoxOverlaps(corrected, data.tables, groupMembers);
+            layoutEngine._pushUngroupedOutOfGroups(corrected, data.tables, groupMembers, ungrouped);
+            layoutEngine.resolveCollisions(corrected, data.tables, collisionOptions);
+            layoutEngine._pushUngroupedOutOfGroups(corrected, data.tables, groupMembers, ungrouped);
         }
 
         const moved = Object.keys(corrected).some(name => {

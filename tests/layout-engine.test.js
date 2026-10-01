@@ -275,6 +275,34 @@ describe('LayoutEngine', () => {
             expect(noOverlap).toBe(true);
         });
 
+        test('pushes only the overlapping ungrouped table out of a group box; group stays put (#90)', () => {
+            const tablesData = Object.fromEntries(['a1', 'a2', 'u1', 'far'].map(n => [n, { columns: [] }]));
+            const positions = {
+                a1: { x: 600, y: 300 },
+                a2: { x: 910, y: 300 },
+                u1: { x: 1100, y: 300 },
+                far: { x: 50, y: 300 }
+            };
+            const before = JSON.parse(JSON.stringify(positions));
+            const groupMembers = { g1: ['a1', 'a2'] };
+
+            engine._pushUngroupedOutOfGroups(positions, tablesData, groupMembers, ['u1', 'far']);
+
+            const box = engine._computeGroupBox(['a1', 'a2'], positions, tablesData);
+            const u = engine._computeGroupBox(['u1'], positions, tablesData, 0);
+            expect(u.x >= box.x + box.width || u.x + u.width <= box.x ||
+                u.y >= box.y + box.height || u.y + u.height <= box.y).toBe(true);
+            expect(positions.u1).not.toEqual(before.u1);
+            expect(positions.a1).toEqual(before.a1);
+            expect(positions.a2).toEqual(before.a2);
+            expect(positions.far).toEqual(before.far);
+        });
+
+        test('ungroupedKey avoids a real group named "_ungrouped"', () => {
+            expect(engine.ungroupedKey({ g1: {} })).toBe('_ungrouped');
+            expect(engine.ungroupedKey({ _ungrouped: {} })).toBe('_ungrouped_');
+        });
+
         test('translates a group rigidly at the canvas edge so members never stack (#84)', () => {
             const tablesData = Object.fromEntries(['a1', 'a2', 'b1', 'b2'].map(n => [n, { columns: [] }]));
             const positions = {
