@@ -1922,6 +1922,13 @@ class ERDiagramApp {
         // Don't handle shortcuts when typing in input fields
         if (typingInField) return;
 
+        // Only handle on keydown from here on
+        if (e.type !== 'keydown') return;
+
+        // Return early if any modal is open (but allow Escape through for closing modals)
+        const anyModalOpen = document.querySelector('.modal.show');
+        if (anyModalOpen && e.key !== 'Escape') return;
+
         // Ctrl+S: Copy YAML to clipboard
         if ((e.ctrlKey || e.metaKey) && e.key === 's') {
             e.preventDefault();
@@ -1929,8 +1936,8 @@ class ERDiagramApp {
             return;
         }
 
-        // Ctrl+Z: undo, Ctrl+Y / Ctrl+Shift+Z: redo (keydown only, so it fires once)
-        if ((e.ctrlKey || e.metaKey) && e.type === 'keydown') {
+        // Ctrl+Z: undo, Ctrl+Y / Ctrl+Shift+Z: redo
+        if ((e.ctrlKey || e.metaKey)) {
             const key = e.key.toLowerCase();
             if (key === 'z' || key === 'y') {
                 e.preventDefault();
@@ -1942,6 +1949,9 @@ class ERDiagramApp {
                 return;
             }
         }
+
+        // Return early if any modifier key is held (prevents hijacking browser shortcuts)
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
 
         switch(e.key) {
             case '+':
