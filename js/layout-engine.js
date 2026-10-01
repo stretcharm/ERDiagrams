@@ -1459,63 +1459,74 @@ export class LayoutEngine {
      *   only same-group pairs are separated; cross-group overlap is left to
      *   group-level box separation so members never get pushed into a
      *   neighbouring group's territory
+     * @param {number} [options.maxPasses=140] - Cap on separation passes; a
+     *   partial resolve is fine mid-optimization when a final full pass follows
      * @returns {Object} Adjusted positions
      */
     resolveCollisions(positions, tablesData, options = {}) {
         const tableNames = Object.keys(positions);
         if (tableNames.length <= 1) return positions;
 
-        const { axis = null, groupOf = null } = options;
+        const { axis = null, groupOf = null, maxPasses = 140 } = options;
 
-        const maxIterations = 140;
+        const maxIterations = maxPasses;
         const multiplier = SPACING_MULTIPLIERS[this.spacing];
         const padding = CONFIG.TABLE.PADDING * multiplier;
 
-        // Pre-compute dimensions once — they don't change during collision resolution
-        const dims = {};
+        // Pre-compute per-table data once (dimensions don't change during
+        // collision resolution). Index-based arrays keep the hot loop free of
+        // object-key lookups and per-pair allocations.
+        const n = tableNames.length;
+        const dims = tableNames.map(name => this.getTableDimensions(name, tablesData[name]));
+        const pos = tableNames.map(name => positions[name]);
+        const groups = groupOf ? tableNames.map(name => groupOf[name]) : null;
+        // Rank in lexicographic order so each pair is still visited once, from
+        // the lexicographically smaller table, regardless of key order.
+        const rank = new Array(n);
+        tableNames.map((name, i) => i).sort((i, j) => (tableNames[i] < tableNames[j] ? -1 : 1))
+            .forEach((i, r) => { rank[i] = r; });
         let maxDim = 0;
-        tableNames.forEach(name => {
-            dims[name] = this.getTableDimensions(name, tablesData[name]);
-            maxDim = Math.max(maxDim, dims[name].width, dims[name].height);
-        });
+        dims.forEach(d => { maxDim = Math.max(maxDim, d.width, d.height); });
         // Cell size must be >= maxDim + padding so colliding pairs are always in
         // adjacent cells (3×3 neighbourhood is sufficient to find all candidates)
         const cellSize = maxDim + padding + 20;
+        const CELL_STRIDE = 65536; // numeric cell key = col * stride + row
 
         for (let iteration = 0; iteration < maxIterations; iteration++) {
             let hasCollision = false;
 
             // Rebuild grid each iteration because positions change
             const grid = new Map();
-            tableNames.forEach(name => {
-                const pos = positions[name];
-                const dim = dims[name];
-                const col = Math.floor((pos.x + dim.width / 2) / cellSize);
-                const row = Math.floor((pos.y + dim.height / 2) / cellSize);
-                const key = `${col},${row}`;
-                if (!grid.has(key)) grid.set(key, []);
-                grid.get(key).push(name);
-            });
+            for (let i = 0; i < n; i++) {
+                const key = Math.floor((pos[i].x + dims[i].width / 2) / cellSize) * CELL_STRIDE
+                    + Math.floor((pos[i].y + dims[i].height / 2) / cellSize);
+                const cell = grid.get(key);
+                if (cell) cell.push(i); else grid.set(key, [i]);
+            }
 
-            for (const name1 of tableNames) {
-                const pos1 = positions[name1];
-                const dim1 = dims[name1];
-                const col = Math.floor((pos1.x + dim1.width / 2) / cellSize);
-                const row = Math.floor((pos1.y + dim1.height / 2) / cellSize);
+            for (let i = 0; i < n; i++) {
+                const pos1 = pos[i];
+                const dim1 = dims[i];
+                const baseKey = Math.floor((pos1.x + dim1.width / 2) / cellSize) * CELL_STRIDE
+                    + Math.floor((pos1.y + dim1.height / 2) / cellSize);
 
                 for (let dc = -1; dc <= 1; dc++) {
                     for (let dr = -1; dr <= 1; dr++) {
-                        const cell = grid.get(`${col + dc},${row + dr}`);
+                        const cell = grid.get(baseKey + dc * CELL_STRIDE + dr);
                         if (!cell) continue;
-                        for (const name2 of cell) {
-                            if (name2 <= name1) continue; // each pair once (lexicographic order)
-                            if (groupOf && groupOf[name1] !== groupOf[name2]) continue;
-                            const pos2 = positions[name2];
-                            const dim2 = dims[name2];
-                            if (this.checkCollision(pos1, dim1, pos2, dim2)) {
-                                hasCollision = true;
-                                this.separateTables(name1, name2, pos1, dim1, pos2, dim2, positions[name1], positions[name2], axis);
-                            }
+                        for (let k = 0; k < cell.length; k++) {
+                            const j = cell[k];
+                            if (rank[j] <= rank[i]) continue; // each pair once (lexicographic order)
+                            if (groups && groups[i] !== groups[j]) continue;
+                            const pos2 = pos[j];
+                            const dim2 = dims[j];
+                            // Inline checkCollision (padded rectangle overlap)
+                            if (pos1.x + dim1.width + padding <= pos2.x ||
+                                pos2.x + dim2.width + padding <= pos1.x ||
+                                pos1.y + dim1.height + padding <= pos2.y ||
+                                pos2.y + dim2.height + padding <= pos1.y) continue;
+                            hasCollision = true;
+                            this.separateTables(tableNames[i], tableNames[j], pos1, dim1, pos2, dim2, pos1, pos2, axis);
                         }
                     }
                 }
@@ -1694,6 +1705,7 @@ export class LayoutEngine {
         // optimizing must never move a table to a different Y band, so Y is
         // locked and only X (within-layer position) is force-adjusted.
         const lockY = this.layoutType === 'hierarchical';
+        const collisionOptions = lockY ? { axis: 'x' } : {};
         const maxIterations = 60;
         // Stop once no table moves more than this in an iteration, rather
         // than always running a fixed count — a layout that's already good
@@ -1820,10 +1832,14 @@ export class LayoutEngine {
             });
 
             // Resolve collisions each iteration to prevent accumulation of overlaps.
-            this.resolveCollisions(positions, tablesData, lockY ? { axis: 'x' } : {});
+            // Only a few passes here — the next iteration continues from where this
+            // one stopped, and the full resolve after the loop guarantees no overlaps.
+            this.resolveCollisions(positions, tablesData, { ...collisionOptions, maxPasses: 6 });
 
             if (maxMove < equilibriumStep) break;
         }
+
+        this.resolveCollisions(positions, tablesData, collisionOptions);
 
         return positions;
     }
