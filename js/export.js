@@ -490,7 +490,10 @@ export class ExportManager {
             createTable += ';\n';
 
             if (table.description) {
-                statements.push(`-- ${table.description}`);
+                // Prefix every line so a multi-line description cannot escape the comment
+                String(table.description)
+                    .split(/\r\n|[\r\n]/)
+                    .forEach(line => statements.push(`-- ${line}`));
             }
             statements.push(createTable);
         });
@@ -501,7 +504,7 @@ export class ExportManager {
 
             foreignKeys.forEach((fk, index) => {
                 let alterTable = `ALTER TABLE ${this.quoteIdentifier(fk.table, dialect)}
-  ADD CONSTRAINT fk_${fk.table}_${fk.column}
+  ADD CONSTRAINT ${this.quoteIdentifier(this.generateName('fk', fk.table, fk.column), dialect)}
   FOREIGN KEY (${this.quoteIdentifier(fk.column, dialect)})
   REFERENCES ${this.quoteIdentifier(fk.refTable, dialect)} (${this.quoteIdentifier(fk.refColumn, dialect)})`;
                 if (fk.onDelete) alterTable += `\n  ON DELETE ${fk.onDelete}`;
@@ -515,7 +518,7 @@ export class ExportManager {
         // Add indexes
         statements.push('\n-- Indexes for Foreign Keys\n');
         foreignKeys.forEach(fk => {
-            const createIndex = `CREATE INDEX idx_${fk.table}_${fk.column} ON ${this.quoteIdentifier(fk.table, dialect)} (${this.quoteIdentifier(fk.column, dialect)});`;
+            const createIndex = `CREATE INDEX ${this.quoteIdentifier(this.generateName('idx', fk.table, fk.column), dialect)} ON ${this.quoteIdentifier(fk.table, dialect)} (${this.quoteIdentifier(fk.column, dialect)});`;
             statements.push(createIndex);
         });
 
@@ -531,14 +534,33 @@ export class ExportManager {
     quoteIdentifier(identifier, dialect) {
         switch (dialect) {
             case 'mysql':
-                return `\`${identifier}\``;
+                return `\`${String(identifier).replace(/`/g, '``')}\``;
             case 'postgresql':
-                return `"${identifier}"`;
             case 'sqlite':
-                return `"${identifier}"`;
+                return `"${String(identifier).replace(/"/g, '""')}"`;
             default:
                 return identifier;
         }
+    }
+
+    /**
+     * Build a safe constraint/index name: [A-Za-z0-9_] only, capped at 63 chars
+     * (PostgreSQL limit), with a short hash of the raw parts so distinct inputs
+     * stay distinct after sanitising/truncating.
+     * @param {string} prefix - Name prefix (fk, idx)
+     * @param {string} table - Table name
+     * @param {string} column - Column name
+     * @returns {string} Safe identifier
+     */
+    generateName(prefix, table, column) {
+        const raw = `${prefix}_${table}_${column}`;
+        const clean = raw.replace(/[^A-Za-z0-9_]/g, '_');
+        if (clean === raw && raw.length <= 63) return raw;
+        let hash = 5381;
+        for (let i = 0; i < raw.length; i++) {
+            hash = ((hash * 33) ^ raw.charCodeAt(i)) >>> 0;
+        }
+        return `${clean.slice(0, 54)}_${hash.toString(16).padStart(8, '0')}`;
     }
 
     /**
