@@ -1919,16 +1919,22 @@ export class LayoutEngine {
             });
         });
 
+        // Ungrouped tables share one collision key but are not a group box:
+        // they may be scattered (e.g. pushed out of groups by refit), and one
+        // bounding box around them would cover the groups between them.
         const ungroupedKey = this.ungroupedKey(groups);
+        const ungrouped = [];
         Object.keys(optimized).forEach(tableName => {
             if (!groupByTable[tableName]) {
                 groupByTable[tableName] = ungroupedKey;
+                ungrouped.push(tableName);
             }
         });
 
         const groupMembers = {};
         Object.keys(groupByTable).forEach(tableName => {
             const groupKey = groupByTable[tableName];
+            if (groupKey === ungroupedKey) return;
             if (!groupMembers[groupKey]) {
                 groupMembers[groupKey] = [];
             }
@@ -2096,6 +2102,9 @@ export class LayoutEngine {
         // case that growth now overlaps the group we just separated it from.
         this.resolveCollisions(optimized, tablesData, { groupOf: groupByTable });
         this._resolveGroupBoxOverlaps(optimized, tablesData, groupMembers);
+        this._pushUngroupedOutOfGroups(optimized, tablesData, groupMembers, ungrouped);
+        this.resolveCollisions(optimized, tablesData, { groupOf: groupByTable });
+        this._pushUngroupedOutOfGroups(optimized, tablesData, groupMembers, ungrouped);
 
         return optimized;
     }
