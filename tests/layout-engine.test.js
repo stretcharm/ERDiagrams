@@ -1033,5 +1033,38 @@ describe('LayoutEngine', () => {
 
             expect(() => engine.optimizeGroupedLayout(positions, tablesData, [], groups)).not.toThrow();
         });
+
+        test('scattered ungrouped tables do not form one box that shoves groups away', () => {
+            const tableNames = ['a', 'b', 'left', 'right'];
+            const tablesData = Object.fromEntries(tableNames.map(n => [n, { columns: [] }]));
+            const groups = { g1: { tables: ['a'] }, g2: { tables: ['b'] } };
+            // Ungrouped tables either side of both groups: their bounding box covers them
+            const positions = {
+                a: { x: 1200, y: 1000 },
+                b: { x: 2200, y: 1000 },
+                left: { x: 100, y: 1000 },
+                right: { x: 3400, y: 1000 }
+            };
+
+            const optimized = engine.optimizeGroupedLayout(positions, tablesData, [], groups);
+            ['a', 'b'].forEach(name => {
+                expect(Math.abs(optimized[name].x - positions[name].x)).toBeLessThan(100);
+                expect(Math.abs(optimized[name].y - positions[name].y)).toBeLessThan(100);
+            });
+        });
+
+        test('pushes an ungrouped table out of a group box', () => {
+            const tablesData = { a: { columns: [] }, loose: { columns: [] } };
+            const groups = { g1: { tables: ['a'] } };
+            const positions = { a: { x: 1000, y: 1000 }, loose: { x: 1010, y: 1010 } };
+
+            const optimized = engine.optimizeGroupedLayout(positions, tablesData, [], groups);
+            const box = engine._computeGroupBox(['a'], optimized, tablesData);
+            const dim = engine.getTableDimensions('loose', tablesData.loose);
+            const p = optimized.loose;
+            const inside = p.x < box.x + box.width && p.x + dim.width > box.x &&
+                p.y < box.y + box.height && p.y + dim.height > box.y;
+            expect(inside).toBe(false);
+        });
     });
 });
