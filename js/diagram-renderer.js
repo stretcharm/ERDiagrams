@@ -1,8 +1,8 @@
 // Diagram Renderer for ER Diagram Viewer
 
-import { CONFIG } from './config.js?v=20261002-3';
-import { createSVGElement, rectanglesOverlap, pickTextColor } from './utils.js?v=20261002-3';
-import { layoutEngine } from './layout-engine.js?v=20261002-3';
+import { CONFIG } from './config.js?v=20261002-4';
+import { createSVGElement, rectanglesOverlap, pickTextColor } from './utils.js?v=20261002-4';
+import { layoutEngine } from './layout-engine.js?v=20261002-4';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -192,18 +192,7 @@ export class DiagramRenderer {
 
         const collapsedGroups = settings.collapsedGroups || {};
 
-        // A table listed in several groups belongs only to the first one listed
-        // (same rule as the layout), so it counts toward just that group's box.
-        let groups = data.groups;
-        if (groups) {
-            const claimed = new Set();
-            groups = {};
-            Object.keys(data.groups).forEach(gKey => {
-                const tables = (data.groups[gKey].tables || []).filter(t => !claimed.has(t));
-                tables.forEach(t => claimed.add(t));
-                groups[gKey] = { ...data.groups[gKey], tables };
-            });
-        }
+        const groups = data.groups ? this.claimGroupTables(data.groups) : data.groups;
 
         // Build collapsed-table lookup for renderRelationships to filter intra-group edges
         if (groups) {
@@ -563,10 +552,31 @@ export class DiagramRenderer {
     }
 
     /**
+     * A table listed in several groups belongs only to the first one listed (same rule
+     * as the layout), so it counts toward just that group's box.
+     * @param {Object} groups - YAML groups
+     * @returns {Object} Groups with each table kept only in its first group
+     */
+    claimGroupTables(groups) {
+        const claimed = new Set();
+        const result = {};
+        Object.keys(groups).forEach(gKey => {
+            const tables = (groups[gKey].tables || []).filter(t => !claimed.has(t));
+            tables.forEach(t => claimed.add(t));
+            result[gKey] = { ...groups[gKey], tables };
+        });
+        return result;
+    }
+
+    /**
      * Refit group boxes to actual rendered table sizes
      * @param {Object} groups - Groups data
      */
     refitGroups(groups) {
+        // Claim among the groups actually drawn (focus mode draws only one), as render() does
+        groups = this.claimGroupTables(
+            Object.fromEntries(Object.entries(groups).filter(([k]) => this.tableGroups.has(k)))
+        );
         // Use canvas-local coordinates (offsetLeft/Top) rather than screen-space
         // getBoundingClientRect, which is incorrect when canvas zoom/pan is non-identity.
         Object.keys(groups).forEach(groupKey => {

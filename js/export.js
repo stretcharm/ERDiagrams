@@ -1,13 +1,15 @@
 // Export functionality for ER Diagram Viewer
 
-import { showToast, downloadFile } from './utils.js?v=20261002-3';
-import { diagramRenderer } from './diagram-renderer.js?v=20261002-3';
+import { showToast, downloadFile } from './utils.js?v=20261002-4';
+import { diagramRenderer } from './diagram-renderer.js?v=20261002-4';
 
 // Run bytes through a Compression/DecompressionStream and collect the output
 async function pipeThrough(bytes, stream) {
     const writer = stream.writable.getWriter();
-    writer.write(bytes);
-    writer.close();
+    // Not awaited (the reads below drain the stream); a stream error also rejects
+    // those reads, which report it, so these promises' copies are swallowed
+    writer.write(bytes).catch(() => {});
+    writer.close().catch(() => {});
     const chunks = [];
     const reader = stream.readable.getReader();
     for (let r = await reader.read(); !r.done; r = await reader.read()) {
@@ -110,7 +112,8 @@ export class ExportManager {
         const restoreViewport = this._mountAllForExport();
         try {
             const colors = this._resolveThemeColors();
-            const svgClone = this.svgElement.cloneNode(true);
+            // render() replaces the canvas SVG, so use the renderer's live layer
+            const svgClone = (diagramRenderer.svgLayer || this.svgElement).cloneNode(true);
 
             // Resolve var(--*) on cloned connector paths/markers
             this._inlineColorsOnSVGClone(svgClone, colors);

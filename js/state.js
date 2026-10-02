@@ -1,7 +1,7 @@
 // State Management for ER Diagram Viewer
 
-import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261002-3';
-import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20261002-3';
+import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261002-4';
+import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20261002-4';
 
 /**
  * State Manager class with observer pattern and history tracking
@@ -35,6 +35,7 @@ export class StateManager {
             // Focus/solo mode
             focusedGroup: null,
             preFocusTransform: null,
+            preFocusPositions: null,
 
             // Dimensions cache
             tableDimensions: new Map(),
@@ -307,7 +308,8 @@ export class StateManager {
         try {
             const stateToSave = {
                 settings: this.state.settings,
-                tablePositions: this.state.tablePositions,
+                // While a group is focused, tablePositions holds its temporary layout
+                tablePositions: this.state.preFocusPositions || this.state.tablePositions,
                 yamlData: this.state.yamlData,
                 zoom: this.state.zoom,
                 pan: this.state.pan,
@@ -418,6 +420,7 @@ export class StateManager {
             tablePositions: {},
             focusedGroup: null,
             preFocusTransform: null,
+            preFocusPositions: null,
             collapsedGroups: {},
             tableDimensions: new Map(),
         };

@@ -54,8 +54,11 @@ export class SQLParser {
         // SQL Server batch separators: a line consisting only of GO
         const noGo = noBlockComments.replace(/^[ \t]*GO[ \t]*$/gim, ';');
 
+        // psql meta-commands (\set, \copy, \i ...) end at the line break, not a semicolon
+        const noMeta = noGo.replace(/^[ \t]*\\.*$/gm, '');
+
         // Split into statements on semicolons (respecting parentheses)
-        const statements = this.splitStatements(noGo);
+        const statements = this.splitStatements(noMeta);
 
         for (const raw of statements) {
             const stmt = raw.trim();
@@ -77,9 +80,10 @@ export class SQLParser {
             }
         }
 
-        // Apply deferred foreign keys and key constraints
-        this.applyPendingForeignKeys(errors);
+        // Apply deferred key constraints, then foreign keys (an FK without a column list
+        // resolves to a primary key that may have been added by ALTER TABLE)
         this.applyPendingKeys(errors);
+        this.applyPendingForeignKeys(errors);
 
         return {
             tables: this.tables,
@@ -153,7 +157,7 @@ export class SQLParser {
             // String literals and quoted identifiers
             if (closer) {
                 if (ch === closer) closer = null;
-            } else if (ch === "'" || ch === '"' || ch === '`' || ch === '[') {
+            } else if (ch === "'" || ch === '"' || ch === '`' || this.isBracketIdentifier(sql, i)) {
                 closer = ch === '[' ? ']' : ch;
             } else {
                 if (ch === '(') depth++;
@@ -193,6 +197,11 @@ export class SQLParser {
         // Strip schema prefix (public.users → users)
         const tableName = this.tableNameOf(nameMatch[1]);
 
+        // A partition (CREATE TABLE child PARTITION OF parent ...) has no columns of its own
+        if (/^\s*PARTITION\s+OF\b/i.test(stmt.slice(nameMatch.index + nameMatch[0].length))) {
+            return;
+        }
+
         // Extract the column/constraint block between first ( after the name and last )
         const bodyStart = stmt.indexOf('(', nameMatch.index + nameMatch[0].length);
         const bodyEnd = bodyStart === -1 ? -1 : this.findClosingParen(stmt, bodyStart);
@@ -226,7 +235,7 @@ export class SQLParser {
             // Table-level UNIQUE
             if (
                 new RegExp(
-                    `^${CONSTRAINT_PREFIX}UNIQUE(\\s+(KEY|INDEX|(NON)?CLUSTERED)(\\s+[^\\s(]+)?)?\\s*\\(`,
+                    `^${CONSTRAINT_PREFIX}UNIQUE(\\s+(KEY|INDEX|(NON)?CLUSTERED)(\\s+[^\\s(]+)?)?(\\s+NULLS\\s+(NOT\\s+)?DISTINCT)?\\s*\\(`,
                     'i'
                 ).test(trimmed)
             ) {
@@ -242,11 +251,12 @@ export class SQLParser {
             }
 
             // Table-level KEY/INDEX (MySQL): not a column definition. Requires an optional
-            // index name then a column list starting with an identifier, so a column named
-            // `key` (e.g. `key VARCHAR(100)`) is not mistaken for one.
+            // index name and USING / [NON]CLUSTERED, then a column list starting with an
+            // identifier or a functional "((", so a column named `key` (e.g.
+            // `key VARCHAR(100)`) is not mistaken for one.
             if (
                 new RegExp(
-                    `^${CONSTRAINT_PREFIX}(KEY|INDEX|FULLTEXT(\\s+KEY|\\s+INDEX)?|SPATIAL(\\s+KEY|\\s+INDEX)?)\\s+(\\S+\\s*)?\\(\\s*[A-Za-z_\`"[]`,
+                    `^${CONSTRAINT_PREFIX}(KEY|INDEX|FULLTEXT(\\s+KEY|\\s+INDEX)?|SPATIAL(\\s+KEY|\\s+INDEX)?)\\s+(\\S+\\s*)?((USING\\s+\\w+|(NON)?CLUSTERED)\\s*)?\\(\\s*[A-Za-z_\`"[(]`,
                     'i'
                 ).test(trimmed)
             ) {
@@ -645,6 +655,20 @@ export class SQLParser {
     }
 
     /**
+     * Whether the "[" at index i opens a [bracketed] identifier (SQL Server / SQLite).
+     * Postgres array syntax (text[], ARRAY['a]b']) does not: a bracketed identifier
+     * closes on the same line with no quote inside.
+     * @param {string} text
+     * @param {number} i
+     * @returns {boolean}
+     */
+    isBracketIdentifier(text, i) {
+        if (text[i] !== '[') return false;
+        const end = text.indexOf(']', i);
+        return end !== -1 && !/['"\n]/.test(text.slice(i + 1, end));
+    }
+
+    /**
      * Index of the ")" matching the "(" at openIdx, skipping quoted text; -1 if unbalanced.
      * @param {string} text
      * @param {number} openIdx
@@ -658,7 +682,12 @@ export class SQLParser {
             const ch = text[i];
             if (closer) {
                 if (ch === closer) closer = null;
-            } else if (ch === "'" || ch === '"' || ch === '`' || ch === '[') {
+            } else if (
+                ch === "'" ||
+                ch === '"' ||
+                ch === '`' ||
+                this.isBracketIdentifier(text, i)
+            ) {
                 closer = ch === '[' ? ']' : ch;
             } else if (ch === '(') {
                 depth++;
@@ -676,7 +705,8 @@ export class SQLParser {
      * @returns {string|null}
      */
     extractDefault(def) {
-        const start = def.match(/(?<!\bSET\s+)\bDEFAULT\s+/i);
+        // Not SET DEFAULT (an FK action) or GENERATED BY DEFAULT AS IDENTITY
+        const start = def.match(/(?<!\b(?:SET|BY)\s+)\bDEFAULT\s+/i);
         if (!start) return null;
 
         const from = start.index + start[0].length;
@@ -685,6 +715,9 @@ export class SQLParser {
             const close = this.findClosingParen(def, i);
             i = close === -1 ? def.length : close + 1;
         };
+
+        // Prefixed string literal: N'..', E'..', B'..', X'..'
+        if (/^[NEBX]'/i.test(def.slice(i, i + 2))) i++;
 
         if (def[i] === "'") {
             i++;
@@ -724,7 +757,12 @@ export class SQLParser {
 
             if (closer) {
                 if (ch === closer) closer = null;
-            } else if (ch === "'" || ch === '"' || ch === '`' || ch === '[') {
+            } else if (
+                ch === "'" ||
+                ch === '"' ||
+                ch === '`' ||
+                this.isBracketIdentifier(text, i)
+            ) {
                 closer = ch === '[' ? ']' : ch;
             } else {
                 if (ch === '(') depth++;
@@ -777,7 +815,10 @@ export class SQLParser {
         for (let i = 0; i < text.length; i++) {
             const ch = text[i];
 
-            if ((ch === "'" || ch === '"' || ch === '`' || ch === '[') && !inQuote) {
+            if (
+                (ch === "'" || ch === '"' || ch === '`' || this.isBracketIdentifier(text, i)) &&
+                !inQuote
+            ) {
                 inQuote = true;
                 quoteChar = ch === '[' ? ']' : ch;
                 current += ch;

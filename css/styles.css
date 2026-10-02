@@ -652,6 +652,8 @@ input:focus {
 
 .table-body.scroll-limited {
     overflow-y: auto;
+    /* The viewport disables touch gestures for panning; keep vertical scrolling here */
+    touch-action: pan-y;
 }
 
 .table-scroll-hint {

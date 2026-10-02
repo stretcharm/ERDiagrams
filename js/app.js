@@ -1,6 +1,6 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261002-3';
+import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261002-4';
 import {
     showToast,
     validateYAML,
@@ -11,12 +11,12 @@ import {
     clamp,
     zoomAnchoredPan,
     withAlpha,
-} from './utils.js?v=20261002-3';
-import { stateManager } from './state.js?v=20261002-3';
-import { layoutEngine } from './layout-engine.js?v=20261002-3';
-import { diagramRenderer } from './diagram-renderer.js?v=20261002-3';
-import { exportManager } from './export.js?v=20261002-3';
-import { sqlParser } from './sql-parser.js?v=20261002-3';
+} from './utils.js?v=20261002-4';
+import { stateManager } from './state.js?v=20261002-4';
+import { layoutEngine } from './layout-engine.js?v=20261002-4';
+import { diagramRenderer } from './diagram-renderer.js?v=20261002-4';
+import { exportManager } from './export.js?v=20261002-4';
+import { sqlParser } from './sql-parser.js?v=20261002-4';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -186,7 +186,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261002-3', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261002-4', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
@@ -1693,8 +1693,10 @@ class ERDiagramApp {
 
     /**
      * Persist current YAML object back to text stores (modal/editor/state).
+     * @param {string|null} [patchedText] - Text to store instead of a re-dump
+     * @param {boolean} [saveHistory=true] - Record an undo step
      */
-    persistYamlFromData(patchedText = null) {
+    persistYamlFromData(patchedText = null, saveHistory = true) {
         if (!this.yamlData) return;
 
         const yamlText =
@@ -1704,7 +1706,7 @@ class ERDiagramApp {
                 lineWidth: -1,
             });
 
-        stateManager.setState({ yamlData: yamlText }, yamlText);
+        stateManager.setState({ yamlData: yamlText }, yamlText, saveHistory);
         this.elements.yamlInput.value = yamlText;
 
         if (this.editorOpen) {
@@ -1915,8 +1917,10 @@ class ERDiagramApp {
             delete table.view;
         }
 
-        this.persistTableViewEdits(detail.tableName, edits);
-        if (detail.setting === 'detail_mode') {
+        // A relayout records the undo step (with the new YAML), so one change is one step
+        const relayout = detail.setting !== 'detail_mode';
+        this.persistTableViewEdits(detail.tableName, edits, !relayout);
+        if (!relayout) {
             // Keep positions, then re-route once the table has its new height
             this.rerenderWithCurrentPositions();
             afterLayout(() => {
@@ -1934,8 +1938,9 @@ class ERDiagramApp {
      * formatting survive; falls back to a full re-dump if the text can't be patched.
      * @param {string} tableName - Table whose view block changed
      * @param {Array<[string, (string|number|null)]>} edits - [key, value] pairs (null removes)
+     * @param {boolean} [saveHistory=true] - Record an undo step for the YAML change
      */
-    persistTableViewEdits(tableName, edits) {
+    persistTableViewEdits(tableName, edits, saveHistory = true) {
         // Patch the loaded text, not the modal/editor box, which may hold unloaded pasted text
         let patched = stateManager.get('yamlData') || '';
         for (const [key, value] of edits) {
@@ -1958,7 +1963,7 @@ class ERDiagramApp {
                 'warning'
             );
         }
-        this.persistYamlFromData(patched);
+        this.persistYamlFromData(patched, saveHistory);
     }
 
     /**
@@ -2004,6 +2009,13 @@ class ERDiagramApp {
      * Wheel / trackpad-pinch (ctrl+wheel) zoom anchored at the cursor.
      */
     handleWheel(e) {
+        // Let a scroll-limited table body scroll its hidden columns until it hits an end
+        const body = e.target.closest?.('.table-body');
+        if (!e.ctrlKey && body && body.scrollHeight > body.clientHeight) {
+            const atTop = body.scrollTop <= 0;
+            const atBottom = body.scrollTop + body.clientHeight >= body.scrollHeight - 1;
+            if ((e.deltaY < 0 && !atTop) || (e.deltaY > 0 && !atBottom)) return;
+        }
         e.preventDefault();
         const unit = e.deltaMode === 1 ? 16 : 1;
         const sensitivity = e.ctrlKey ? 0.01 : 0.002;
@@ -2348,6 +2360,7 @@ class ERDiagramApp {
             // Stash the full pre-focus layout so exitFocusMode can restore manual
             // arrangements instead of recalculating from scratch
             this._preFocusPositions = stateManager.get('tablePositions');
+            stateManager.setState({ preFocusPositions: this._preFocusPositions }, undefined, false);
         }
         stateManager.setState({ focusedGroup: groupKey }, undefined, false);
         this._focusedGroup = groupKey;
@@ -2384,7 +2397,11 @@ class ERDiagramApp {
     exitFocusMode() {
         const preFocus = stateManager.get('preFocusTransform');
         const restorePositions = this._preFocusPositions;
-        stateManager.setState({ focusedGroup: null, preFocusTransform: null }, undefined, false);
+        stateManager.setState(
+            { focusedGroup: null, preFocusTransform: null, preFocusPositions: null },
+            undefined,
+            false
+        );
         this._focusedGroup = null;
         this.hideFocusBanner();
 
@@ -2426,7 +2443,11 @@ class ERDiagramApp {
         if (restorePositions && this._preFocusPositions) {
             stateManager.setState({ tablePositions: this._preFocusPositions }, undefined, false);
         }
-        stateManager.setState({ focusedGroup: null, preFocusTransform: null }, undefined, false);
+        stateManager.setState(
+            { focusedGroup: null, preFocusTransform: null, preFocusPositions: null },
+            undefined,
+            false
+        );
         this._focusedGroup = null;
         this._preFocusPositions = null;
         this.hideFocusBanner();
