@@ -1,6 +1,6 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, THEMES, DEFAULT_SETTINGS } from './config.js?v=20261001-23';
+import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261002-2';
 import {
     showToast,
     validateYAML,
@@ -14,10 +14,10 @@ import {
     zoomAnchoredPan,
     withAlpha
 } from './utils.js?v=20261001-23';
-import { stateManager } from './state.js?v=20261001-23';
-import { layoutEngine } from './layout-engine.js?v=20261002-1';
-import { diagramRenderer } from './diagram-renderer.js?v=20261002-1';
-import { exportManager } from './export.js?v=20261002-1';
+import { stateManager } from './state.js?v=20261002-2';
+import { layoutEngine } from './layout-engine.js?v=20261002-2';
+import { diagramRenderer } from './diagram-renderer.js?v=20261002-2';
+import { exportManager } from './export.js?v=20261002-2';
 import { sqlParser } from './sql-parser.js?v=20261001-23';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
@@ -186,7 +186,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261002-1', { type: 'module' });
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261002-2', { type: 'module' });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;

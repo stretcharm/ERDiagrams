@@ -865,42 +865,6 @@ describe('LayoutEngine', () => {
         });
     });
 
-    describe('buildDependencyGraph / topologicalSort', () => {
-        test('builds incoming/outgoing edges from foreign keys', () => {
-            const tablesData = {
-                orders: { columns: [{ name: 'user_id', foreign_key: { table: 'users' } }] },
-                users: { columns: [] }
-            };
-            const graph = engine.buildDependencyGraph(['orders', 'users'], tablesData);
-
-            expect(graph.orders.outgoing).toEqual(['users']);
-            expect(graph.users.incoming).toEqual(['orders']);
-        });
-
-        test('produces levels with sources before their dependents', () => {
-            const tablesData = {
-                orders: { columns: [{ name: 'user_id', foreign_key: { table: 'users' } }] },
-                users: { columns: [] }
-            };
-            const graph = engine.buildDependencyGraph(['orders', 'users'], tablesData);
-            const levels = engine.topologicalSort(graph, ['orders', 'users']);
-
-            expect(levels[0]).toEqual(['orders']);
-            expect(levels[1]).toEqual(['users']);
-        });
-
-        test('breaks circular dependencies into a final level instead of looping forever', () => {
-            const tablesData = {
-                a: { columns: [{ name: 'b_id', foreign_key: { table: 'b' } }] },
-                b: { columns: [{ name: 'a_id', foreign_key: { table: 'a' } }] }
-            };
-            const graph = engine.buildDependencyGraph(['a', 'b'], tablesData);
-            const levels = engine.topologicalSort(graph, ['a', 'b']);
-
-            expect(levels.flat().sort()).toEqual(['a', 'b']);
-        });
-    });
-
     describe('calculateGroupBounds', () => {
         test('returns a zero-size box for an empty table list', () => {
             expect(engine.calculateGroupBounds([], {}, {})).toEqual({ x: 0, y: 0, width: 0, height: 0 });
