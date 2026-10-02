@@ -66,7 +66,7 @@ function dockPoints(renderer, fromRect, toRect) {
     const toDir = points.toSide === 'right' ? 1 : -1;
     return {
         from: { x: points.from.x + fromDir * renderer.connectorEgressGap, y: points.from.y },
-        to: { x: points.to.x + toDir * renderer.connectorEgressGap, y: points.to.y }
+        to: { x: points.to.x + toDir * renderer.connectorEgressGap, y: points.to.y },
     };
 }
 
@@ -111,8 +111,18 @@ describe('obstacle-aware routing (150-table fixture)', () => {
         relationships.forEach(rel => {
             const fromDim = engine.getTableDimensions(rel.from, tablesData[rel.from]);
             const toDim = engine.getTableDimensions(rel.to, tablesData[rel.to]);
-            const fromRect = { x: positions[rel.from].x, y: positions[rel.from].y, width: fromDim.width, height: fromDim.height };
-            const toRect = { x: positions[rel.to].x, y: positions[rel.to].y, width: toDim.width, height: toDim.height };
+            const fromRect = {
+                x: positions[rel.from].x,
+                y: positions[rel.from].y,
+                width: fromDim.width,
+                height: fromDim.height,
+            };
+            const toRect = {
+                x: positions[rel.to].x,
+                y: positions[rel.to].y,
+                width: toDim.width,
+                height: toDim.height,
+            };
             const { from, to } = dockPoints(renderer, fromRect, toRect);
             const edgeObstacles = obstacles.filter(o => o.name !== rel.from && o.name !== rel.to);
 
@@ -145,8 +155,18 @@ describe('obstacle-aware routing (10-table fixture)', () => {
         relationships.forEach(rel => {
             const fromDim = engine.getTableDimensions(rel.from, tablesData[rel.from]);
             const toDim = engine.getTableDimensions(rel.to, tablesData[rel.to]);
-            const fromRect = { x: positions[rel.from].x, y: positions[rel.from].y, width: fromDim.width, height: fromDim.height };
-            const toRect = { x: positions[rel.to].x, y: positions[rel.to].y, width: toDim.width, height: toDim.height };
+            const fromRect = {
+                x: positions[rel.from].x,
+                y: positions[rel.from].y,
+                width: fromDim.width,
+                height: fromDim.height,
+            };
+            const toRect = {
+                x: positions[rel.to].x,
+                y: positions[rel.to].y,
+                width: toDim.width,
+                height: toDim.height,
+            };
             const { from, to } = dockPoints(renderer, fromRect, toRect);
             const edgeObstacles = obstacles.filter(o => o.name !== rel.from && o.name !== rel.to);
 

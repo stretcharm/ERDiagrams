@@ -9,7 +9,7 @@ describe('parseColor', () => {
         ['#4A9EFF80', { r: 74, g: 158, b: 255, a: 0x80 / 255 }],
         ['rgb(255, 255, 0)', { r: 255, g: 255, b: 0, a: 1 }],
         ['rgb(255 255 0)', { r: 255, g: 255, b: 0, a: 1 }],
-        ['rgba(10, 20, 30, 0.5)', { r: 10, g: 20, b: 30, a: 0.5 }]
+        ['rgba(10, 20, 30, 0.5)', { r: 10, g: 20, b: 30, a: 0.5 }],
     ])('parses %s', (input, expected) => {
         expect(parseColor(input)).toEqual(expected);
     });
@@ -58,7 +58,11 @@ describe('theme contrast (WCAG AA 4.5:1)', () => {
     test.each(Object.entries(THEMES))('%s header and group title text', (name, theme) => {
         const accent = parseColor(theme.colors['--accent-color']);
         const groupBorder = parseColor(theme.colors['--group-border']);
-        expect(contrastRatio(accent, parseColor(theme.colors['--accent-contrast']))).toBeGreaterThanOrEqual(4.5);
-        expect(contrastRatio(groupBorder, parseColor(pickTextColor(theme.colors['--group-border'])))).toBeGreaterThanOrEqual(4.5);
+        expect(
+            contrastRatio(accent, parseColor(theme.colors['--accent-contrast']))
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+            contrastRatio(groupBorder, parseColor(pickTextColor(theme.colors['--group-border'])))
+        ).toBeGreaterThanOrEqual(4.5);
     });
 });

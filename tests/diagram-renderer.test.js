@@ -6,8 +6,13 @@ import { layoutEngine } from '../js/layout-engine.js';
 describe('MinHeap', () => {
     test('pop returns items in ascending f order', () => {
         const heap = new MinHeap();
-        [{ id: 'a', f: 5 }, { id: 'b', f: 1 }, { id: 'c', f: 3 }, { id: 'd', f: 4 }, { id: 'e', f: 2 }]
-            .forEach(item => heap.push(item));
+        [
+            { id: 'a', f: 5 },
+            { id: 'b', f: 1 },
+            { id: 'c', f: 3 },
+            { id: 'd', f: 4 },
+            { id: 'e', f: 2 },
+        ].forEach(item => heap.push(item));
 
         const order = [];
         while (heap.size > 0) {
@@ -60,13 +65,22 @@ describe('DiagramRenderer', () => {
                 nodes: {
                     start: { x: 0, y: 0 },
                     mid: { x: 1, y: 0 },
-                    end: { x: 2, y: 0 }
+                    end: { x: 2, y: 0 },
                 },
                 edges: {
-                    start: [{ to: 'mid', cost: 1 }, { to: 'end', cost: 5 }],
-                    mid: [{ to: 'start', cost: 1 }, { to: 'end', cost: 1 }],
-                    end: [{ to: 'mid', cost: 1 }, { to: 'start', cost: 5 }]
-                }
+                    start: [
+                        { to: 'mid', cost: 1 },
+                        { to: 'end', cost: 5 },
+                    ],
+                    mid: [
+                        { to: 'start', cost: 1 },
+                        { to: 'end', cost: 1 },
+                    ],
+                    end: [
+                        { to: 'mid', cost: 1 },
+                        { to: 'start', cost: 5 },
+                    ],
+                },
             };
 
             const result = renderer.shortestPath(graph, 'start', 'end');
@@ -81,13 +95,13 @@ describe('DiagramRenderer', () => {
                 nodes: {
                     start: { x: 0, y: 0 },
                     isolated: { x: 5, y: 5 },
-                    end: { x: 10, y: 10 }
+                    end: { x: 10, y: 10 },
                 },
                 edges: {
                     start: [{ to: 'isolated', cost: 1 }],
                     isolated: [{ to: 'start', cost: 1 }],
-                    end: []
-                }
+                    end: [],
+                },
             };
 
             expect(renderer.shortestPath(graph, 'start', 'end')).toBeNull();
@@ -104,14 +118,26 @@ describe('DiagramRenderer', () => {
                     start: { x: 0, y: 0 },
                     viaShort: { x: 1, y: 0 },
                     viaLong: { x: 0, y: 1 },
-                    end: { x: 2, y: 0 }
+                    end: { x: 2, y: 0 },
                 },
                 edges: {
-                    start: [{ to: 'viaShort', cost: 1 }, { to: 'viaLong', cost: 1 }],
-                    viaShort: [{ to: 'start', cost: 1 }, { to: 'end', cost: 1 }],
-                    viaLong: [{ to: 'start', cost: 1 }, { to: 'end', cost: 10 }],
-                    end: [{ to: 'viaShort', cost: 1 }, { to: 'viaLong', cost: 10 }]
-                }
+                    start: [
+                        { to: 'viaShort', cost: 1 },
+                        { to: 'viaLong', cost: 1 },
+                    ],
+                    viaShort: [
+                        { to: 'start', cost: 1 },
+                        { to: 'end', cost: 1 },
+                    ],
+                    viaLong: [
+                        { to: 'start', cost: 1 },
+                        { to: 'end', cost: 10 },
+                    ],
+                    end: [
+                        { to: 'viaShort', cost: 1 },
+                        { to: 'viaLong', cost: 10 },
+                    ],
+                },
             };
 
             const result = renderer.shortestPath(graph, 'start', 'end');
@@ -124,11 +150,15 @@ describe('DiagramRenderer', () => {
         const obstacle = { x1: 10, y1: 10, x2: 20, y2: 20 };
 
         test('a horizontal segment passing through an obstacle is blocked', () => {
-            expect(renderer.isSegmentClear({ x: 0, y: 15 }, { x: 30, y: 15 }, [obstacle])).toBe(false);
+            expect(renderer.isSegmentClear({ x: 0, y: 15 }, { x: 30, y: 15 }, [obstacle])).toBe(
+                false
+            );
         });
 
         test('a vertical segment passing through an obstacle is blocked', () => {
-            expect(renderer.isSegmentClear({ x: 15, y: 0 }, { x: 15, y: 30 }, [obstacle])).toBe(false);
+            expect(renderer.isSegmentClear({ x: 15, y: 0 }, { x: 15, y: 30 }, [obstacle])).toBe(
+                false
+            );
         });
 
         test('a segment that does not intersect the obstacle is clear', () => {
@@ -140,28 +170,55 @@ describe('DiagramRenderer', () => {
         });
 
         test('a segment running exactly along the obstacle edge is clear (no overlap interior)', () => {
-            expect(renderer.isSegmentClear({ x: 10, y: 0 }, { x: 10, y: 30 }, [obstacle])).toBe(true);
+            expect(renderer.isSegmentClear({ x: 10, y: 0 }, { x: 10, y: 30 }, [obstacle])).toBe(
+                true
+            );
         });
     });
 
     describe('normalizeOrthogonalPoints', () => {
         test('collapses consecutive duplicate points', () => {
-            const points = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 10, y: 0 }];
-            expect(renderer.normalizeOrthogonalPoints(points)).toEqual([{ x: 0, y: 0 }, { x: 10, y: 0 }]);
+            const points = [
+                { x: 0, y: 0 },
+                { x: 0, y: 0 },
+                { x: 10, y: 0 },
+            ];
+            expect(renderer.normalizeOrthogonalPoints(points)).toEqual([
+                { x: 0, y: 0 },
+                { x: 10, y: 0 },
+            ]);
         });
 
         test('collapses collinear middle points on a straight horizontal run', () => {
-            const points = [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 10, y: 0 }];
-            expect(renderer.normalizeOrthogonalPoints(points)).toEqual([{ x: 0, y: 0 }, { x: 10, y: 0 }]);
+            const points = [
+                { x: 0, y: 0 },
+                { x: 5, y: 0 },
+                { x: 10, y: 0 },
+            ];
+            expect(renderer.normalizeOrthogonalPoints(points)).toEqual([
+                { x: 0, y: 0 },
+                { x: 10, y: 0 },
+            ]);
         });
 
         test('collapses collinear middle points on a straight vertical run', () => {
-            const points = [{ x: 0, y: 0 }, { x: 0, y: 5 }, { x: 0, y: 10 }];
-            expect(renderer.normalizeOrthogonalPoints(points)).toEqual([{ x: 0, y: 0 }, { x: 0, y: 10 }]);
+            const points = [
+                { x: 0, y: 0 },
+                { x: 0, y: 5 },
+                { x: 0, y: 10 },
+            ];
+            expect(renderer.normalizeOrthogonalPoints(points)).toEqual([
+                { x: 0, y: 0 },
+                { x: 0, y: 10 },
+            ]);
         });
 
         test('preserves a genuine bend', () => {
-            const points = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }];
+            const points = [
+                { x: 0, y: 0 },
+                { x: 10, y: 0 },
+                { x: 10, y: 10 },
+            ];
             expect(renderer.normalizeOrthogonalPoints(points)).toEqual(points);
         });
     });
@@ -171,7 +228,7 @@ describe('DiagramRenderer', () => {
             const d = 'M 0 0 L 10 0 L 10 10';
             expect(renderer.extractLineSegments(d)).toEqual([
                 { x1: 0, y1: 0, x2: 10, y2: 0 },
-                { x1: 10, y1: 0, x2: 10, y2: 10 }
+                { x1: 10, y1: 0, x2: 10, y2: 10 },
             ]);
         });
 
@@ -195,13 +252,20 @@ describe('DiagramRenderer', () => {
 
     describe('isPathClear', () => {
         test('true when every consecutive segment is clear', () => {
-            const points = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }];
+            const points = [
+                { x: 0, y: 0 },
+                { x: 10, y: 0 },
+                { x: 10, y: 10 },
+            ];
             expect(renderer.isPathClear(points, [])).toBe(true);
         });
 
         test('false when any segment is blocked', () => {
             const obstacle = { x1: 5, y1: -5, x2: 6, y2: 5 };
-            const points = [{ x: 0, y: 0 }, { x: 10, y: 0 }];
+            const points = [
+                { x: 0, y: 0 },
+                { x: 10, y: 0 },
+            ];
             expect(renderer.isPathClear(points, [obstacle])).toBe(false);
         });
     });
@@ -257,11 +321,17 @@ describe('DiagramRenderer', () => {
 
         test('returns null when the points fall outside the grid entirely', () => {
             const grid = renderer._buildRoutingGrid([{ x1: 0, y1: 0, x2: 20, y2: 20 }]);
-            const route = renderer._routeOnGrid(grid, { x: 100000, y: 100000 }, { x: 200000, y: 200000 }, [], []);
+            const route = renderer._routeOnGrid(
+                grid,
+                { x: 100000, y: 100000 },
+                { x: 200000, y: 200000 },
+                [],
+                []
+            );
             expect(route).toBeNull();
         });
 
-        test('nudges a second connection between the same points off the first one\'s lane', () => {
+        test("nudges a second connection between the same points off the first one's lane", () => {
             const obstacle = { x1: 40, y1: -60, x2: 60, y2: 60 };
             const grid = renderer._buildRoutingGrid([obstacle]);
             const from = { x: 0, y: 0 };
@@ -283,10 +353,14 @@ describe('DiagramRenderer', () => {
         test('collapses a stair-step route into a single L-bend when space is clear', () => {
             const staircase = [
                 { x: 0, y: 0 },
-                { x: 14, y: 0 }, { x: 14, y: 14 },
-                { x: 28, y: 14 }, { x: 28, y: 28 },
-                { x: 42, y: 28 }, { x: 42, y: 42 },
-                { x: 56, y: 42 }, { x: 56, y: 56 }
+                { x: 14, y: 0 },
+                { x: 14, y: 14 },
+                { x: 28, y: 14 },
+                { x: 28, y: 28 },
+                { x: 42, y: 28 },
+                { x: 42, y: 42 },
+                { x: 56, y: 42 },
+                { x: 56, y: 56 },
             ];
 
             const straightened = renderer._straightenOrthogonalRoute(staircase, [], []);
@@ -303,7 +377,7 @@ describe('DiagramRenderer', () => {
                 { x: 0, y: 0 },
                 { x: 0, y: 30 },
                 { x: 60, y: 30 },
-                { x: 60, y: 0 }
+                { x: 60, y: 0 },
             ];
 
             const straightened = renderer._straightenOrthogonalRoute(route, [obstacle], []);
@@ -316,12 +390,20 @@ describe('DiagramRenderer', () => {
             // Detour below a heavily-penalized group box sitting directly
             // between two aligned endpoints; the straight shortcut would cut
             // through the box interior.
-            const soft = { x1: 10, y1: -10, x2: 90, y2: 10, boundaryBand: 5, borderWeight: 1000, interiorWeight: 1000 };
+            const soft = {
+                x1: 10,
+                y1: -10,
+                x2: 90,
+                y2: 10,
+                boundaryBand: 5,
+                borderWeight: 1000,
+                interiorWeight: 1000,
+            };
             const route = [
                 { x: 0, y: 0 },
                 { x: 0, y: -50 },
                 { x: 100, y: -50 },
-                { x: 100, y: 0 }
+                { x: 100, y: 0 },
             ];
 
             const straightened = renderer._straightenOrthogonalRoute(route, [], [soft]);
@@ -333,13 +415,25 @@ describe('DiagramRenderer', () => {
             // Cell-scale staircase weaving beside a group border: the
             // straight replacement is slightly worse on soft cost but must
             // still win, because the staircase is a lattice artifact.
-            const soft = { x1: 20, y1: 0, x2: 200, y2: 200, boundaryBand: 22, borderWeight: 450, interiorWeight: 180 };
+            const soft = {
+                x1: 20,
+                y1: 0,
+                x2: 200,
+                y2: 200,
+                boundaryBand: 22,
+                borderWeight: 450,
+                interiorWeight: 180,
+            };
             const staircase = [
                 { x: 0, y: 0 },
-                { x: 14, y: 0 }, { x: 14, y: 14 },
-                { x: 0, y: 14 }, { x: 0, y: 28 },
-                { x: 14, y: 28 }, { x: 14, y: 42 },
-                { x: 0, y: 42 }, { x: 0, y: 56 }
+                { x: 14, y: 0 },
+                { x: 14, y: 14 },
+                { x: 0, y: 14 },
+                { x: 0, y: 28 },
+                { x: 14, y: 28 },
+                { x: 14, y: 42 },
+                { x: 0, y: 42 },
+                { x: 0, y: 56 },
             ];
 
             const straightened = renderer._straightenOrthogonalRoute(staircase, [], [soft]);
@@ -348,27 +442,58 @@ describe('DiagramRenderer', () => {
         });
 
         test('passes short routes through unchanged', () => {
-            const route = [{ x: 0, y: 0 }, { x: 10, y: 0 }];
+            const route = [
+                { x: 0, y: 0 },
+                { x: 10, y: 0 },
+            ];
             expect(renderer._straightenOrthogonalRoute(route, [], [])).toEqual(route);
         });
     });
 
     describe('calculateSoftObstaclePenalty', () => {
         test('returns 0 when there are no soft obstacles', () => {
-            expect(renderer.calculateSoftObstaclePenalty({ x: 0, y: 0 }, { x: 10, y: 0 }, [])).toBe(0);
+            expect(renderer.calculateSoftObstaclePenalty({ x: 0, y: 0 }, { x: 10, y: 0 }, [])).toBe(
+                0
+            );
         });
 
         test('penalizes a segment running through a soft obstacle interior', () => {
-            const soft = { x1: 0, y1: -10, x2: 100, y2: 10, boundaryBand: 5, borderWeight: 100, interiorWeight: 50 };
+            const soft = {
+                x1: 0,
+                y1: -10,
+                x2: 100,
+                y2: 10,
+                boundaryBand: 5,
+                borderWeight: 100,
+                interiorWeight: 50,
+            };
             // Vertical segment at x=50 (well inside [0,100], outside the border band) spanning the full y-overlap.
-            const penalty = renderer.calculateSoftObstaclePenalty({ x: 50, y: -5 }, { x: 50, y: 5 }, [soft]);
+            const penalty = renderer.calculateSoftObstaclePenalty(
+                { x: 50, y: -5 },
+                { x: 50, y: 5 },
+                [soft]
+            );
             expect(penalty).toBe(50);
         });
 
         test('penalizes more heavily near the soft-obstacle border than far away', () => {
-            const soft = { x1: 0, y1: 0, x2: 100, y2: 100, boundaryBand: 20, borderWeight: 100, interiorWeight: 0 };
-            const near = renderer.calculateSoftObstaclePenalty({ x: -5, y: 10 }, { x: -5, y: 90 }, [soft]);
-            const far = renderer.calculateSoftObstaclePenalty({ x: -50, y: 10 }, { x: -50, y: 90 }, [soft]);
+            const soft = {
+                x1: 0,
+                y1: 0,
+                x2: 100,
+                y2: 100,
+                boundaryBand: 20,
+                borderWeight: 100,
+                interiorWeight: 0,
+            };
+            const near = renderer.calculateSoftObstaclePenalty({ x: -5, y: 10 }, { x: -5, y: 90 }, [
+                soft,
+            ]);
+            const far = renderer.calculateSoftObstaclePenalty(
+                { x: -50, y: 10 },
+                { x: -50, y: 90 },
+                [soft]
+            );
             expect(near).toBeGreaterThan(far);
         });
     });
@@ -379,7 +504,11 @@ describe('DiagramRenderer', () => {
         });
 
         test('sums Manhattan distance across the polyline', () => {
-            const points = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 5 }];
+            const points = [
+                { x: 0, y: 0 },
+                { x: 10, y: 0 },
+                { x: 10, y: 5 },
+            ];
             expect(renderer.calculatePathCost(points, [])).toBe(15);
         });
     });
@@ -409,7 +538,11 @@ describe('DiagramRenderer', () => {
 
     describe('createPolylinePath', () => {
         test('builds an SVG M/L path from points', () => {
-            const points = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }];
+            const points = [
+                { x: 0, y: 0 },
+                { x: 10, y: 0 },
+                { x: 10, y: 10 },
+            ];
             expect(renderer.createPolylinePath(points)).toBe('M 0 0 L 10 0 L 10 10');
         });
 
@@ -424,7 +557,11 @@ describe('DiagramRenderer', () => {
         });
 
         test('inserts a quadratic curve command at a bend', () => {
-            const points = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }];
+            const points = [
+                { x: 0, y: 0 },
+                { x: 20, y: 0 },
+                { x: 20, y: 20 },
+            ];
             const d = renderer.createRoundedOrthogonalPath(points, 5);
             expect(d).toContain('Q');
             expect(d.startsWith('M 0 0')).toBe(true);
@@ -478,12 +615,20 @@ describe('DiagramRenderer', () => {
         });
 
         test('returns a straight line for exactly 2 points', () => {
-            const d = renderer.createSmoothPathThroughPoints([{ x: 0, y: 0 }, { x: 10, y: 10 }]);
+            const d = renderer.createSmoothPathThroughPoints([
+                { x: 0, y: 0 },
+                { x: 10, y: 10 },
+            ]);
             expect(d).toBe('M 0 0 L 10 10');
         });
 
         test('passes through every intermediate waypoint via cubic-bezier segments', () => {
-            const points = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 20, y: 10 }];
+            const points = [
+                { x: 0, y: 0 },
+                { x: 10, y: 0 },
+                { x: 10, y: 10 },
+                { x: 20, y: 10 },
+            ];
             const d = renderer.createSmoothPathThroughPoints(points);
             expect(d.startsWith('M 0 0')).toBe(true);
             expect(d).toContain('C');
@@ -542,36 +687,52 @@ describe('DiagramRenderer', () => {
             renderer.tables.set('c', { element: makeFakeTable(0, 300, 100, 50, 'c') });
             renderer.relationships = [
                 { from: 'a', to: 'b', fromField: 'x', toField: 'y', cardinality: 'many-to-one' },
-                { from: 'b', to: 'c', fromField: 'p', toField: 'q', cardinality: 'many-to-one' }
+                { from: 'b', to: 'c', fromField: 'p', toField: 'q', cardinality: 'many-to-one' },
             ];
         });
 
         test('only recreates connections touching the given table, leaving the rest untouched', () => {
             renderer.renderRelationships('orthogonal', false);
-            const beforePaths = Array.from(renderer.svgLayer.querySelectorAll('path.connection-line'));
+            const beforePaths = Array.from(
+                renderer.svgLayer.querySelectorAll('path.connection-line')
+            );
             expect(beforePaths).toHaveLength(2);
-            const untouchedPath = beforePaths.find(p => p.getAttribute('data-from') === 'b' && p.getAttribute('data-to') === 'c');
+            const untouchedPath = beforePaths.find(
+                p => p.getAttribute('data-from') === 'b' && p.getAttribute('data-to') === 'c'
+            );
 
             renderer.renderRelationships('orthogonal', false, { onlyTable: 'a' });
 
-            const afterPaths = Array.from(renderer.svgLayer.querySelectorAll('path.connection-line'));
+            const afterPaths = Array.from(
+                renderer.svgLayer.querySelectorAll('path.connection-line')
+            );
             expect(afterPaths).toHaveLength(2);
 
-            const bcPathAfter = afterPaths.find(p => p.getAttribute('data-from') === 'b' && p.getAttribute('data-to') === 'c');
+            const bcPathAfter = afterPaths.find(
+                p => p.getAttribute('data-from') === 'b' && p.getAttribute('data-to') === 'c'
+            );
             expect(bcPathAfter).toBe(untouchedPath);
 
-            const abPathAfter = afterPaths.find(p => p.getAttribute('data-from') === 'a' && p.getAttribute('data-to') === 'b');
+            const abPathAfter = afterPaths.find(
+                p => p.getAttribute('data-from') === 'a' && p.getAttribute('data-to') === 'b'
+            );
             expect(abPathAfter).not.toBeUndefined();
-            expect(abPathAfter).not.toBe(beforePaths.find(p => p.getAttribute('data-from') === 'a'));
+            expect(abPathAfter).not.toBe(
+                beforePaths.find(p => p.getAttribute('data-from') === 'a')
+            );
         });
 
         test('with no onlyTable, every connection is rebuilt', () => {
             renderer.renderRelationships('orthogonal', false);
-            const beforePaths = Array.from(renderer.svgLayer.querySelectorAll('path.connection-line'));
+            const beforePaths = Array.from(
+                renderer.svgLayer.querySelectorAll('path.connection-line')
+            );
 
             renderer.renderRelationships('orthogonal', false);
 
-            const afterPaths = Array.from(renderer.svgLayer.querySelectorAll('path.connection-line'));
+            const afterPaths = Array.from(
+                renderer.svgLayer.querySelectorAll('path.connection-line')
+            );
             expect(afterPaths).toHaveLength(2);
             afterPaths.forEach(p => expect(beforePaths).not.toContain(p));
         });
@@ -598,7 +759,7 @@ describe('DiagramRenderer', () => {
             renderer.tables.set('c', { element: makeFakeTable(0, 300, 'c') });
             renderer.relationships = [
                 { from: 'a', to: 'b', fromField: 'x', toField: 'y', cardinality: 'many-to-one' },
-                { from: 'b', to: 'c', fromField: 'p', toField: 'q', cardinality: 'many-to-one' }
+                { from: 'b', to: 'c', fromField: 'p', toField: 'q', cardinality: 'many-to-one' },
             ];
         });
 
@@ -645,8 +806,10 @@ describe('DiagramRenderer', () => {
         test('highlightTable dims labels of unrelated edges and is re-applied after render', () => {
             renderer.renderRelationships('orthogonal', true);
             renderer.highlightTable('a');
-            const opacities = () => Array.from(renderer.svgLayer.querySelectorAll('text.cardinality-text'))
-                .map(el => `${el.getAttribute('data-from')}:${el.style.opacity}`);
+            const opacities = () =>
+                Array.from(renderer.svgLayer.querySelectorAll('text.cardinality-text')).map(
+                    el => `${el.getAttribute('data-from')}:${el.style.opacity}`
+                );
             expect(opacities()).toEqual(['a:1', 'a:1', 'b:0.2', 'b:0.2']);
 
             renderer.renderRelationships('orthogonal', true);
@@ -664,7 +827,8 @@ describe('DiagramRenderer', () => {
             el.setAttribute('data-table-name', name);
             const dims = { offsetLeft: x, offsetTop: 0, offsetWidth: 100, offsetHeight: 50 };
             Object.entries(dims).forEach(([k, v]) =>
-                Object.defineProperty(el, k, { value: v, configurable: true }));
+                Object.defineProperty(el, k, { value: v, configurable: true })
+            );
             fields.forEach(f => {
                 const field = document.createElement('div');
                 field.className = 'field';
@@ -679,9 +843,21 @@ describe('DiagramRenderer', () => {
             renderer.tables.set('a', { element: makeTable('a', 0, ['a"b]', 'x\\y', 'id']) });
             renderer.tables.set('b', { element: makeTable('b', 300, ['id']) });
             renderer.relationships = [
-                { from: 'a', to: 'b', fromField: 'a"b]', toField: 'id', cardinality: 'many-to-one' },
-                { from: 'a', to: 'b', fromField: 'x\\y', toField: 'id', cardinality: 'many-to-one' },
-                { from: 'a', to: 'b', fromField: 'id', toField: 'id', cardinality: 'many-to-one' }
+                {
+                    from: 'a',
+                    to: 'b',
+                    fromField: 'a"b]',
+                    toField: 'id',
+                    cardinality: 'many-to-one',
+                },
+                {
+                    from: 'a',
+                    to: 'b',
+                    fromField: 'x\\y',
+                    toField: 'id',
+                    cardinality: 'many-to-one',
+                },
+                { from: 'a', to: 'b', fromField: 'id', toField: 'id', cardinality: 'many-to-one' },
             ];
 
             renderer.renderRelationships('curved', false);
@@ -696,7 +872,7 @@ describe('DiagramRenderer', () => {
             renderer.tables.set('b', { element: makeTable('b', 300, ['id']) });
             renderer.relationships = [
                 { from: 'a', to: 'b', fromField: 'id', toField: 'id', cardinality: 'many-to-one' },
-                { from: 'b', to: 'a', fromField: 'id', toField: 'id', cardinality: 'many-to-one' }
+                { from: 'b', to: 'a', fromField: 'id', toField: 'id', cardinality: 'many-to-one' },
             ];
             const original = renderer.createConnectionPath.bind(renderer);
             let calls = 0;
@@ -719,14 +895,21 @@ describe('DiagramRenderer', () => {
             el.setAttribute('data-table-name', name);
             const dims = { offsetLeft: left, offsetTop: top, offsetWidth: 200, offsetHeight: 100 };
             Object.entries(dims).forEach(([k, v]) =>
-                Object.defineProperty(el, k, { value: v, configurable: true }));
+                Object.defineProperty(el, k, { value: v, configurable: true })
+            );
             return el;
         };
 
         beforeEach(() => {
             renderer.svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
             renderer.relationships = [
-                { from: 'orders', to: 'customers', fromField: 'customer_id', toField: 'id', cardinality: 'many-to-one' }
+                {
+                    from: 'orders',
+                    to: 'customers',
+                    fromField: 'customer_id',
+                    toField: 'id',
+                    cardinality: 'many-to-one',
+                },
             ];
         });
 
@@ -735,7 +918,7 @@ describe('DiagramRenderer', () => {
             renderer.tables.set('customers', {
                 element: null,
                 position: { x: 1500, y: 0 },
-                dimensions: { width: 200, height: 100 }
+                dimensions: { width: 200, height: 100 },
             });
 
             renderer.renderRelationships('straight', false);
@@ -749,7 +932,11 @@ describe('DiagramRenderer', () => {
         });
 
         test('still skips the edge when both ends are unmounted', () => {
-            const unmounted = x => ({ element: null, position: { x, y: 0 }, dimensions: { width: 200, height: 100 } });
+            const unmounted = x => ({
+                element: null,
+                position: { x, y: 0 },
+                dimensions: { width: 200, height: 100 },
+            });
             renderer.tables.set('orders', unmounted(0));
             renderer.tables.set('customers', unmounted(1500));
 
@@ -765,7 +952,8 @@ describe('DiagramRenderer', () => {
             el.setAttribute('data-table-name', name);
             const dims = { offsetLeft: left, offsetTop: 0, offsetWidth: 200, offsetHeight: 100 };
             Object.entries(dims).forEach(([k, v]) =>
-                Object.defineProperty(el, k, { value: v, configurable: true }));
+                Object.defineProperty(el, k, { value: v, configurable: true })
+            );
             return el;
         };
 
@@ -779,7 +967,7 @@ describe('DiagramRenderer', () => {
                     data: {},
                     element: x < 20000 ? mkEl(x, name) : null,
                     position: { x, y: 0 },
-                    dimensions: { width: 200, height: 100 }
+                    dimensions: { width: 200, height: 100 },
                 });
             });
             renderer.renderTable = (name, data, position) => {
@@ -788,13 +976,18 @@ describe('DiagramRenderer', () => {
             renderer.relationships = [
                 { from: 'a', to: 'b', fromField: 'x', toField: 'y', cardinality: 'many-to-one' },
                 { from: 'b', to: 'c', fromField: 'x', toField: 'y', cardinality: 'many-to-one' },
-                { from: 'c', to: 'd', fromField: 'x', toField: 'y', cardinality: 'many-to-one' }
+                { from: 'c', to: 'd', fromField: 'x', toField: 'y', cardinality: 'many-to-one' },
             ];
             renderer.renderRelationships('straight', false);
             expect(renderer.svgLayer.querySelectorAll('path.connection-line')).toHaveLength(3);
 
             const spy = jest.spyOn(renderer, 'createConnectionPath');
-            const changed = renderer.updateVirtualViewport({ x: 0, y: 0, width: 30000, height: 1000 });
+            const changed = renderer.updateVirtualViewport({
+                x: 0,
+                y: 0,
+                width: 30000,
+                height: 1000,
+            });
 
             expect(changed).toBe(true);
             expect(spy).toHaveBeenCalledTimes(1);
@@ -807,11 +1000,18 @@ describe('DiagramRenderer', () => {
             const el = document.createElement('div');
             const dims = { offsetLeft: 100, offsetTop: 100, offsetWidth: 200, offsetHeight: 150 };
             Object.entries(dims).forEach(([k, v]) =>
-                Object.defineProperty(el, k, { value: v, configurable: true }));
+                Object.defineProperty(el, k, { value: v, configurable: true })
+            );
             renderer.svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
             renderer.tables.set('emp', { element: el });
             renderer.relationships = [
-                { from: 'emp', to: 'emp', fromField: 'manager_id', toField: 'id', cardinality: 'many-to-one' }
+                {
+                    from: 'emp',
+                    to: 'emp',
+                    fromField: 'manager_id',
+                    toField: 'id',
+                    cardinality: 'many-to-one',
+                },
             ];
 
             renderer.renderRelationships('curved', false);
@@ -829,9 +1029,15 @@ describe('DiagramRenderer', () => {
         test('egress points leave outward from the docked sides', () => {
             const mkEl = (left, top) => {
                 const el = document.createElement('div');
-                const dims = { offsetLeft: left, offsetTop: top, offsetWidth: 280, offsetHeight: 100 };
+                const dims = {
+                    offsetLeft: left,
+                    offsetTop: top,
+                    offsetWidth: 280,
+                    offsetHeight: 100,
+                };
                 Object.entries(dims).forEach(([k, v]) =>
-                    Object.defineProperty(el, k, { value: v, configurable: true }));
+                    Object.defineProperty(el, k, { value: v, configurable: true })
+                );
                 return el;
             };
             // child (x 200-480) sits under parent (x 100-380): child docks on its
@@ -839,9 +1045,14 @@ describe('DiagramRenderer', () => {
             const child = mkEl(200, 300);
             const parent = mkEl(100, 50);
             const gap = renderer.connectorEgressGap;
-            const d = renderer.createConnectionPath(
-                child, parent, { fromField: 'parent_id', toField: 'id' }, 'straight'
-            ).getAttribute('d');
+            const d = renderer
+                .createConnectionPath(
+                    child,
+                    parent,
+                    { fromField: 'parent_id', toField: 'id' },
+                    'straight'
+                )
+                .getAttribute('d');
             const nums = d.match(/-?\d+(\.\d+)?/g).map(Number);
             // polyline: from, fromOuter, toOuter, to (x,y pairs)
             const xs = nums.filter((_, i) => i % 2 === 0);
@@ -850,7 +1061,9 @@ describe('DiagramRenderer', () => {
             // curved fallback (no routing): control points also leave outward
             const pts = renderer.calculateFieldConnectionPoints(
                 { x: 200, y: 300, width: 280, height: 100 },
-                { x: 100, y: 50, width: 280, height: 100 }, null, null
+                { x: 100, y: 50, width: 280, height: 100 },
+                null,
+                null
             );
             const fromOuter = { x: pts.from.x - gap, y: pts.from.y };
             const toOuter = { x: pts.to.x + gap, y: pts.to.y };
@@ -877,7 +1090,7 @@ describe('DiagramRenderer', () => {
             renderer.tables.set('a', {
                 element: makeFakeTable(0, 0, 240, 500, 'a'),
                 position: { x: 0, y: 0 },
-                dimensions: { width: 240, height: 120 }
+                dimensions: { width: 240, height: 120 },
             });
 
             const changed = renderer.measureAndCacheTableDimensions(tablesData);
@@ -890,7 +1103,7 @@ describe('DiagramRenderer', () => {
             renderer.tables.set('a', {
                 element: makeFakeTable(0, 0, 240, 500, 'a'),
                 position: { x: 0, y: 0 },
-                dimensions: { width: 240, height: 120 }
+                dimensions: { width: 240, height: 120 },
             });
 
             renderer.measureAndCacheTableDimensions(tablesData);
@@ -932,10 +1145,13 @@ describe('DiagramRenderer', () => {
             renderer.tables.set('ma', {
                 element: makeFakeTable(0, 0, 240, 500, 'ma'),
                 position: { x: 10, y: 20 },
-                dimensions: estimated
+                dimensions: estimated,
             });
             expect(renderer.measureAndCacheTableDimensions(tablesData)).toBe(true);
-            expect(layoutEngine.getTableDimensions('ma', tablesData.ma)).toEqual({ width: 240, height: 500 });
+            expect(layoutEngine.getTableDimensions('ma', tablesData.ma)).toEqual({
+                width: 240,
+                height: 500,
+            });
         });
     });
 });

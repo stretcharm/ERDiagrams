@@ -8,6 +8,7 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 ## Available in `samples/`
 
 ### `samples/scott/` — SCOTT (4 tables)
+
 - **Domain:** Classic Oracle fictional company (departments, employees, pay grades)
 - **Origin:** Oracle Corporation, ~1983 — the original demo schema shipped with Oracle 5
 - **Tables:** `DEPT`, `EMP`, `SALGRADE`, `BONUS`
@@ -15,6 +16,7 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 - **SQL source:** Canonical — bundled with every Oracle installation
 
 ### `samples/chinook/` — Chinook (11 tables)
+
 - **Domain:** Digital media store (music artists, albums, tracks, invoices, playlists)
 - **Origin:** Luis Rocha, [github.com/lerocha/chinook-database](https://github.com/lerocha/chinook-database)
 - **Tables:** `Artist`, `Album`, `Genre`, `MediaType`, `Track`, `Employee`, `Customer`, `Invoice`, `InvoiceLine`, `Playlist`, `PlaylistTrack`
@@ -22,6 +24,7 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 - **SQL source:** `Chinook_Sqlite.sql` (DDL-only version saved locally)
 
 ### `samples/northwind/` — Northwind (14 tables) — Microsoft
+
 - **Domain:** Import/export specialty food company (orders, products, suppliers, customers)
 - **Origin:** Microsoft Access sample, later ported widely
 - **Tables:** `categories`, `suppliers`, `products`, `shippers`, `customers`, `customer_demographics`, `customer_customer_demo`, `employees`, `orders`, `order_details`, `region`, `territories`, `employee_territories`, `us_states`
@@ -33,6 +36,7 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 ## Future Additions
 
 ### Sakila / Pagila (15 tables + views) — MySQL / PostgreSQL
+
 - **Domain:** DVD rental store (films, rentals, inventory, staff, payments)
 - **Origin:** MySQL AB (Sakila, 2006); PostgreSQL port is Pagila
 - **Tables:** `Actor`, `Film`, `FilmActor`, `FilmCategory`, `Category`, `Language`, `Inventory`, `Store`, `Staff`, `Customer`, `Rental`, `Payment`, `Address`, `City`, `Country`
@@ -40,6 +44,7 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 - **Why add it:** Largest of the classic samples; great for testing scrolling/layout with many tables and junction tables
 
 ### Oracle HR Schema (7 tables)
+
 - **Domain:** Human resources — employees, departments, jobs, locations
 - **Origin:** Oracle Corporation, bundled as teaching schema
 - **Tables:** `Employees`, `Departments`, `Jobs`, `JobHistory`, `Locations`, `Countries`, `Regions`
@@ -47,6 +52,7 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 - **Why add it:** Compact but realistic HR model; hierarchical department/location structure
 
 ### Employee Sample Database (6 tables) — MySQL/Bytebase
+
 - **Domain:** Large employee dataset (~300k employees)
 - **Origin:** Originally by Fusheng Wang and Carlo Zaniolo; maintained by Bytebase
 - **Tables:** `employees`, `departments`, `dept_emp`, `dept_manager`, `titles`, `salaries`
@@ -54,6 +60,7 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 - **Why add it:** Deliberately simple schema, good for stress-testing with large data volumes
 
 ### Adventure Works (many tables) — Microsoft
+
 - **Domain:** Bicycle manufacturer (manufacturing, sales, HR, purchasing)
 - **Origin:** Microsoft SQL Server sample (replaced Northwind for SQL Server 2005+)
 - **Tables:** 70+ across schemas (`HumanResources`, `Person`, `Production`, `Purchasing`, `Sales`)
@@ -61,6 +68,7 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 - **Why add it:** Best large-schema test; multi-schema organisation; good stress test for group layout
 
 ### World Database — MySQL
+
 - **Domain:** Countries, cities, and languages
 - **Origin:** Statistics Finland, adapted by MySQL
 - **Tables:** `country`, `city`, `countrylanguage` (3 tables)
@@ -68,6 +76,7 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 - **Why add it:** Tiny schema — good as a minimal smoke-test fixture
 
 ### DrawSQL Open-Source Templates
+
 - **URL:** [drawsql.app/templates/tags/open-source](https://drawsql.app/templates/tags/open-source)
 - **Why useful:** Browsable ERD templates across many domains (e-commerce, SaaS, social, logistics) — useful for picking domain-specific examples
 
@@ -75,13 +84,13 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 
 ## Quick Comparison
 
-| Schema               | Tables | Domain              | DB Systems                        | Difficulty | In samples/ |
-|----------------------|--------|---------------------|-----------------------------------|------------|-------------|
-| SCOTT                | 4      | Employee/Dept       | Oracle (all via port)             | Minimal    | ✓           |
-| World                | 3      | Geography           | MySQL (all via port)              | Minimal    |             |
-| Chinook              | 11     | Music / Media       | SQLite, MySQL, PG, MSSQL, Oracle  | Small      | ✓           |
-| Oracle HR            | 7      | Human Resources     | Oracle                            | Small      |             |
-| Employee Sample      | 6      | HR                  | MySQL, PostgreSQL, SQLite         | Small      |             |
-| Northwind            | 14     | Food Trade          | MSSQL, PG, SQLite (ports)         | Medium     | ✓           |
-| Sakila/Pagila        | 15     | DVD Rental          | MySQL / PostgreSQL                | Medium     |             |
-| Adventure Works      | 70+    | Manufacturing/Sales | SQL Server (PG port available)    | Large      |             |
+| Schema          | Tables | Domain              | DB Systems                       | Difficulty | In samples/ |
+| --------------- | ------ | ------------------- | -------------------------------- | ---------- | ----------- |
+| SCOTT           | 4      | Employee/Dept       | Oracle (all via port)            | Minimal    | ✓           |
+| World           | 3      | Geography           | MySQL (all via port)             | Minimal    |             |
+| Chinook         | 11     | Music / Media       | SQLite, MySQL, PG, MSSQL, Oracle | Small      | ✓           |
+| Oracle HR       | 7      | Human Resources     | Oracle                           | Small      |             |
+| Employee Sample | 6      | HR                  | MySQL, PostgreSQL, SQLite        | Small      |             |
+| Northwind       | 14     | Food Trade          | MSSQL, PG, SQLite (ports)        | Medium     | ✓           |
+| Sakila/Pagila   | 15     | DVD Rental          | MySQL / PostgreSQL               | Medium     |             |
+| Adventure Works | 70+    | Manufacturing/Sales | SQL Server (PG port available)   | Large      |             |

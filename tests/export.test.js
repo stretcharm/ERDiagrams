@@ -23,7 +23,11 @@ describe('ExportManager.generateSQL', () => {
             orders: {
                 columns: [
                     { name: 'id', type: 'INTEGER', primary_key: true },
-                    { name: 'user_id', type: 'INTEGER', foreign_key: { table: 'users', column: 'id' } },
+                    {
+                        name: 'user_id',
+                        type: 'INTEGER',
+                        foreign_key: { table: 'users', column: 'id' },
+                    },
                 ],
             },
         };
@@ -213,7 +217,9 @@ describe('ExportManager.generateSQL dialect handling', () => {
     });
 
     test('SQLite DDL executes in node:sqlite', () => {
-        const sqlite = globalThis.process.getBuiltinModule && globalThis.process.getBuiltinModule('node:sqlite');
+        const sqlite =
+            globalThis.process.getBuiltinModule &&
+            globalThis.process.getBuiltinModule('node:sqlite');
         if (!sqlite) return; // node:sqlite unavailable
         const db = new sqlite.DatabaseSync(':memory:');
         db.exec(exportManager.generateSQL(mysqlTables, 'sqlite'));
@@ -223,15 +229,18 @@ describe('ExportManager.generateSQL dialect handling', () => {
 
 describe('share links', () => {
     const exportManager = new ExportManager();
-    const yaml = 'tables:\n  users:\n    columns:\n      - name: id\n        type: INTEGER\n        primary_key: true\n  café:\n    description: "ünïcode ✓"\n';
+    const yaml =
+        'tables:\n  users:\n    columns:\n      - name: id\n        type: INTEGER\n        primary_key: true\n  café:\n    description: "ünïcode ✓"\n';
 
     beforeAll(() => {
         // jsdom does not expose the Node web-stream globals
         const web = globalThis.process.getBuiltinModule('node:stream/web');
         globalThis.CompressionStream = globalThis.CompressionStream || web.CompressionStream;
         globalThis.DecompressionStream = globalThis.DecompressionStream || web.DecompressionStream;
-        globalThis.TextEncoder = globalThis.TextEncoder || globalThis.process.getBuiltinModule('node:util').TextEncoder;
-        globalThis.TextDecoder = globalThis.TextDecoder || globalThis.process.getBuiltinModule('node:util').TextDecoder;
+        globalThis.TextEncoder =
+            globalThis.TextEncoder || globalThis.process.getBuiltinModule('node:util').TextEncoder;
+        globalThis.TextDecoder =
+            globalThis.TextDecoder || globalThis.process.getBuiltinModule('node:util').TextDecoder;
     });
 
     afterEach(() => {
@@ -284,7 +293,11 @@ describe('exportAsSVG', () => {
         downloadFile.mockClear();
         const em = new ExportManager();
         em.init(document.getElementById('canvas'), svg);
-        console.warn(em.exportAsSVG(), downloadFile.mock.calls[0] && downloadFile.mock.calls[0][0], require("../js/utils.js").showToast.mock.calls);
+        console.warn(
+            em.exportAsSVG(),
+            downloadFile.mock.calls[0] && downloadFile.mock.calls[0][0],
+            require('../js/utils.js').showToast.mock.calls
+        );
         // HTML parser: jsdom serialises a duplicate xmlns that the XML parser rejects
         const holder = document.createElement('div');
         holder.innerHTML = downloadFile.mock.calls[0][0].replace(/^<\?xml[^>]*>/, '');

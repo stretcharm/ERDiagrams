@@ -15,7 +15,7 @@ async function pipeThrough(bytes, stream) {
     }
     const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
     let offset = 0;
-    chunks.forEach((c) => {
+    chunks.forEach(c => {
         out.set(c, offset);
         offset += c.length;
     });
@@ -741,9 +741,12 @@ export class ExportManager {
      */
     async generateShareableURL(yamlText) {
         try {
-            const bytes = await pipeThrough(new TextEncoder().encode(yamlText), new CompressionStream('deflate-raw'));
+            const bytes = await pipeThrough(
+                new TextEncoder().encode(yamlText),
+                new CompressionStream('deflate-raw')
+            );
             let binary = '';
-            bytes.forEach((b) => (binary += String.fromCharCode(b)));
+            bytes.forEach(b => (binary += String.fromCharCode(b)));
             const encoded = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
             const url = new URL(window.location.href);
             url.search = '';
@@ -765,7 +768,7 @@ export class ExportManager {
             const fragment = new URLSearchParams(window.location.hash.slice(1)).get('data');
             if (fragment) {
                 const binary = atob(fragment.replace(/-/g, '+').replace(/_/g, '/'));
-                const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+                const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
                 const inflated = await pipeThrough(bytes, new DecompressionStream('deflate-raw'));
                 return new TextDecoder().decode(inflated);
             }

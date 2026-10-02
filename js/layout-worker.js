@@ -12,7 +12,7 @@ self.onmessage = ({ data: { id, payload } }) => {
     const positions = engine.calculatePositions(
         payload.tableNames,
         payload.tablesData,
-        payload.groups,
+        payload.groups
     );
     self.postMessage({ id, positions });
 };
