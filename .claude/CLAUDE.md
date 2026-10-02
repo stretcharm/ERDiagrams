@@ -73,18 +73,19 @@ css/
 └── styles.css          # All styling and theme definitions (CSS custom properties)
 js/
 ├── app.js              # Main app class; event handling, module coordination
-├── config.js           # Constants: zoom limits, table sizes, themes, sample data
+├── config.js           # Constants: zoom limits, table sizes, theme palette copy, sample data
 ├── state.js            # State management (observer pattern), undo/redo, localStorage
 ├── utils.js            # YAML parsing/validation, geometry, DOM helpers, debounce
 ├── layout-engine.js    # Grid/Circular/Hierarchical layouts, collision detection
+├── layout-worker.js    # Module Web Worker that runs LayoutEngine off the main thread
 ├── diagram-renderer.js # SVG rendering: tables, groups, connection paths
 ├── export.js           # PNG/SVG/SQL DDL export, shareable URL generation
 └── sql-parser.js       # SQL DDL → YAML import parser
-tests/
-├── utils.test.js       # Unit tests for utils.js
-└── sql-parser.test.js  # Unit tests for sql-parser.js
+tests/                  # Jest suites: utils, sql-parser, layout-engine, diagram-renderer,
+                        #   export, state, color (theme contrast), cache-busting, performance
 documentation/
 └── YAML_FORMAT.md      # Full YAML schema reference (read this for schema questions)
+samples/                # Example schemas (chinook, northwind, scott)
 sample_er.yml           # Reference YAML — use as schema example
 ```
 
@@ -94,10 +95,11 @@ sample_er.yml           # Reference YAML — use as schema example
 
 | Module | Export | Role |
 |--------|--------|------|
-| `config.js` | `CONFIG`, `THEMES`, `SAMPLE_DATA`, `DEFAULT_SETTINGS` | App-wide constants; never mutated at runtime |
+| `config.js` | `CONFIG`, `THEMES`, `SAMPLE_DATA`, `DEFAULT_SETTINGS` | App-wide constants; never mutated at runtime. `THEMES` is only read by the contrast tests |
 | `state.js` | `stateManager` | Single source of truth; observer pattern; undo/redo stack; localStorage auto-save |
 | `utils.js` | named functions | Pure helpers: `validateYAML()`, `parseYAML()`, `debounce()`, geometry utils |
-| `layout-engine.js` | `layoutEngine` | Calculates table positions; collision resolution; force-directed opt |
+| `layout-engine.js` | `layoutEngine`, `LayoutEngine` | Calculates table positions; collision resolution; force-directed opt |
+| `layout-worker.js` | — (worker script) | Runs its own `LayoutEngine` for `app.js`; falls back to the main thread if the worker fails |
 | `diagram-renderer.js` | `diagramRenderer` | Renders SVG connections and DOM table elements; owns the canvas |
 | `export.js` | `exportManager` | Handles all export types |
 | `sql-parser.js` | `sqlParser` | Parses SQL DDL into the internal YAML schema format |
@@ -117,7 +119,7 @@ When modifying a module, bump the version string in **all** files that import it
 4. `layoutEngine` calculates positions on demand (layout button, initial load)
 
 ### Themes
-Defined in `config.js` as objects of CSS custom property overrides. Applied by setting properties on `:root` in JavaScript. Adding a theme requires: entry in `THEMES` object + option in `index.html` theme selector.
+Pure CSS: each theme is a `[data-theme="name"]` block of custom properties in `css/styles.css`, applied by setting `data-theme` on `<body>`. `THEMES` in `config.js` is a copy of those palettes that `tests/color.test.js` uses to check text contrast. Adding a theme requires: the CSS block + option in the `index.html` theme selector + a matching `THEMES` entry.
 
 ### YAML Schema
 The viewer accepts YAML with three top-level keys: `settings` (optional), `groups` (optional), `tables` (required). See `documentation/YAML_FORMAT.md` for the full specification and `sample_er.yml` for a real-world example.
@@ -132,7 +134,7 @@ npm run test:coverage
 ```
 - Tests use Jest + jsdom environment
 - Test files: `tests/*.test.js`
-- Only `utils.js` and `sql-parser.js` have tests currently
+- Every module except `app.js` and `layout-worker.js` has a suite; `cache-busting.test.js` checks version strings are consistent
 
 ### Linting / Formatting
 ```bash
@@ -195,4 +197,4 @@ Full spec: `documentation/YAML_FORMAT.md`
 
 ---
 
-**Last Updated:** June 14, 2026
+**Last Updated:** October 2, 2026

@@ -52,18 +52,20 @@ They resize automatically to fit their contained tables when tables are dragged.
 ```yaml
 groups:
   group_key:
-    name: "Display Name"     # (optional) label shown on the group box
+    name: "Display Name"     # (required) label shown on the group box
     color: "#3a6a8a"         # (optional) hex colour for the group border/fill
-    tables:                  # list of table keys that belong to this group
+    tables:                  # (required) list of table keys that belong to this group
       - table_name_1
       - table_name_2
 ```
 
 | Field    | Type   | Description |
 |----------|--------|-------------|
-| `name`   | string | Human-readable label rendered above the group box |
+| `name`   | string | **Required.** Human-readable label rendered above the group box. A group without one fails validation and the diagram does not load |
 | `color`  | string | CSS hex colour (e.g. `#4a7c59`). Semi-transparent fill is derived automatically |
-| `tables` | list   | Table keys (matching keys under `tables:`) that are drawn inside this group |
+| `tables` | list   | **Required.** Table keys (matching keys under `tables:`) that are drawn inside this group |
+
+A table can only be drawn in one group. If a table is listed in more than one, the first group owns it and validation shows a warning.
 
 ---
 
@@ -112,12 +114,12 @@ tables:
 ## `view` (Per-table Overrides)
 
 The `view` block inside a table overrides the global `settings` for that individual table.  
-Overrides are also persisted back to the YAML when changed interactively via the table header icons.
+Overrides are also written back to the YAML text when changed interactively via the table header icons; the edit is made in place, so comments and formatting are kept.
 
 | Field                  | Type    | Values                                    | Description |
 |------------------------|---------|-------------------------------------------|-------------|
-| `detail_mode`          | string  | `auto`, `detailed`, `simple`              | `auto` inherits the global setting; `detailed` forces full column rows; `simple` shows compact rows |
-| `column_mode`          | string  | `auto`, `all`, `key-ref-only`             | `auto` inherits global; `all` shows every column; `key-ref-only` shows only PK and FK columns |
+| `detail_mode`          | string  | `auto`, `detailed`, `simple`              | `auto` (the default) inherits the global setting; `detailed` forces full column rows; `simple` shows compact rows |
+| `column_mode`          | string  | `all`, `key-ref-only`                     | Omit to inherit the global setting; `all` shows every column; `key-ref-only` shows only PK and FK columns |
 | `max_visible_columns`  | integer | any positive integer                      | Per-table row limit before scrollbar |
 
 **Example — show only key columns, max 4 rows:**
@@ -141,6 +143,8 @@ Each item in the `columns` list may contain:
 | `primary_key`     | boolean | Marks the column as a primary key (`true`/`false`) |
 | `auto_increment`  | boolean | Column value is auto-incremented by the database |
 | `unique`          | boolean | Column has a unique constraint |
+| `not_null`        | boolean | Column is `NOT NULL`. Written by SQL import (omitted for primary keys); kept in the YAML but not drawn on the diagram and not emitted by SQL export |
+| `default`         | string  | Column default value. Written by SQL import (surrounding quotes removed); kept in the YAML but not drawn on the diagram and not emitted by SQL export |
 | `description`     | string  | Short description rendered in detailed view |
 | `foreign_key`     | object  | Foreign key relationship (see below) |
 
@@ -151,13 +155,38 @@ foreign_key:
   table: other_table     # key of the referenced table (required)
   column: id             # column name in the referenced table (required)
   cardinality: many-to-one  # relationship type (optional)
+  on_delete: CASCADE     # referential action (optional)
+  on_update: NO ACTION   # referential action (optional)
 ```
 
 | Field         | Type   | Values | Description |
 |---------------|--------|--------|-------------|
 | `table`       | string | —      | Key of the target table under `tables:` |
 | `column`      | string | —      | Column name in the target table that this key references |
-| `cardinality` | string | `one-to-one`, `one-to-many`, `many-to-one`, `many-to-many` | Determines the arrowhead style on the connector |
+| `cardinality` | string | `one-to-one`, `one-to-many`, `many-to-one`, `many-to-many` | Determines the arrowhead style on the connector. Any other value produces a validation warning |
+| `on_delete`   | string | e.g. `CASCADE`, `SET NULL`, `RESTRICT`, `NO ACTION` | `ON DELETE` action. Written by SQL import and emitted as `ON DELETE ...` by SQL export; not drawn on the diagram |
+| `on_update`   | string | e.g. `CASCADE`, `SET NULL`, `RESTRICT`, `NO ACTION` | `ON UPDATE` action. Same behaviour as `on_delete` |
+
+A foreign key may point at its own table (self-reference, e.g. `parent_id` -> `id`); it is drawn as a loop on the table's right edge.
+
+---
+
+## Validation
+
+Errors stop the diagram loading; warnings are shown but the diagram still renders.
+
+**Errors**
+- `tables` is missing, is not a mapping (a list is rejected) or is empty
+- A table is not a mapping, or has a missing/empty `columns` list
+- A column is not a mapping, or is missing `name` or `type`; duplicate column names within a table
+- A `foreign_key` is not a mapping, is missing `table` or `column`, or references a table or column that does not exist
+- `groups` is not a mapping, or a group is not a mapping, is missing `name`, or has a missing/invalid `tables` list
+- A group lists a table that does not exist
+
+**Warnings**
+- A table has no primary key column, or more than one
+- Invalid `cardinality` value
+- A table is listed in more than one group (the first group owns it)
 
 ---
 
@@ -264,7 +293,7 @@ Each table has three icon buttons in its header:
 | Icon | Name | Action |
 |------|------|--------|
 | `◧`  | Toggle view | Switch between **detailed** (type + description) and **simple** (name only) row display for this table |
-| `⊚` / `◉` / `🔑` | Column mode | Cycle through `auto` → `all` → `key/ref only` column visibility. Icon changes to reflect override status |
-| `#` / *number* | Row limit | Click to set a per-table max visible rows. Shows `#` when using the global default or the current number when overridden |
+| `⊚` / `◉` / `🔑` | Column mode | Cycle through inherit (global setting, `⊚`) → `all` (`◉`) → `key-ref-only` (`🔑`) → inherit. Returning to inherit removes `column_mode` from the `view:` block |
+| `#` / *number* | Row limit | Click and enter a number (via a prompt) to set a per-table max visible rows; leave it blank to return to the global default. Shows `#` when using the global default or the current number when overridden |
 
-Changes made via these buttons are saved back to the YAML `view:` block automatically.
+Changes made via these buttons are saved back to the YAML `view:` block automatically, in place (an empty `view:` block is removed). If the text cannot be patched in place, the YAML is re-written from the parsed data and comments/formatting are lost (a warning toast says so).

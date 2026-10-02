@@ -17,8 +17,12 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
   - PNG images (high resolution)
   - SVG vector graphics
   - SQL DDL (PostgreSQL, MySQL, SQLite)
-  - JSON/YAML data
-  - Shareable URLs with embedded data
+  - YAML copied to the clipboard
+  - Shareable links with the diagram compressed into the URL fragment
+- **SQL Import**: Paste `CREATE TABLE` / `ALTER TABLE` DDL (PostgreSQL, MySQL, SQLite or SQL Server, including `GO` batches and quoted/bracketed/schema-qualified names) to generate the YAML
+- **Search & Filter**: Find tables by name and dim the rest, or narrow to a table's FK neighbours
+- **Minimap**: Overview of the whole diagram with the current viewport; click or drag to navigate
+- **Group Focus & Collapse**: Focus on a single group, or collapse groups to a compact pill
 - **State Management**: Undo/redo support with history tracking
 - **Auto-save**: Automatic saving of diagram state to localStorage
 - **Layout Optimization**: Force-directed algorithm to minimize connection lengths
@@ -35,7 +39,7 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
 
 ### Prerequisites
 - A modern web browser (Chrome, Firefox, Safari, Edge)
-- A local web server (or open directly if CORS is disabled)
+- A local web server. The app uses ES modules, which browsers will not load from `file://`
 
 ### Installation
 
@@ -51,9 +55,8 @@ cd ERDiagrams
 python -m http.server 8000
 
 # Using Node.js
-npx http-server
-
-# Or simply open index.html in your browser
+npm install
+npm start
 ```
 
 3. **Open in browser**:
@@ -61,7 +64,7 @@ Navigate to `http://localhost:8000` (or the appropriate port)
 
 ### Quick Start
 
-1. Click **"Load YAML"** to paste your schema
+1. Click **"Load YAML"** to paste your schema, or **"Import SQL"** to paste DDL
 2. Or click **"Sample"** to load example data
 3. Drag tables to rearrange them
 4. Use zoom controls or mouse wheel to zoom in/out
@@ -107,6 +110,10 @@ tables:
 | `F` | Fit diagram to screen |
 | `O` | Optimize layout |
 | `V` | Toggle detailed/simple view |
+| `E` | Toggle the YAML editor |
+| `Ctrl+Z` | Undo |
+| `Ctrl+Y` / `Ctrl+Shift+Z` | Redo |
+| `Ctrl+S` | Copy YAML to clipboard |
 | `?` | Show/hide keyboard shortcuts |
 | `Esc` | Close modals and dialogs |
 
@@ -114,8 +121,8 @@ tables:
 
 - **Drag table**: Click and drag any table to reposition
 - **Pan canvas**: Click and drag on empty space
-- **Zoom**: Use zoom buttons or Ctrl+Mouse Wheel
-- **Toggle view**: Click the icon in the top-right of any table
+- **Zoom**: Use zoom buttons, the mouse wheel or a trackpad pinch (zoom follows the cursor)
+- **Table header icons**: Toggle detailed/simple view, column mode and row limit for that table
 
 ## 🏗️ Architecture
 
@@ -132,8 +139,14 @@ ERDiagrams/
 │   ├── state.js            # State management with history
 │   ├── utils.js            # Utility functions
 │   ├── layout-engine.js    # Layout algorithms
+│   ├── layout-worker.js    # Web Worker that runs layout off the main thread
 │   ├── diagram-renderer.js # SVG and DOM rendering
-│   └── export.js           # Export functionality
+│   ├── export.js           # Export functionality
+│   └── sql-parser.js       # SQL DDL → YAML import
+├── tests/                  # Jest test suites
+├── samples/                # Example schemas (chinook, northwind, scott)
+├── documentation/          # YAML format reference and other docs
+├── sample_er.yml           # Reference YAML
 └── README.md               # Documentation
 ```
 
@@ -141,9 +154,8 @@ ERDiagrams/
 
 #### `config.js`
 - Application constants (zoom limits, table sizes, etc.)
-- Theme definitions
+- Theme palettes (a copy of the CSS values, used by the contrast tests)
 - Sample data
-- Keyboard shortcut mappings
 
 #### `state.js`
 - Centralized state management using observer pattern
@@ -161,7 +173,7 @@ ERDiagrams/
 #### `layout-engine.js`
 - Grid layout algorithm
 - Circular layout algorithm
-- Hierarchical layout (topological sort)
+- Hierarchical layout (Sugiyama-style layering with crossing reduction)
 - Collision detection and resolution
 - Force-directed optimization
 
@@ -172,12 +184,18 @@ ERDiagrams/
 - Relationship highlighting
 - View mode management
 
+#### `layout-worker.js`
+- Runs layout calculation in a Web Worker so large diagrams don't block the UI
+
 #### `export.js`
 - PNG export (requires html2canvas)
 - SVG export with embedded styles
 - SQL DDL generation for multiple dialects
 - Shareable URL generation
-- JSON/YAML export
+
+#### `sql-parser.js`
+- Parses SQL DDL (`CREATE TABLE`, `ALTER TABLE`) into the YAML schema
+- Detects PostgreSQL, MySQL or SQLite syntax and handles SQL Server scripts
 
 #### `app.js`
 - Main application initialization
@@ -189,22 +207,17 @@ ERDiagrams/
 
 ### Adding New Themes
 
-Edit `js/config.js` and add your theme to the `THEMES` object:
+Themes are plain CSS. Add a `[data-theme="mytheme"]` block to `css/styles.css` that overrides the custom properties, for example:
 
-```javascript
-export const THEMES = {
-  mytheme: {
-    name: 'My Theme',
-    colors: {
-      '--bg-primary': '#your-color',
-      '--bg-secondary': '#your-color',
-      // ... other colors
-    }
-  }
-};
+```css
+[data-theme="mytheme"] {
+    --bg-primary: #your-color;
+    --bg-secondary: #your-color;
+    /* ... other colors */
+}
 ```
 
-Then add the option to the theme selector in `index.html`.
+Then add the option to the theme selector in `index.html`, and add the same colours to `THEMES` in `js/config.js` so the contrast tests cover the new theme.
 
 ### Custom Layout Algorithms
 
@@ -240,7 +253,9 @@ export const CONFIG = {
   },
   PERFORMANCE: {
     DEBOUNCE_DELAY: 50,
-    CACHE_ENABLED: true
+    CACHE_ENABLED: true,
+    VIRTUAL_RENDERING: false,        // force virtualization on
+    VIRTUAL_RENDERING_THRESHOLD: 60  // auto-enable above this many tables
   }
 };
 ```
@@ -253,11 +268,13 @@ export const CONFIG = {
 
 ### Columns
 - **Required**: `name`, `type`
-- **Optional**: `primary_key`, `foreign_key`, `description`, `unique`, `auto_increment`
+- **Optional**: `primary_key`, `foreign_key`, `description`, `unique`, `auto_increment`, `not_null`, `default`
 
 ### Foreign Keys
 - **Required**: `table`, `column`
-- **Optional**: `cardinality` (one-to-one, one-to-many, many-to-one, many-to-many)
+- **Optional**: `cardinality` (one-to-one, one-to-many, many-to-one, many-to-many), `on_delete`, `on_update`
+
+See [documentation/YAML_FORMAT.md](documentation/YAML_FORMAT.md) for the full specification.
 
 ### Groups
 - **Required**: `name`, `tables` (array)
@@ -293,14 +310,15 @@ The application automatically saves your work to localStorage:
 
 ### Shareable URLs
 
-Generate a URL with embedded diagram data that can be shared with others. The data is compressed and encoded in the URL.
+**Copy Link** generates a URL with the diagram embedded. The YAML is compressed and stored in the `#data=` fragment, so it is never sent to a server. Very large diagrams may produce links too long for some apps; a warning is shown when that happens.
 
 ## 🎯 Performance Optimization
 
 - **Caching**: Table dimensions are cached to avoid recalculation
 - **Debouncing**: Relationship redrawing is debounced for smooth performance
-- **Collision Detection**: Optimized O(n²) algorithm with early termination
-- **Virtual Rendering**: Can be enabled for very large diagrams
+- **Collision Detection**: Spatial-grid broad phase, so each pass checks only nearby tables
+- **Virtual Rendering**: Turns on automatically above 60 tables; only tables near the viewport are mounted
+- **Web Worker Layout**: Layout runs off the main thread
 
 ## 🌐 Browser Compatibility
 
@@ -370,10 +388,8 @@ tables:
 ## 🔮 Future Enhancements
 
 - [ ] Real-time collaboration
-- [ ] Import from existing databases
+- [ ] Import from a live database connection
 - [ ] Export to various diagram formats (PlantUML, Mermaid)
-- [ ] Table search and filtering
-- [ ] Minimap for large diagrams
 - [ ] Custom field icons
 - [ ] Database migration generation
 - [ ] API integration
