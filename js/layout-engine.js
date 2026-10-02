@@ -2103,6 +2103,8 @@ export class LayoutEngine {
         this.resolveCollisions(optimized, tablesData, { groupOf: groupByTable });
         this._resolveGroupBoxOverlaps(optimized, tablesData, groupMembers);
         this._pushUngroupedOutOfGroups(optimized, tablesData, groupMembers, ungrouped);
+        this.resolveCollisions(optimized, tablesData, { groupOf: groupByTable });
+        this._pushUngroupedOutOfGroups(optimized, tablesData, groupMembers, ungrouped);
 
         return optimized;
     }
