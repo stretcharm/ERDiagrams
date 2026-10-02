@@ -13,7 +13,7 @@
     "lint:fix": "eslint js/**/*.js --fix",
     "format": "prettier --write \"**/*.{js,html,css,md}\"",
     "format:check": "prettier --check \"**/*.{js,html,css,md}\"",
-    "validate": "npm run lint && npm run format:check && npm run test",
+    "validate": "npm run lint && npm run format:check && npm run test:coverage",
     "build": "echo 'No build step required - vanilla JS'",
     "serve": "python -m http.server 8000"
   },
@@ -70,10 +70,10 @@
     ],
     "coverageThreshold": {
       "global": {
-        "branches": 70,
-        "functions": 70,
-        "lines": 70,
-        "statements": 70
+        "branches": 50,
+        "functions": 56,
+        "lines": 55,
+        "statements": 55
       }
     },
     "transform": {

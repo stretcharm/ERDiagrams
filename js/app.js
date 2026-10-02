@@ -1,24 +1,22 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261002-2';
+import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261002-3';
 import {
     showToast,
     validateYAML,
     debounce,
-    saveToStorage,
-    loadFromStorage,
     prefersDarkMode,
     copyToClipboard,
     patchTableViewYaml,
     clamp,
     zoomAnchoredPan,
     withAlpha
-} from './utils.js?v=20261001-23';
-import { stateManager } from './state.js?v=20261002-2';
-import { layoutEngine } from './layout-engine.js?v=20261002-2';
-import { diagramRenderer } from './diagram-renderer.js?v=20261002-2';
-import { exportManager } from './export.js?v=20261002-2';
-import { sqlParser } from './sql-parser.js?v=20261001-23';
+} from './utils.js?v=20261002-3';
+import { stateManager } from './state.js?v=20261002-3';
+import { layoutEngine } from './layout-engine.js?v=20261002-3';
+import { diagramRenderer } from './diagram-renderer.js?v=20261002-3';
+import { exportManager } from './export.js?v=20261002-3';
+import { sqlParser } from './sql-parser.js?v=20261002-3';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -186,7 +184,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261002-2', { type: 'module' });
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261002-3', { type: 'module' });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;
@@ -1195,7 +1193,7 @@ class ERDiagramApp {
                 // above) is corrected once dragging actually stops.
                 afterLayout(() => {
                     if (this.yamlData?.groups) {
-                        diagramRenderer.refitGroups(this.yamlData.groups, {});
+                        diagramRenderer.refitGroups(this.yamlData.groups);
                     }
                     this.redrawRelationships();
                 });
@@ -1327,7 +1325,7 @@ class ERDiagramApp {
         this.makeDraggable();
         afterLayout(() => {
             if (data.groups) {
-                diagramRenderer.refitGroups(data.groups, corrected);
+                diagramRenderer.refitGroups(data.groups);
             }
             this.redrawRelationships();
         });
@@ -1812,7 +1810,7 @@ class ERDiagramApp {
             // Keep positions, then re-route once the table has its new height
             this.rerenderWithCurrentPositions();
             afterLayout(() => {
-                diagramRenderer.refitGroups(this.yamlData.groups || {}, stateManager.get('tablePositions') || {});
+                diagramRenderer.refitGroups(this.yamlData.groups || {});
                 this.redrawRelationships();
             });
         } else {

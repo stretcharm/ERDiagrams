@@ -1,7 +1,7 @@
 // State Management for ER Diagram Viewer
 
-import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261001-23';
-import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20261002-2';
+import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261002-3';
+import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20261002-3';
 
 /**
  * State Manager class with observer pattern and history tracking

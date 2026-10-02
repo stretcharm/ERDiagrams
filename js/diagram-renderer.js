@@ -1,8 +1,8 @@
 // Diagram Renderer for ER Diagram Viewer
 
-import { CONFIG } from './config.js?v=20261002-2';
-import { createSVGElement, escapeHtml, rectanglesOverlap, pickTextColor } from './utils.js?v=20261001-23';
-import { layoutEngine } from './layout-engine.js?v=20261002-2';
+import { CONFIG } from './config.js?v=20261002-3';
+import { createSVGElement, rectanglesOverlap, pickTextColor } from './utils.js?v=20261002-3';
+import { layoutEngine } from './layout-engine.js?v=20261002-3';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -241,7 +241,7 @@ export class DiagramRenderer {
                 if (!collapsedGroups[gKey]) expandedGroups[gKey] = groups[gKey];
             });
             if (Object.keys(expandedGroups).length > 0) {
-                afterLayout(() => this.refitGroups(expandedGroups, positions));
+                afterLayout(() => this.refitGroups(expandedGroups));
             }
         }
 
@@ -274,7 +274,7 @@ export class DiagramRenderer {
             this.renderTable(tableName, data.tables[tableName], positions[tableName] || { x: 0, y: 0 });
         });
 
-        afterLayout(() => this.refitGroups(singleGroup, positions));
+        afterLayout(() => this.refitGroups(singleGroup));
 
         // Collect outside tables referenced by cross-group relationships
         const stubsNeeded = new Set();
@@ -522,9 +522,8 @@ export class DiagramRenderer {
     /**
      * Refit group boxes to actual rendered table sizes
      * @param {Object} groups - Groups data
-     * @param {Object} positions - Table positions
      */
-    refitGroups(groups, positions) {
+    refitGroups(groups) {
         // Use canvas-local coordinates (offsetLeft/Top) rather than screen-space
         // getBoundingClientRect, which is incorrect when canvas zoom/pan is non-identity.
         Object.keys(groups).forEach(groupKey => {

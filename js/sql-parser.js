@@ -2,8 +2,6 @@
 // Parses CREATE TABLE, ALTER TABLE, and CREATE INDEX statements
 // into the YAML schema format used by the diagram tool.
 
-import { showToast } from './utils.js?v=20261001-23';
-
 // One identifier part: "quoted", `quoted`, [bracketed] or a bare word.
 const ID_PART = String.raw`(?:"[^"]+"|\`[^\`]+\`|\[[^\]]+\]|[\w$#@]+)`;
 // Optionally schema-qualified identifier (a.b, "a"."b c", [dbo].[T]).
@@ -202,8 +200,6 @@ export class SQLParser {
         for (const part of parts) {
             const trimmed = part.trim();
             if (!trimmed) continue;
-
-            const upper = trimmed.toUpperCase().replace(/\s+/g, ' ');
 
             // Table-level PRIMARY KEY
             if (new RegExp(`^${CONSTRAINT_PREFIX}PRIMARY\\s+KEY`, 'i').test(trimmed)) {
