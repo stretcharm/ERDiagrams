@@ -31,6 +31,39 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 - **Source:** [github.com/pthom/northwind_psql](https://github.com/pthom/northwind_psql) (PostgreSQL)
 - **Groups:** Orders · Product Catalog · People · Geography · Customer Demographics
 
+### `samples/Festive50/` — Festive Fifty (7 tables)
+
+- **Domain:** Music chart history: artists, tracks and their yearly chart appearances, plus metadata-enrichment workflow tables
+- **Origin:** Imported from PostgreSQL DDL with the app's SQL import
+- **Tables:** `artists`, `tracks`, `appearances`, `artist_links`, `audit_log`, `match_candidates`, `lastfm_candidates`
+- **Notable:** Wide tables (`artists` has 30 columns and a per-table `view: max_visible_columns: 20` override); two FKs from one table to the same target (`appearances.track_id` / `override_track_id → tracks`, `artist_links.artist_id` / `related_artist_id → artists`); three tables without any FK; `not_null` and `default` values kept from the import
+- **Groups:** Music Catalog · Relationships (three tables left ungrouped)
+
+### `samples/adventureworks/` — AdventureWorks (68 tables) — Microsoft
+
+- **Domain:** Bicycle manufacturer (manufacturing, sales, HR, purchasing)
+- **Origin:** Microsoft SQL Server sample (replaced Northwind for SQL Server 2005+)
+- **Source:** [github.com/lorint/AdventureWorks-for-Postgres](https://github.com/lorint/AdventureWorks-for-Postgres) (PostgreSQL port, MIT)
+- **Notable:** 91 FKs, all added by `ALTER TABLE`; many composite primary keys; PascalCase identifiers
+- **Groups:** one per source schema: Person · Human Resources · Production · Purchasing · Sales
+- **SQL file:** DDL only. Data loading, views and functions are removed, the nested `CREATE SCHEMA … CREATE TABLE` blocks are flattened, and the script's `ALTER TABLE ADD/DROP COLUMN` steps are folded into each `CREATE TABLE`
+
+### `samples/omop/` — OMOP Common Data Model v5.4 (39 tables)
+
+- **Domain:** Observational healthcare data (patients, visits, conditions, drugs, standard vocabularies)
+- **Origin:** OHDSI, [github.com/OHDSI/CommonDataModel](https://github.com/OHDSI/CommonDataModel) (Apache-2.0)
+- **Notable:** 178 FKs from a separate constraints file; heavily referenced `concept` table (most FKs point at it); 12 tables with no primary key, as published
+- **Groups:** Clinical Data · Health System · Health Economics · Derived Elements · Metadata · Vocabulary · Results (the CDM's own table categories)
+- **SQL file:** the PostgreSQL `ddl`, `primary_keys` and `constraints` files concatenated, with the `@cdmDatabaseSchema.` placeholder removed
+
+### `samples/musicbrainz/` — MusicBrainz (370 tables)
+
+- **Domain:** Open music encyclopedia (artists, releases, recordings, works, labels, edits, relationships)
+- **Origin:** MetaBrainz Foundation, [github.com/metabrainz/musicbrainz-server](https://github.com/metabrainz/musicbrainz-server) (GPL-2.0-or-later)
+- **Notable:** Largest sample: 762 FKs and 105 `l_*` relationship tables; loads with `simple` / `key-ref-only` settings to keep tables small
+- **Groups:** one per entity prefix (`artist_*`, `release_*`, `l_*`, …), 27 groups
+- **SQL file:** `CreateTables.sql`, `CreatePrimaryKeys.sql` and `CreateFKConstraints.sql` concatenated, with psql `\set` lines and `BEGIN;`/`COMMIT;` removed. The YAML leaves out the four `PARTITION OF` tables (`artist_release_va` and similar), which have no columns of their own
+
 ---
 
 ## Future Additions
@@ -59,14 +92,6 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 - **Get it:** [github.com/bytebase/employee-sample-database](https://github.com/bytebase/employee-sample-database)
 - **Why add it:** Deliberately simple schema, good for stress-testing with large data volumes
 
-### Adventure Works (many tables) — Microsoft
-
-- **Domain:** Bicycle manufacturer (manufacturing, sales, HR, purchasing)
-- **Origin:** Microsoft SQL Server sample (replaced Northwind for SQL Server 2005+)
-- **Tables:** 70+ across schemas (`HumanResources`, `Person`, `Production`, `Purchasing`, `Sales`)
-- **Get it:** [github.com/Microsoft/sql-server-samples/tree/master/samples/databases/adventure-works](https://github.com/Microsoft/sql-server-samples/tree/master/samples/databases/adventure-works)
-- **Why add it:** Best large-schema test; multi-schema organisation; good stress test for group layout
-
 ### World Database — MySQL
 
 - **Domain:** Countries, cities, and languages
@@ -92,5 +117,8 @@ The schemas in `samples/` are ready to use. The rest are listed for future addit
 | Oracle HR       | 7      | Human Resources     | Oracle                           | Small      |             |
 | Employee Sample | 6      | HR                  | MySQL, PostgreSQL, SQLite        | Small      |             |
 | Northwind       | 14     | Food Trade          | MSSQL, PG, SQLite (ports)        | Medium     | ✓           |
+| Festive Fifty   | 7      | Music charts        | PostgreSQL                       | Small      | ✓           |
 | Sakila/Pagila   | 15     | DVD Rental          | MySQL / PostgreSQL               | Medium     |             |
-| Adventure Works | 70+    | Manufacturing/Sales | SQL Server (PG port available)   | Large      |             |
+| AdventureWorks  | 68     | Manufacturing/Sales | SQL Server (PG port available)   | Large      | ✓           |
+| OMOP CDM 5.4    | 39     | Healthcare          | PG, MSSQL, Oracle, Redshift, ... | Medium     | ✓           |
+| MusicBrainz     | 370    | Music encyclopedia  | PostgreSQL                       | Very large | ✓           |

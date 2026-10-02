@@ -150,7 +150,7 @@ ERDiagrams/
 │   ├── export.js           # Export functionality
 │   └── sql-parser.js       # SQL DDL → YAML import
 ├── tests/                  # Jest test suites
-├── samples/                # Example schemas (chinook, northwind, scott)
+├── samples/                # Example schemas (adventureworks, chinook, Festive50, musicbrainz, northwind, omop, scott)
 ├── documentation/          # YAML format reference and other docs
 ├── sample_er.yml           # Reference YAML
 └── README.md               # Documentation
