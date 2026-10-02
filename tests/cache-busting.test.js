@@ -73,7 +73,7 @@ describe('Cache-Busting Version Consistency', () => {
             'diagram-renderer',
             'export',
             'sql-parser',
-            'app'
+            'app',
         ];
 
         const missingVersions = knownModules.filter(

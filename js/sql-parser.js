@@ -2,8 +2,6 @@
 // Parses CREATE TABLE, ALTER TABLE, and CREATE INDEX statements
 // into the YAML schema format used by the diagram tool.
 
-import { showToast } from './utils.js?v=20261001-23';
-
 // One identifier part: "quoted", `quoted`, [bracketed] or a bare word.
 const ID_PART = String.raw`(?:"[^"]+"|\`[^\`]+\`|\[[^\]]+\]|[\w$#@]+)`;
 // Optionally schema-qualified identifier (a.b, "a"."b c", [dbo].[T]).
@@ -73,7 +71,9 @@ export class SQLParser {
                 }
                 // Silently ignore other statement types (DROP, INSERT, etc.)
             } catch (e) {
-                errors.push(`Error parsing statement: ${e.message}\n  → ${stmt.substring(0, 120)}...`);
+                errors.push(
+                    `Error parsing statement: ${e.message}\n  → ${stmt.substring(0, 120)}...`
+                );
             }
         }
 
@@ -84,7 +84,7 @@ export class SQLParser {
         return {
             tables: this.tables,
             dialect: this.dialect || 'postgresql',
-            errors
+            errors,
         };
     }
 
@@ -99,13 +99,19 @@ export class SQLParser {
      */
     detectDialect(sql) {
         const upper = sql.toUpperCase();
-        if (/\bSERIAL\b/.test(upper) || /\bGENERATED\s+(ALWAYS|BY\s+DEFAULT)\s+AS\s+IDENTITY\b/.test(upper)) {
+        if (
+            /\bSERIAL\b/.test(upper) ||
+            /\bGENERATED\s+(ALWAYS|BY\s+DEFAULT)\s+AS\s+IDENTITY\b/.test(upper)
+        ) {
             return 'postgresql';
         }
         if (/\bAUTO_INCREMENT\b/.test(upper) || /\bENGINE\s*=/.test(upper)) {
             return 'mysql';
         }
-        if (/\bAUTOINCREMENT\b/.test(upper) || /\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b/.test(upper)) {
+        if (
+            /\bAUTOINCREMENT\b/.test(upper) ||
+            /\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b/.test(upper)
+        ) {
             return 'sqlite';
         }
         return 'postgresql'; // default
@@ -190,7 +196,8 @@ export class SQLParser {
         // Extract the column/constraint block between first ( after the name and last )
         const bodyStart = stmt.indexOf('(', nameMatch.index + nameMatch[0].length);
         const bodyEnd = bodyStart === -1 ? -1 : this.findClosingParen(stmt, bodyStart);
-        if (bodyStart === -1 || bodyEnd === -1) throw new Error('Malformed CREATE TABLE — missing parentheses');
+        if (bodyStart === -1 || bodyEnd === -1)
+            throw new Error('Malformed CREATE TABLE — missing parentheses');
 
         const body = stmt.substring(bodyStart + 1, bodyEnd);
         const parts = this.splitTopLevel(body, ',');
@@ -202,8 +209,6 @@ export class SQLParser {
         for (const part of parts) {
             const trimmed = part.trim();
             if (!trimmed) continue;
-
-            const upper = trimmed.toUpperCase().replace(/\s+/g, ' ');
 
             // Table-level PRIMARY KEY
             if (new RegExp(`^${CONSTRAINT_PREFIX}PRIMARY\\s+KEY`, 'i').test(trimmed)) {
@@ -219,7 +224,12 @@ export class SQLParser {
             }
 
             // Table-level UNIQUE
-            if (new RegExp(`^${CONSTRAINT_PREFIX}UNIQUE(\\s+(KEY|INDEX|(NON)?CLUSTERED)(\\s+[^\\s(]+)?)?\\s*\\(`, 'i').test(trimmed)) {
+            if (
+                new RegExp(
+                    `^${CONSTRAINT_PREFIX}UNIQUE(\\s+(KEY|INDEX|(NON)?CLUSTERED)(\\s+[^\\s(]+)?)?\\s*\\(`,
+                    'i'
+                ).test(trimmed)
+            ) {
                 // A composite UNIQUE makes the combination unique, not each column
                 const uniqCols = this.extractColumnList(trimmed);
                 if (uniqCols.length === 1) tableUniqueConstraints.push(...uniqCols);
@@ -234,7 +244,12 @@ export class SQLParser {
             // Table-level KEY/INDEX (MySQL): not a column definition. Requires an optional
             // index name then a column list starting with an identifier, so a column named
             // `key` (e.g. `key VARCHAR(100)`) is not mistaken for one.
-            if (new RegExp(`^${CONSTRAINT_PREFIX}(KEY|INDEX|FULLTEXT(\\s+KEY|\\s+INDEX)?|SPATIAL(\\s+KEY|\\s+INDEX)?)\\s+(\\S+\\s*)?\\(\\s*[A-Za-z_\`"[]`, 'i').test(trimmed)) {
+            if (
+                new RegExp(
+                    `^${CONSTRAINT_PREFIX}(KEY|INDEX|FULLTEXT(\\s+KEY|\\s+INDEX)?|SPATIAL(\\s+KEY|\\s+INDEX)?)\\s+(\\S+\\s*)?\\(\\s*[A-Za-z_\`"[]`,
+                    'i'
+                ).test(trimmed)
+            ) {
                 continue;
             }
 
@@ -299,13 +314,15 @@ export class SQLParser {
         }
 
         // AUTO_INCREMENT / SERIAL / AUTOINCREMENT / IDENTITY
-        if (/\bAUTO_INCREMENT\b/i.test(upper) ||
+        if (
+            /\bAUTO_INCREMENT\b/i.test(upper) ||
             /\bAUTOINCREMENT\b/i.test(upper) ||
             /\bIDENTITY\s*\(/i.test(upper) ||
             /\bSERIAL\b/i.test(type.toUpperCase()) ||
             /\bBIGSERIAL\b/i.test(type.toUpperCase()) ||
             /\bSMALLSERIAL\b/i.test(type.toUpperCase()) ||
-            /\bGENERATED\s+(ALWAYS|BY\s+DEFAULT)\s+AS\s+IDENTITY\b/i.test(upper)) {
+            /\bGENERATED\s+(ALWAYS|BY\s+DEFAULT)\s+AS\s+IDENTITY\b/i.test(upper)
+        ) {
             column.auto_increment = true;
             // Normalise SERIAL types to INTEGER
             if (/^(BIG)?SERIAL$/i.test(type)) {
@@ -329,8 +346,12 @@ export class SQLParser {
             new RegExp(`\\bREFERENCES\\s+(${ID})(?:\\s*\\(\\s*(${ID_PART})\\s*\\))?`, 'i')
         );
         if (refMatch) {
-            const onDelete = def.match(/\bON\s+DELETE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i);
-            const onUpdate = def.match(/\bON\s+UPDATE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i);
+            const onDelete = def.match(
+                /\bON\s+DELETE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i
+            );
+            const onUpdate = def.match(
+                /\bON\s+UPDATE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i
+            );
 
             // Without a column list the target's primary key is used, resolved once all tables are known
             this.pendingForeignKeys.push({
@@ -339,7 +360,7 @@ export class SQLParser {
                 refTable: this.tableNameOf(refMatch[1]),
                 refColumns: refMatch[2] ? [this.unquote(refMatch[2])] : undefined,
                 onDelete: onDelete ? onDelete[1].toUpperCase() : undefined,
-                onUpdate: onUpdate ? onUpdate[1].toUpperCase() : undefined
+                onUpdate: onUpdate ? onUpdate[1].toUpperCase() : undefined,
             });
         }
 
@@ -360,9 +381,17 @@ export class SQLParser {
 
         // Handle compound types: DOUBLE PRECISION, CHARACTER VARYING, etc.
         const compoundTypes = [
-            'DOUBLE PRECISION', 'CHARACTER VARYING', 'TIMESTAMP WITH TIME ZONE',
-            'TIMESTAMP WITHOUT TIME ZONE', 'TIME WITH TIME ZONE', 'TIME WITHOUT TIME ZONE',
-            'LONG TEXT', 'TINY INT', 'SMALL INT', 'BIG INT', 'MEDIUM INT'
+            'DOUBLE PRECISION',
+            'CHARACTER VARYING',
+            'TIMESTAMP WITH TIME ZONE',
+            'TIMESTAMP WITHOUT TIME ZONE',
+            'TIME WITH TIME ZONE',
+            'TIME WITHOUT TIME ZONE',
+            'LONG TEXT',
+            'TINY INT',
+            'SMALL INT',
+            'BIG INT',
+            'MEDIUM INT',
         ];
 
         for (const compound of compoundTypes) {
@@ -374,7 +403,7 @@ export class SQLParser {
                     'TIMESTAMP WITH TIME ZONE': 'TIMESTAMPTZ',
                     'TIMESTAMP WITHOUT TIME ZONE': 'TIMESTAMP',
                     'TIME WITH TIME ZONE': 'TIMETZ',
-                    'TIME WITHOUT TIME ZONE': 'TIME'
+                    'TIME WITHOUT TIME ZONE': 'TIME',
                 };
                 type = mapping[compound] || compound;
 
@@ -395,7 +424,12 @@ export class SQLParser {
         }
 
         // Clean up: remove trailing constraints that got attached
-        type = type.replace(/\b(NOT|NULL|DEFAULT|PRIMARY|UNIQUE|REFERENCES|CHECK|CONSTRAINT|AUTO_INCREMENT|AUTOINCREMENT|GENERATED)\b.*/i, '').trim();
+        type = type
+            .replace(
+                /\b(NOT|NULL|DEFAULT|PRIMARY|UNIQUE|REFERENCES|CHECK|CONSTRAINT|AUTO_INCREMENT|AUTOINCREMENT|GENERATED)\b.*/i,
+                ''
+            )
+            .trim();
 
         return type || 'TEXT';
     }
@@ -409,9 +443,7 @@ export class SQLParser {
      * @param {string} stmt
      */
     parseAlterTable(stmt) {
-        const tableMatch = stmt.match(
-            new RegExp(`ALTER\\s+TABLE\\s+(?:ONLY\\s+)?(${ID})`, 'i')
-        );
+        const tableMatch = stmt.match(new RegExp(`ALTER\\s+TABLE\\s+(?:ONLY\\s+)?(${ID})`, 'i'));
         if (!tableMatch) return;
 
         const tableName = this.tableNameOf(tableMatch[1]);
@@ -425,13 +457,16 @@ export class SQLParser {
 
             // ADD [CONSTRAINT x] PRIMARY KEY (...) / UNIQUE (...)
             const keyMatch = clause.match(
-                new RegExp(`\\bADD\\s+${CONSTRAINT_PREFIX}(PRIMARY\\s+KEY|UNIQUE)(?:\\s+(?:NON)?CLUSTERED)?\\s*\\(([^)]+)\\)`, 'i')
+                new RegExp(
+                    `\\bADD\\s+${CONSTRAINT_PREFIX}(PRIMARY\\s+KEY|UNIQUE)(?:\\s+(?:NON)?CLUSTERED)?\\s*\\(([^)]+)\\)`,
+                    'i'
+                )
             );
             if (keyMatch) {
                 this.pendingKeys.push({
                     tableName,
                     kind: /^PRIMARY/i.test(keyMatch[1]) ? 'primary_key' : 'unique',
-                    columns: this.extractColumnList(`(${keyMatch[2]})`)
+                    columns: this.extractColumnList(`(${keyMatch[2]})`),
                 });
             }
         }
@@ -447,7 +482,10 @@ export class SQLParser {
      */
     parseCreateIndex(stmt) {
         const match = stmt.match(
-            new RegExp(`CREATE\\s+(UNIQUE\\s+)?(?:(?:NON)?CLUSTERED\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${ID_PART})\\s+ON\\s+(${ID})\\s*\\(([^)]+)\\)`, 'i')
+            new RegExp(
+                `CREATE\\s+(UNIQUE\\s+)?(?:(?:NON)?CLUSTERED\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${ID_PART})\\s+ON\\s+(${ID})\\s*\\(([^)]+)\\)`,
+                'i'
+            )
         );
         if (!match) return;
 
@@ -475,33 +513,49 @@ export class SQLParser {
                 continue;
             }
             // Resolve the target case-insensitively and use the spelling as declared
-            const refTableName = Object.keys(this.tables).find(n => n.toLowerCase() === fk.refTable.toLowerCase()) || fk.refTable;
+            const refTableName =
+                Object.keys(this.tables).find(n => n.toLowerCase() === fk.refTable.toLowerCase()) ||
+                fk.refTable;
             const declaredRefTable = this.tables[refTableName];
             let refColumns = fk.refColumns;
             if (!refColumns) {
                 const refTable = declaredRefTable;
-                refColumns = refTable ? refTable.columns.filter(c => c.primary_key).map(c => c.name) : [];
+                refColumns = refTable
+                    ? refTable.columns.filter(c => c.primary_key).map(c => c.name)
+                    : [];
                 if (!refColumns.length) {
-                    errors.push(`Foreign key on "${fk.tableName}" references "${fk.refTable}" without columns and no primary key was found`);
+                    errors.push(
+                        `Foreign key on "${fk.tableName}" references "${fk.refTable}" without columns and no primary key was found`
+                    );
                     continue;
                 }
             }
             if (refColumns.length !== fk.columns.length) {
-                errors.push(`Foreign key on "${fk.tableName}" has ${fk.columns.length} column(s) but references ${refColumns.length} in "${fk.refTable}"`);
+                errors.push(
+                    `Foreign key on "${fk.tableName}" has ${fk.columns.length} column(s) but references ${refColumns.length} in "${fk.refTable}"`
+                );
                 continue;
             }
             // The schema has no composite foreign key: each column is linked to its positional counterpart
             fk.columns.forEach((columnName, i) => {
-                const refCol = declaredRefTable && declaredRefTable.columns.find(c => c.name.toLowerCase() === refColumns[i].toLowerCase());
-                const col = table.columns.find(c => c.name.toLowerCase() === columnName.toLowerCase());
+                const refCol =
+                    declaredRefTable &&
+                    declaredRefTable.columns.find(
+                        c => c.name.toLowerCase() === refColumns[i].toLowerCase()
+                    );
+                const col = table.columns.find(
+                    c => c.name.toLowerCase() === columnName.toLowerCase()
+                );
                 if (!col) {
-                    errors.push(`ALTER TABLE references unknown column "${columnName}" in table "${fk.tableName}"`);
+                    errors.push(
+                        `ALTER TABLE references unknown column "${columnName}" in table "${fk.tableName}"`
+                    );
                     return;
                 }
                 col.foreign_key = {
                     table: refTableName,
                     column: refCol ? refCol.name : refColumns[i],
-                    cardinality: 'many-to-one'
+                    cardinality: 'many-to-one',
                 };
                 if (fk.onDelete) col.foreign_key.on_delete = fk.onDelete;
                 if (fk.onUpdate) col.foreign_key.on_update = fk.onUpdate;
@@ -523,9 +577,13 @@ export class SQLParser {
             // A composite UNIQUE makes the combination unique, not each column
             if (key.kind === 'unique' && key.columns.length > 1) continue;
             for (const columnName of key.columns) {
-                const col = table.columns.find(c => c.name.toLowerCase() === columnName.toLowerCase());
+                const col = table.columns.find(
+                    c => c.name.toLowerCase() === columnName.toLowerCase()
+                );
                 if (!col) {
-                    errors.push(`ALTER TABLE references unknown column "${columnName}" in table "${key.tableName}"`);
+                    errors.push(
+                        `ALTER TABLE references unknown column "${columnName}" in table "${key.tableName}"`
+                    );
                     continue;
                 }
                 col[key.kind] = true;
@@ -544,8 +602,12 @@ export class SQLParser {
      */
     parseTableForeignKey(def, tableName) {
         for (const match of def.matchAll(FK_RE)) {
-            const onDelete = def.match(/\bON\s+DELETE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i);
-            const onUpdate = def.match(/\bON\s+UPDATE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i);
+            const onDelete = def.match(
+                /\bON\s+DELETE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i
+            );
+            const onUpdate = def.match(
+                /\bON\s+UPDATE\s+(CASCADE|RESTRICT|NO\s+ACTION|SET\s+NULL|SET\s+DEFAULT)\b/i
+            );
 
             this.pendingForeignKeys.push({
                 tableName,
@@ -553,7 +615,7 @@ export class SQLParser {
                 refTable: this.tableNameOf(match[2]),
                 refColumns: match[3] ? this.extractColumnList(`(${match[3]})`) : undefined,
                 onDelete: onDelete ? onDelete[1].toUpperCase() : undefined,
-                onUpdate: onUpdate ? onUpdate[1].toUpperCase() : undefined
+                onUpdate: onUpdate ? onUpdate[1].toUpperCase() : undefined,
             });
         }
     }
@@ -626,7 +688,8 @@ export class SQLParser {
 
         if (def[i] === "'") {
             i++;
-            while (i < def.length && !(def[i] === "'" && def[i + 1] !== "'")) i += def[i] === "'" ? 2 : 1;
+            while (i < def.length && !(def[i] === "'" && def[i + 1] !== "'"))
+                i += def[i] === "'" ? 2 : 1;
             i++;
         } else if (def[i] === '(') {
             skipParens();
@@ -810,7 +873,9 @@ export class SQLParser {
                     lines.push(`        foreign_key:`);
                     lines.push(`          table: ${this.yamlScalar(col.foreign_key.table)}`);
                     lines.push(`          column: ${this.yamlScalar(col.foreign_key.column)}`);
-                    lines.push(`          cardinality: "${col.foreign_key.cardinality || 'many-to-one'}"`);
+                    lines.push(
+                        `          cardinality: "${col.foreign_key.cardinality || 'many-to-one'}"`
+                    );
                     if (col.foreign_key.on_delete) {
                         lines.push(`          on_delete: ${col.foreign_key.on_delete}`);
                     }
@@ -835,7 +900,8 @@ export class SQLParser {
      */
     yamlScalar(str, force = false) {
         const s = String(str);
-        const plain = /^[A-Za-z_][A-Za-z0-9_]*$/.test(s) && !/^(y|n|yes|no|true|false|on|off|null)$/i.test(s);
+        const plain =
+            /^[A-Za-z_][A-Za-z0-9_]*$/.test(s) && !/^(y|n|yes|no|true|false|on|off|null)$/i.test(s);
         return plain && !force ? s : JSON.stringify(s);
     }
 }

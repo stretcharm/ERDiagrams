@@ -2,7 +2,7 @@
 
 // Mock showToast since it depends on the DOM
 jest.mock('../js/utils.js', () => ({
-    showToast: jest.fn()
+    showToast: jest.fn(),
 }));
 
 import { SQLParser } from '../js/sql-parser.js';
@@ -12,25 +12,35 @@ const parser = new SQLParser();
 describe('SQLParser', () => {
     describe('detectDialect', () => {
         test('detects PostgreSQL from SERIAL keyword', () => {
-            expect(parser.detectDialect('CREATE TABLE users (id SERIAL PRIMARY KEY)')).toBe('postgresql');
+            expect(parser.detectDialect('CREATE TABLE users (id SERIAL PRIMARY KEY)')).toBe(
+                'postgresql'
+            );
         });
 
         test('detects MySQL from AUTO_INCREMENT keyword', () => {
-            expect(parser.detectDialect('CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY)')).toBe('mysql');
+            expect(
+                parser.detectDialect('CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY)')
+            ).toBe('mysql');
         });
 
         test('detects SQLite from AUTOINCREMENT keyword', () => {
-            expect(parser.detectDialect('CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT)')).toBe('sqlite');
+            expect(
+                parser.detectDialect('CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT)')
+            ).toBe('sqlite');
         });
 
         test('defaults to postgresql', () => {
-            expect(parser.detectDialect('CREATE TABLE users (id INT PRIMARY KEY)')).toBe('postgresql');
+            expect(parser.detectDialect('CREATE TABLE users (id INT PRIMARY KEY)')).toBe(
+                'postgresql'
+            );
         });
     });
 
     describe('splitStatements', () => {
         test('splits on semicolons', () => {
-            const result = parser.splitStatements('CREATE TABLE a (id INT); CREATE TABLE b (id INT);');
+            const result = parser.splitStatements(
+                'CREATE TABLE a (id INT); CREATE TABLE b (id INT);'
+            );
             expect(result).toHaveLength(2);
         });
 
@@ -194,7 +204,14 @@ describe('real SQLParser: constraint detection and ON DELETE/UPDATE capture (#57
             );
         `);
         expect(names(r, 'settings')).toEqual([
-            'id', 'key', 'value', 'checksum', 'checked_at', 'unique_code', 'index_order', 'keyword',
+            'id',
+            'key',
+            'value',
+            'checksum',
+            'checked_at',
+            'unique_code',
+            'index_order',
+            'keyword',
         ]);
     });
 
@@ -256,7 +273,10 @@ describe('SQLParser - quoted, schema-qualified and bracketed identifiers (#58)',
             CREATE TABLE \`Order Notes\` (\`Note Id\` INT, item INT REFERENCES "Order Items" ("Item Id"));
         `);
         expect(Object.keys(r.tables)).toEqual(['Order Items', 'Order Notes']);
-        expect(r.tables['Order Items'].columns.map(c => c.name)).toEqual(['Item Id', 'weird: name']);
+        expect(r.tables['Order Items'].columns.map(c => c.name)).toEqual([
+            'Item Id',
+            'weird: name',
+        ]);
         expect(col(r, 'Order Items', 'Item Id').primary_key).toBe(true);
         expect(col(r, 'Order Notes', 'item').foreign_key.table).toBe('Order Items');
         expect(col(r, 'Order Notes', 'item').foreign_key.column).toBe('Item Id');
@@ -305,7 +325,11 @@ GO
 `);
         expect(r.errors).toEqual([]);
         expect(Object.keys(r.tables)).toEqual(['Customers', 'Orders']);
-        expect(r.tables.Orders.columns.map(c => c.name)).toEqual(['Id', 'CustomerId', 'Order Date']);
+        expect(r.tables.Orders.columns.map(c => c.name)).toEqual([
+            'Id',
+            'CustomerId',
+            'Order Date',
+        ]);
         expect(col(r, 'Orders', 'Id').primary_key).toBe(true);
         expect(col(r, 'Orders', 'Id').auto_increment).toBe(true);
         expect(col(r, 'Orders', 'Id').type).toBe('int');
@@ -314,7 +338,7 @@ GO
         expect(col(r, 'Orders', 'CustomerId').foreign_key).toEqual({
             table: 'Customers',
             column: 'Id',
-            cardinality: 'many-to-one'
+            cardinality: 'many-to-one',
         });
     });
 });
@@ -405,7 +429,10 @@ describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause
         `);
         expect(r.errors).toEqual([]);
         expect(col(r, 't', 'org_id').foreign_key).toEqual({
-            table: 'orgs', column: 'id', cardinality: 'many-to-one', on_delete: 'CASCADE'
+            table: 'orgs',
+            column: 'id',
+            cardinality: 'many-to-one',
+            on_delete: 'CASCADE',
         });
         expect(col(r, 't', 'region_id').foreign_key.column).toBe('region_id');
     });
@@ -431,7 +458,10 @@ describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause
         `);
         expect(r.errors).toEqual([]);
         expect(col(r, 't', 'parent_id').foreign_key).toEqual({
-            table: 'settings', column: 'id', cardinality: 'many-to-one', on_delete: 'SET NULL'
+            table: 'settings',
+            column: 'id',
+            cardinality: 'many-to-one',
+            on_delete: 'SET NULL',
         });
         expect(col(r, 't', 'id').foreign_key.column).toBe('id');
     });
@@ -456,10 +486,16 @@ describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause
         `);
         expect(r.errors).toEqual([]);
         expect(col(r, 't', 'a_id').foreign_key).toEqual({
-            table: 'a', column: 'id', cardinality: 'many-to-one', on_delete: 'CASCADE'
+            table: 'a',
+            column: 'id',
+            cardinality: 'many-to-one',
+            on_delete: 'CASCADE',
         });
         expect(col(r, 't', 'b_id').foreign_key).toEqual({
-            table: 'b', column: 'id', cardinality: 'many-to-one', on_delete: 'SET NULL'
+            table: 'b',
+            column: 'id',
+            cardinality: 'many-to-one',
+            on_delete: 'SET NULL',
         });
     });
 
@@ -485,7 +521,7 @@ describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause
 
 describe('SQLParser - YAML quoting and FK case resolution (#60)', () => {
     const jsyaml = require('js-yaml');
-    const roundTrip = (sql) => {
+    const roundTrip = sql => {
         const p = new SQLParser();
         return jsyaml.load(p.toYAML(p.parse(sql)));
     };
@@ -496,8 +532,14 @@ describe('SQLParser - YAML quoting and FK case resolution (#60)', () => {
             CREATE TABLE "no" (id int);
         `);
         expect(Object.keys(y.tables)).toEqual(['order items', 'no']);
-        expect(y.tables['order items'].columns.map(c => c.name))
-            .toEqual(['yes', 'null', '123', 'a:b', '#tag', 'col # 1']);
+        expect(y.tables['order items'].columns.map(c => c.name)).toEqual([
+            'yes',
+            'null',
+            '123',
+            'a:b',
+            '#tag',
+            'col # 1',
+        ]);
     });
 
     test('defaults and FK targets are quoted', () => {
@@ -518,6 +560,9 @@ describe('SQLParser - YAML quoting and FK case resolution (#60)', () => {
             CREATE TABLE posts (uid int REFERENCES Users(ID));
         `);
         expect(r.errors).toEqual([]);
-        expect(r.tables.posts.columns[0].foreign_key).toMatchObject({ table: 'users', column: 'id' });
+        expect(r.tables.posts.columns[0].foreign_key).toMatchObject({
+            table: 'users',
+            column: 'id',
+        });
     });
 });

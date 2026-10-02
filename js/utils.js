@@ -108,7 +108,9 @@ export function validateYAML(data) {
                 errors.push(`Column at index ${index} in table "${tableName}" is missing a name`);
             }
             if (!column.type) {
-                errors.push(`Column "${column.name || index}" in table "${tableName}" is missing a type`);
+                errors.push(
+                    `Column "${column.name || index}" in table "${tableName}" is missing a type`
+                );
             }
 
             if (column.name) {
@@ -125,26 +127,38 @@ export function validateYAML(data) {
             if (column.foreign_key) {
                 const fk = column.foreign_key;
                 if (!isPlainObject(fk)) {
-                    errors.push(`Foreign key in column "${column.name}" of table "${tableName}" must be an object`);
+                    errors.push(
+                        `Foreign key in column "${column.name}" of table "${tableName}" must be an object`
+                    );
                     return;
                 }
                 if (!fk.table) {
-                    errors.push(`Foreign key in column "${column.name}" of table "${tableName}" is missing table reference`);
+                    errors.push(
+                        `Foreign key in column "${column.name}" of table "${tableName}" is missing table reference`
+                    );
                 } else if (!tableNames.includes(fk.table)) {
-                    errors.push(`Foreign key in column "${column.name}" of table "${tableName}" references non-existent table "${fk.table}"`);
+                    errors.push(
+                        `Foreign key in column "${column.name}" of table "${tableName}" references non-existent table "${fk.table}"`
+                    );
                 } else if (fk.column) {
                     // Verify FK target column exists on the referenced table
                     const refTable = data.tables[fk.table];
                     const refCols = Array.isArray(refTable?.columns) ? refTable.columns : [];
                     if (!refCols.some(c => c?.name === fk.column)) {
-                        errors.push(`Foreign key in column "${column.name}" of table "${tableName}" references non-existent column "${fk.column}" on table "${fk.table}"`);
+                        errors.push(
+                            `Foreign key in column "${column.name}" of table "${tableName}" references non-existent column "${fk.column}" on table "${fk.table}"`
+                        );
                     }
                 }
                 if (!fk.column) {
-                    errors.push(`Foreign key in column "${column.name}" of table "${tableName}" is missing column reference`);
+                    errors.push(
+                        `Foreign key in column "${column.name}" of table "${tableName}" is missing column reference`
+                    );
                 }
                 if (fk.cardinality && !VALID_CARDINALITIES.has(fk.cardinality)) {
-                    warnings.push(`Invalid cardinality "${fk.cardinality}" in column "${column.name}" of table "${tableName}" — expected one of: ${[...VALID_CARDINALITIES].join(', ')}`);
+                    warnings.push(
+                        `Invalid cardinality "${fk.cardinality}" in column "${column.name}" of table "${tableName}" — expected one of: ${[...VALID_CARDINALITIES].join(', ')}`
+                    );
                 }
             }
         });
@@ -175,7 +189,9 @@ export function validateYAML(data) {
             } else {
                 group.tables.forEach(tableName => {
                     if (!tableNames.includes(tableName)) {
-                        errors.push(`Group "${groupKey}" references non-existent table "${tableName}"`);
+                        errors.push(
+                            `Group "${groupKey}" references non-existent table "${tableName}"`
+                        );
                     } else {
                         if (!tableToGroups[tableName]) tableToGroups[tableName] = [];
                         tableToGroups[tableName].push(groupKey);
@@ -187,7 +203,9 @@ export function validateYAML(data) {
         // Warn on tables assigned to more than one group
         Object.entries(tableToGroups).forEach(([tableName, groups]) => {
             if (groups.length > 1) {
-                warnings.push(`Table "${tableName}" belongs to multiple groups: ${groups.join(', ')}`);
+                warnings.push(
+                    `Table "${tableName}" belongs to multiple groups: ${groups.join(', ')}`
+                );
             }
         });
     }
@@ -233,10 +251,12 @@ export function rectanglesOverlap(rect1, rect2) {
  * @returns {boolean} True if point is inside rectangle
  */
 export function pointInRectangle(point, rect) {
-    return point.x >= rect.x &&
-           point.x <= rect.x + rect.width &&
-           point.y >= rect.y &&
-           point.y <= rect.y + rect.height;
+    return (
+        point.x >= rect.x &&
+        point.x <= rect.x + rect.width &&
+        point.y >= rect.y &&
+        point.y <= rect.y + rect.height
+    );
 }
 
 /**
@@ -263,7 +283,7 @@ export function zoomAnchoredPan(zoom, pan, newZoom, anchor) {
     const ratio = newZoom / zoom;
     return {
         x: anchor.x - (anchor.x - pan.x) * ratio,
-        y: anchor.y - (anchor.y - pan.y) * ratio
+        y: anchor.y - (anchor.y - pan.y) * ratio,
     };
 }
 
@@ -447,7 +467,7 @@ export async function copyToClipboard(text) {
     try {
         await navigator.clipboard.writeText(text);
         return true;
-    } catch (error) {
+    } catch {
         // Fallback for older browsers
         const textarea = document.createElement('textarea');
         textarea.value = text;
@@ -475,8 +495,8 @@ export async function copyToClipboard(text) {
 export function patchTableViewYaml(text, tableName, key, value) {
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
     const lines = text.split(/\r?\n/);
-    const indentOf = (line) => line.match(/^ */)[0].length;
-    const isContent = (line) => line.trim() !== '' && !line.trim().startsWith('#');
+    const indentOf = line => line.match(/^ */)[0].length;
+    const isContent = line => line.trim() !== '' && !line.trim().startsWith('#');
     const keyMatch = (line, name) => {
         const m = line.match(/^\s*(?:"([^"]*)"|'([^']*)'|([^\s:#'"][^:#]*?))\s*:(?:\s+(.*))?$/);
         if (!m || (m[1] ?? m[2] ?? m[3]) !== name) return null;
@@ -508,7 +528,11 @@ export function patchTableViewYaml(text, tableName, key, value) {
 
     let tableIdx = -1;
     for (let i = tablesIdx + 1; i < tablesEnd; i++) {
-        if (isContent(lines[i]) && indentOf(lines[i]) === tableIndent && keyMatch(lines[i], tableName)) {
+        if (
+            isContent(lines[i]) &&
+            indentOf(lines[i]) === tableIndent &&
+            keyMatch(lines[i], tableName)
+        ) {
             tableIdx = i;
             break;
         }
@@ -523,7 +547,11 @@ export function patchTableViewYaml(text, tableName, key, value) {
 
     let viewIdx = -1;
     for (let i = tableIdx + 1; i < tableEnd; i++) {
-        if (isContent(lines[i]) && indentOf(lines[i]) === propIndent && keyMatch(lines[i], 'view')) {
+        if (
+            isContent(lines[i]) &&
+            indentOf(lines[i]) === propIndent &&
+            keyMatch(lines[i], 'view')
+        ) {
             viewIdx = i;
             break;
         }
@@ -532,7 +560,12 @@ export function patchTableViewYaml(text, tableName, key, value) {
     if (viewIdx < 0) {
         if (value === null) return lines.join(eol);
         // Insert after the table's last content line so trailing comments stay with the next table
-        lines.splice(blockEnd(tableIdx, tableIndent), 0, `${pad}view:`, `${pad}${step}${key}: ${value}`);
+        lines.splice(
+            blockEnd(tableIdx, tableIndent),
+            0,
+            `${pad}view:`,
+            `${pad}${step}${key}: ${value}`
+        );
         return lines.join(eol);
     }
     if (keyMatch(lines[viewIdx], 'view').rest !== '') return null;
@@ -589,20 +622,23 @@ export function parseColor(color, allowCanvas = true) {
             r: parseInt(hex.slice(0, 2), 16),
             g: parseInt(hex.slice(2, 4), 16),
             b: parseInt(hex.slice(4, 6), 16),
-            a: alpha
+            a: alpha,
         };
     }
 
     const rgb = RGB_COLOR.exec(value);
     if (rgb) {
-        const alpha = rgb[4] === undefined
-            ? 1
-            : rgb[4].endsWith('%') ? parseFloat(rgb[4]) / 100 : parseFloat(rgb[4]);
+        const alpha =
+            rgb[4] === undefined
+                ? 1
+                : rgb[4].endsWith('%')
+                  ? parseFloat(rgb[4]) / 100
+                  : parseFloat(rgb[4]);
         return {
             r: Math.min(255, Math.round(parseFloat(rgb[1]))),
             g: Math.min(255, Math.round(parseFloat(rgb[2]))),
             b: Math.min(255, Math.round(parseFloat(rgb[3]))),
-            a: Math.min(1, alpha)
+            a: Math.min(1, alpha),
         };
     }
 

@@ -11,7 +11,9 @@ export default [
             sourceType: 'module',
             globals: {
                 ...globals.browser,
-                ...globals.jest,
+                // Loaded from the CDN in index.html
+                jsyaml: 'readonly',
+                html2canvas: 'readonly',
             },
         },
         rules: {
@@ -19,6 +21,15 @@ export default [
             'no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
             'prefer-const': 'error',
             'no-var': 'error',
+        },
+    },
+    {
+        files: ['tests/**/*.js'],
+        languageOptions: {
+            globals: {
+                ...globals.node,
+                ...globals.jest,
+            },
         },
     },
 ];

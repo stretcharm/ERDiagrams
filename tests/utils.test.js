@@ -10,11 +10,10 @@ import {
     clamp,
     escapeHtml,
     patchTableViewYaml,
-    zoomAnchoredPan
+    zoomAnchoredPan,
 } from '../js/utils.js';
 
 describe('Utility Functions', () => {
-
     describe('validateYAML', () => {
         test('should validate correct YAML structure', () => {
             const validData = {
@@ -22,10 +21,10 @@ describe('Utility Functions', () => {
                     users: {
                         columns: [
                             { name: 'id', type: 'INTEGER', primary_key: true },
-                            { name: 'email', type: 'VARCHAR(255)' }
-                        ]
-                    }
-                }
+                            { name: 'email', type: 'VARCHAR(255)' },
+                        ],
+                    },
+                },
             };
 
             const result = validateYAML(validData);
@@ -44,8 +43,8 @@ describe('Utility Functions', () => {
         test('should reject tables without columns', () => {
             const invalidData = {
                 tables: {
-                    users: {}
-                }
+                    users: {},
+                },
             };
 
             const result = validateYAML(invalidData);
@@ -55,17 +54,50 @@ describe('Utility Functions', () => {
         test.each([
             ['null table', { tables: { users: null } }, /Table "users"/],
             ['scalar table', { tables: { users: 'oops' } }, /Table "users"/],
-            ['null columns', { tables: { users: { columns: null } } }, /Table "users" is missing columns/],
+            [
+                'null columns',
+                { tables: { users: { columns: null } } },
+                /Table "users" is missing columns/,
+            ],
             ['null column entry', { tables: { users: { columns: [null] } } }, /Column at index 0/],
-            ['scalar column entry', { tables: { users: { columns: ['id'] } } }, /Column at index 0/],
-            ['scalar foreign_key', { tables: { users: { columns: [{ name: 'id', type: 'INTEGER', foreign_key: 'x' }] } } }, /Foreign key in column "id"/],
-            ['null group', { tables: { users: { columns: [{ name: 'id', type: 'INTEGER' }] } }, groups: { g: null } }, /Group "g"/],
-            ['scalar groups', { tables: { users: { columns: [{ name: 'id', type: 'INTEGER' }] } }, groups: 'x' }, /"groups"/],
+            [
+                'scalar column entry',
+                { tables: { users: { columns: ['id'] } } },
+                /Column at index 0/,
+            ],
+            [
+                'scalar foreign_key',
+                {
+                    tables: {
+                        users: { columns: [{ name: 'id', type: 'INTEGER', foreign_key: 'x' }] },
+                    },
+                },
+                /Foreign key in column "id"/,
+            ],
+            [
+                'null group',
+                {
+                    tables: { users: { columns: [{ name: 'id', type: 'INTEGER' }] } },
+                    groups: { g: null },
+                },
+                /Group "g"/,
+            ],
+            [
+                'scalar groups',
+                { tables: { users: { columns: [{ name: 'id', type: 'INTEGER' }] } }, groups: 'x' },
+                /"groups"/,
+            ],
             ['null tables', { tables: null }, /"tables"/],
-            ['tables as list', { tables: [{ columns: [{ name: 'id', type: 'INTEGER' }] }] }, /"tables"/],
+            [
+                'tables as list',
+                { tables: [{ columns: [{ name: 'id', type: 'INTEGER' }] }] },
+                /"tables"/,
+            ],
         ])('should return an error instead of throwing for %s', (_label, data, pattern) => {
             let result;
-            expect(() => { result = validateYAML(data); }).not.toThrow();
+            expect(() => {
+                result = validateYAML(data);
+            }).not.toThrow();
             expect(result.valid).toBe(false);
             expect(result.errors.some(e => pattern.test(e))).toBe(true);
         });
@@ -80,12 +112,12 @@ describe('Utility Functions', () => {
                                 type: 'INTEGER',
                                 foreign_key: {
                                     table: 'nonexistent_table',
-                                    column: 'id'
-                                }
-                            }
-                        ]
-                    }
-                }
+                                    column: 'id',
+                                },
+                            },
+                        ],
+                    },
+                },
             };
 
             const result = validateYAML(invalidData);
@@ -97,15 +129,15 @@ describe('Utility Functions', () => {
             const dataWithGroups = {
                 tables: {
                     users: {
-                        columns: [{ name: 'id', type: 'INTEGER' }]
-                    }
+                        columns: [{ name: 'id', type: 'INTEGER' }],
+                    },
                 },
                 groups: {
                     core: {
                         name: 'Core Tables',
-                        tables: ['users']
-                    }
-                }
+                        tables: ['users'],
+                    },
+                },
             };
 
             const result = validateYAML(dataWithGroups);
@@ -116,15 +148,15 @@ describe('Utility Functions', () => {
             const invalidData = {
                 tables: {
                     users: {
-                        columns: [{ name: 'id', type: 'INTEGER' }]
-                    }
+                        columns: [{ name: 'id', type: 'INTEGER' }],
+                    },
                 },
                 groups: {
                     core: {
                         name: 'Core Tables',
-                        tables: ['nonexistent']
-                    }
-                }
+                        tables: ['nonexistent'],
+                    },
+                },
             };
 
             const result = validateYAML(invalidData);
@@ -133,7 +165,9 @@ describe('Utility Functions', () => {
 
         test('always returns a warnings array', () => {
             const data = {
-                tables: { users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] } }
+                tables: {
+                    users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+                },
             };
             const result = validateYAML(data);
             expect(Array.isArray(result.warnings)).toBe(true);
@@ -144,12 +178,15 @@ describe('Utility Functions', () => {
                 tables: {
                     users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
                     posts: {
-                        columns: [{
-                            name: 'user_id', type: 'INTEGER',
-                            foreign_key: { table: 'users', column: 'nonexistent_col' }
-                        }]
-                    }
-                }
+                        columns: [
+                            {
+                                name: 'user_id',
+                                type: 'INTEGER',
+                                foreign_key: { table: 'users', column: 'nonexistent_col' },
+                            },
+                        ],
+                    },
+                },
             };
             const result = validateYAML(data);
             expect(result.valid).toBe(false);
@@ -163,11 +200,14 @@ describe('Utility Functions', () => {
                     posts: {
                         columns: [
                             { name: 'id', type: 'INTEGER', primary_key: true },
-                            { name: 'user_id', type: 'INTEGER',
-                                foreign_key: { table: 'users', column: 'id' } }
-                        ]
-                    }
-                }
+                            {
+                                name: 'user_id',
+                                type: 'INTEGER',
+                                foreign_key: { table: 'users', column: 'id' },
+                            },
+                        ],
+                    },
+                },
             };
             const result = validateYAML(data);
             expect(result.errors.filter(e => e.includes('column'))).toHaveLength(0);
@@ -180,11 +220,18 @@ describe('Utility Functions', () => {
                     posts: {
                         columns: [
                             { name: 'id', type: 'INTEGER', primary_key: true },
-                            { name: 'user_id', type: 'INTEGER',
-                                foreign_key: { table: 'users', column: 'id', cardinality: 'bad-value' } }
-                        ]
-                    }
-                }
+                            {
+                                name: 'user_id',
+                                type: 'INTEGER',
+                                foreign_key: {
+                                    table: 'users',
+                                    column: 'id',
+                                    cardinality: 'bad-value',
+                                },
+                            },
+                        ],
+                    },
+                },
             };
             const result = validateYAML(data);
             expect(result.valid).toBe(true);
@@ -196,12 +243,17 @@ describe('Utility Functions', () => {
                 const data = {
                     tables: {
                         a: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
-                        b: { columns: [
-                            { name: 'id', type: 'INTEGER', primary_key: true },
-                            { name: 'a_id', type: 'INTEGER',
-                                foreign_key: { table: 'a', column: 'id', cardinality: card } }
-                        ]}
-                    }
+                        b: {
+                            columns: [
+                                { name: 'id', type: 'INTEGER', primary_key: true },
+                                {
+                                    name: 'a_id',
+                                    type: 'INTEGER',
+                                    foreign_key: { table: 'a', column: 'id', cardinality: card },
+                                },
+                            ],
+                        },
+                    },
                 };
                 const result = validateYAML(data);
                 expect(result.warnings.some(w => w.includes('cardinality'))).toBe(false);
@@ -214,10 +266,10 @@ describe('Utility Functions', () => {
                     users: {
                         columns: [
                             { name: 'id', type: 'INTEGER', primary_key: true },
-                            { name: 'id', type: 'VARCHAR(255)' }
-                        ]
-                    }
-                }
+                            { name: 'id', type: 'VARCHAR(255)' },
+                        ],
+                    },
+                },
             };
             const result = validateYAML(data);
             expect(result.valid).toBe(false);
@@ -227,8 +279,8 @@ describe('Utility Functions', () => {
         test('should warn when table has no primary key', () => {
             const data = {
                 tables: {
-                    users: { columns: [{ name: 'email', type: 'VARCHAR(255)' }] }
-                }
+                    users: { columns: [{ name: 'email', type: 'VARCHAR(255)' }] },
+                },
             };
             const result = validateYAML(data);
             expect(result.valid).toBe(true);
@@ -241,10 +293,10 @@ describe('Utility Functions', () => {
                     users: {
                         columns: [
                             { name: 'id', type: 'INTEGER', primary_key: true },
-                            { name: 'alt_id', type: 'INTEGER', primary_key: true }
-                        ]
-                    }
-                }
+                            { name: 'alt_id', type: 'INTEGER', primary_key: true },
+                        ],
+                    },
+                },
             };
             const result = validateYAML(data);
             expect(result.valid).toBe(true);
@@ -254,12 +306,12 @@ describe('Utility Functions', () => {
         test('should warn when a table belongs to multiple groups', () => {
             const data = {
                 tables: {
-                    users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] }
+                    users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
                 },
                 groups: {
                     groupA: { name: 'Group A', tables: ['users'] },
-                    groupB: { name: 'Group B', tables: ['users'] }
-                }
+                    groupB: { name: 'Group B', tables: ['users'] },
+                },
             };
             const result = validateYAML(data);
             expect(result.valid).toBe(true);
@@ -306,7 +358,7 @@ describe('Utility Functions', () => {
         test('should clone nested objects', () => {
             const obj = {
                 a: 1,
-                b: { c: 2, d: { e: 3 } }
+                b: { c: 2, d: { e: 3 } },
             };
             const cloned = deepClone(obj);
 
@@ -325,7 +377,9 @@ describe('Utility Functions', () => {
         });
 
         test('should clone keys that shadow Object.prototype members', () => {
-            const obj = JSON.parse('{"hasOwnProperty":{"x":1},"constructor":2,"__proto__":{"polluted":true}}');
+            const obj = JSON.parse(
+                '{"hasOwnProperty":{"x":1},"constructor":2,"__proto__":{"polluted":true}}'
+            );
             const cloned = deepClone(obj);
 
             expect(cloned.hasOwnProperty).toEqual({ x: 1 });
@@ -440,16 +494,16 @@ describe('Integration Tests', () => {
             groups: {
                 core: {
                     name: 'Core Tables',
-                    tables: ['users', 'posts']
-                }
+                    tables: ['users', 'posts'],
+                },
             },
             tables: {
                 users: {
                     description: 'User accounts',
                     columns: [
                         { name: 'id', type: 'INTEGER', primary_key: true },
-                        { name: 'email', type: 'VARCHAR(255)', unique: true }
-                    ]
+                        { name: 'email', type: 'VARCHAR(255)', unique: true },
+                    ],
                 },
                 posts: {
                     description: 'Blog posts',
@@ -461,13 +515,13 @@ describe('Integration Tests', () => {
                             foreign_key: {
                                 table: 'users',
                                 column: 'id',
-                                cardinality: 'many-to-one'
-                            }
+                                cardinality: 'many-to-one',
+                            },
                         },
-                        { name: 'title', type: 'VARCHAR(255)' }
-                    ]
-                }
-            }
+                        { name: 'title', type: 'VARCHAR(255)' },
+                    ],
+                },
+            },
         };
 
         const result = validateYAML(yamlData);
@@ -494,12 +548,16 @@ describe('patchTableViewYaml', () => {
     test('adds a view block, keeping comments', () => {
         const out = patchTableViewYaml(src, 'orders', 'detail_mode', 'simple');
         expect(out).toContain('# header comment');
-        expect(out).toContain('  orders:\n    columns:\n      - name: id\n    view:\n      detail_mode: simple');
+        expect(out).toContain(
+            '  orders:\n    columns:\n      - name: id\n    view:\n      detail_mode: simple'
+        );
     });
 
     test('adds, replaces and removes keys in an existing view', () => {
         let out = patchTableViewYaml(src, 'users', 'max_visible_columns', 5);
-        expect(out).toContain('      column_mode: all   # keep\n      max_visible_columns: 5\n  # between');
+        expect(out).toContain(
+            '      column_mode: all   # keep\n      max_visible_columns: 5\n  # between'
+        );
         out = patchTableViewYaml(out, 'users', 'column_mode', 'key-ref-only');
         expect(out).toContain('      column_mode: key-ref-only   # keep');
         out = patchTableViewYaml(out, 'users', 'column_mode', null);
@@ -509,15 +567,24 @@ describe('patchTableViewYaml', () => {
     });
 
     test('preserves CRLF line endings', () => {
-        const out = patchTableViewYaml(src.replace(/\n/g, '\r\n'), 'orders', 'detail_mode', 'simple');
+        const out = patchTableViewYaml(
+            src.replace(/\n/g, '\r\n'),
+            'orders',
+            'detail_mode',
+            'simple'
+        );
         expect(out).toContain('\r\n      detail_mode: simple');
         expect(out.replace(/\r\n/g, '')).not.toContain('\n');
     });
 
     test('returns null for unpatchable input', () => {
         expect(patchTableViewYaml(src, 'missing', 'detail_mode', 'simple')).toBeNull();
-        expect(patchTableViewYaml('tables:\n  t: {columns: []}\n', 't', 'detail_mode', 'simple')).toBeNull();
-        expect(patchTableViewYaml('tables:\n  t:\n    view: {a: 1}\n', 't', 'detail_mode', 'simple')).toBeNull();
+        expect(
+            patchTableViewYaml('tables:\n  t: {columns: []}\n', 't', 'detail_mode', 'simple')
+        ).toBeNull();
+        expect(
+            patchTableViewYaml('tables:\n  t:\n    view: {a: 1}\n', 't', 'detail_mode', 'simple')
+        ).toBeNull();
     });
 });
 
@@ -532,6 +599,9 @@ describe('zoomAnchoredPan', () => {
     });
 
     test('is a no-op when zoom is unchanged', () => {
-        expect(zoomAnchoredPan(1.5, { x: 10, y: 20 }, 1.5, { x: 99, y: 7 })).toEqual({ x: 10, y: 20 });
+        expect(zoomAnchoredPan(1.5, { x: 10, y: 20 }, 1.5, { x: 99, y: 7 })).toEqual({
+            x: 10,
+            y: 20,
+        });
     });
 });

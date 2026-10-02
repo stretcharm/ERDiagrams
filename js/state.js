@@ -1,7 +1,7 @@
 // State Management for ER Diagram Viewer
 
-import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261001-23';
-import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20261002-2';
+import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261002-3';
+import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20261002-3';
 
 /**
  * State Manager class with observer pattern and history tracking
@@ -37,7 +37,7 @@ export class StateManager {
             preFocusTransform: null,
 
             // Dimensions cache
-            tableDimensions: new Map()
+            tableDimensions: new Map(),
         };
 
         // Observer pattern
@@ -311,7 +311,7 @@ export class StateManager {
                 yamlData: this.state.yamlData,
                 zoom: this.state.zoom,
                 pan: this.state.pan,
-                collapsedGroups: this.state.collapsedGroups
+                collapsedGroups: this.state.collapsedGroups,
             };
 
             if (!saveToStorage(CONFIG.STORAGE.SETTINGS, stateToSave)) {
@@ -336,17 +336,21 @@ export class StateManager {
             if (savedState) {
                 const mergedSettings = {
                     ...DEFAULT_SETTINGS,
-                    ...(savedState.settings || {})
+                    ...(savedState.settings || {}),
                 };
 
-                this.setState({
-                    settings: mergedSettings,
-                    tablePositions: savedState.tablePositions || {},
-                    yamlData: savedState.yamlData || null,
-                    zoom: savedState.zoom || CONFIG.CANVAS.DEFAULT_ZOOM,
-                    pan: savedState.pan || { x: 0, y: 0 },
-                    collapsedGroups: savedState.collapsedGroups || {}
-                }, null, false); // Don't save to history when loading
+                this.setState(
+                    {
+                        settings: mergedSettings,
+                        tablePositions: savedState.tablePositions || {},
+                        yamlData: savedState.yamlData || null,
+                        zoom: savedState.zoom || CONFIG.CANVAS.DEFAULT_ZOOM,
+                        pan: savedState.pan || { x: 0, y: 0 },
+                        collapsedGroups: savedState.collapsedGroups || {},
+                    },
+                    null,
+                    false
+                ); // Don't save to history when loading
                 return true;
             }
             return false;
@@ -415,7 +419,7 @@ export class StateManager {
             focusedGroup: null,
             preFocusTransform: null,
             collapsedGroups: {},
-            tableDimensions: new Map()
+            tableDimensions: new Map(),
         };
 
         this.clearHistory();
@@ -436,8 +440,8 @@ export class StateManager {
                 tableGroups: this.state.tableGroups,
                 tablePositions: this.state.tablePositions,
                 settings: this.state.settings,
-                yamlData: this.state.yamlData
-            }
+                yamlData: this.state.yamlData,
+            },
         };
         return JSON.stringify(exportData, null, 2);
     }
@@ -481,7 +485,7 @@ export class StateManager {
             historySize: this.history.length,
             canUndo: this.canUndo(),
             canRedo: this.canRedo(),
-            lastSaved: this.lastSaveTime ? new Date(this.lastSaveTime).toLocaleString() : 'Never'
+            lastSaved: this.lastSaveTime ? new Date(this.lastSaveTime).toLocaleString() : 'Never',
         };
     }
 }

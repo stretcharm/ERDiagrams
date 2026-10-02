@@ -1,265 +1,501 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Interactive ER Diagram Viewer - Visualize database schemas from YAML">
-    <meta name="keywords" content="ER diagram, database, schema, YAML, visualization">
-    <meta name="author" content="ER Diagram Viewer">
-    <title>ER Diagram Viewer</title>
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta
+            name="description"
+            content="Interactive ER Diagram Viewer - Visualize database schemas from YAML"
+        />
+        <meta name="keywords" content="ER diagram, database, schema, YAML, visualization" />
+        <meta name="author" content="ER Diagram Viewer" />
+        <title>ER Diagram Viewer</title>
 
-    <!-- Favicon -->
-    <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAADnSURBVFhH7ZbBDYMwDEVNxQiswAiswAiMwAqswAiswAqswAqswAiMwAqsQKUrVOqT/5MQCRBCqXpSfpJl+9mxHZKmaZqmaZqmaZr2/9q27R3H8X0cx2/btm/DMHzNWfM8v4Zh+J6m6WsYhu/jOH7neZ7P87xgLcsyYx3H8bMsS57n+TzPC9ayLDPWtm0z1jRNM9ayLHme53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53meR3Uev/pjfNM0TdM0TdO0f7dte2+a5g9QiVDQD7wvAAAAAElFTkSuQmCC">
+        <!-- Favicon -->
+        <link
+            rel="icon"
+            type="image/png"
+            href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAADnSURBVFhH7ZbBDYMwDEVNxQiswAiswAiMwAqswAiswAqswAqswAiMwAqsQKUrVOqT/5MQCRBCqXpSfpJl+9mxHZKmaZqmaZqmaZr2/9q27R3H8X0cx2/btm/DMHzNWfM8v4Zh+J6m6WsYhu/jOH7neZ7P87xgLcsyYx3H8bMsS57n+TzPC9ayLDPWtm0z1jRNM9ayLHme53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53me53meR3Uev/pjfNM0TdM0TdO0f7dte2+a5g9QiVDQD7wvAAAAAElFTkSuQmCC"
+        />
 
-    <!-- External Libraries -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js" integrity="sha512-CSBhVREyzHAjAFfBlIBakjoRUKp5h7VSweP0InR/pAJyptH7peuhCsqAI/snV+TwZmXZqoUklpXp6R6wMnYf5Q==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" integrity="sha512-BNaRQnYJYiPSqHHDb58B0yaPfCu+Wgds8Gp/gU33kqBtgNS4tSPHuGibyoeqMV/TJlSKda6FXzoEyYGjTe+vXA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+        <!-- External Libraries -->
+        <script
+            src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"
+            integrity="sha512-CSBhVREyzHAjAFfBlIBakjoRUKp5h7VSweP0InR/pAJyptH7peuhCsqAI/snV+TwZmXZqoUklpXp6R6wMnYf5Q=="
+            crossorigin="anonymous"
+            referrerpolicy="no-referrer"
+        ></script>
+        <script
+            src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"
+            integrity="sha512-BNaRQnYJYiPSqHHDb58B0yaPfCu+Wgds8Gp/gU33kqBtgNS4tSPHuGibyoeqMV/TJlSKda6FXzoEyYGjTe+vXA=="
+            crossorigin="anonymous"
+            referrerpolicy="no-referrer"
+        ></script>
 
-    <!-- Styles -->
-    <link rel="stylesheet" href="css/styles.css?v=20261002-2">
-</head>
-<body data-theme="dark">
-    <!-- Skip to main content link for accessibility -->
-    <a href="#main-content" class="skip-link">Skip to main content</a>
+        <!-- Styles -->
+        <link rel="stylesheet" href="css/styles.css?v=20261002-3" />
+    </head>
+    <body data-theme="dark">
+        <!-- Skip to main content link for accessibility -->
+        <a href="#main-content" class="skip-link">Skip to main content</a>
 
-    <!-- Header -->
-    <header class="header" role="banner">
-        <h1>ER Diagram Viewer</h1>
+        <!-- Header -->
+        <header class="header" role="banner">
+            <h1>ER Diagram Viewer</h1>
 
-        <div class="controls">
-            <div class="control-group search-control-group">
-                <input
-                    id="tableSearchInput"
-                    type="search"
-                    class="table-search-input"
-                    placeholder="Search tables…"
-                    aria-label="Search tables by name"
-                    autocomplete="off"
+            <div class="controls">
+                <div class="control-group search-control-group">
+                    <input
+                        id="tableSearchInput"
+                        type="search"
+                        class="table-search-input"
+                        placeholder="Search tables…"
+                        aria-label="Search tables by name"
+                        autocomplete="off"
+                    />
+                    <span
+                        id="searchResultCount"
+                        class="search-result-count"
+                        aria-live="polite"
+                    ></span>
+                    <button
+                        id="searchNeighboursBtn"
+                        class="btn btn-small btn-secondary search-neighbours-btn"
+                        title="Show table and its FK neighbours"
+                        style="display: none"
+                    >
+                        Neighbours
+                    </button>
+                    <button
+                        id="clearSearchBtn"
+                        class="btn btn-small btn-secondary"
+                        title="Clear search (Esc)"
+                        style="display: none"
+                        aria-label="Clear search"
+                    >
+                        ✕
+                    </button>
+                </div>
+                <div class="control-group">
+                    <button id="settingsBtn" class="btn btn-secondary" aria-label="Open settings">
+                        ⚙️ Settings
+                    </button>
+                </div>
+                <div class="control-group menu-wrapper">
+                    <button
+                        id="menuBtn"
+                        class="btn btn-secondary"
+                        aria-label="Open actions menu"
+                        aria-expanded="false"
+                        aria-controls="actionsMenu"
+                    >
+                        ☰ Menu
+                    </button>
+                    <div id="actionsMenu" class="actions-menu" aria-label="Actions menu">
+                        <div class="actions-menu-section">
+                            <div class="actions-menu-title">Data</div>
+                            <button
+                                id="loadYamlBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Load YAML data"
+                            >
+                                📁 Load YAML
+                            </button>
+                            <button
+                                id="importSQLBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Import SQL DDL"
+                            >
+                                🗄️ Import SQL
+                            </button>
+                            <button
+                                id="sampleBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Load sample data"
+                            >
+                                📋 Sample
+                            </button>
+                            <button
+                                id="toggleEditorBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Toggle YAML editor panel"
+                            >
+                                📝 Toggle Editor
+                            </button>
+                        </div>
+
+                        <div class="actions-menu-section">
+                            <div class="actions-menu-title">Layout</div>
+                            <div class="actions-menu-row">
+                                <label for="layoutSelect">Layout:</label>
+                                <select id="layoutSelect" aria-label="Select layout type">
+                                    <option value="grid">Grid</option>
+                                    <option value="circular">Circular</option>
+                                    <option value="hierarchical">Hierarchical</option>
+                                </select>
+                            </div>
+                            <div class="actions-menu-row">
+                                <label for="spacingSelect">Spacing:</label>
+                                <select id="spacingSelect" aria-label="Select spacing">
+                                    <option value="compact">Compact</option>
+                                    <option value="normal" selected>Normal</option>
+                                    <option value="wide">Wide</option>
+                                </select>
+                            </div>
+                            <button
+                                id="optimizeBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Optimize layout"
+                            >
+                                ⚡ Optimize
+                            </button>
+                            <button
+                                id="resetBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Reset view"
+                            >
+                                🔄 Reset
+                            </button>
+                        </div>
+
+                        <div class="actions-menu-section">
+                            <div class="actions-menu-title">Export</div>
+                            <button
+                                id="exportPNGBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Export as PNG"
+                            >
+                                🖼️ PNG
+                            </button>
+                            <button
+                                id="exportSVGBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Export as SVG"
+                            >
+                                📐 SVG
+                            </button>
+                            <button
+                                id="exportSQLBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Export as SQL"
+                            >
+                                💾 SQL
+                            </button>
+                            <button
+                                id="copyShareLinkBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Copy shareable link"
+                            >
+                                🔗 Copy Link
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main
+            id="main-content"
+            class="diagram-container"
+            role="main"
+            aria-label="Diagram workspace"
+        >
+            <!-- YAML Editor Panel (split view) -->
+            <aside id="yamlEditorPanel" class="yaml-editor-panel" aria-label="YAML Editor">
+                <div class="editor-panel-header">
+                    <span class="editor-panel-title">📝 YAML Schema</span>
+                    <div class="editor-panel-actions">
+                        <button
+                            id="copyYamlBtn"
+                            class="btn btn-small btn-secondary"
+                            title="Copy to clipboard"
+                        >
+                            📋 Copy
+                        </button>
+                        <button
+                            id="closeEditorBtn"
+                            class="btn btn-small btn-secondary"
+                            title="Close editor"
+                        >
+                            ✕
+                        </button>
+                    </div>
+                </div>
+                <textarea
+                    id="yamlEditorTextarea"
+                    class="yaml-editor-textarea"
+                    spellcheck="false"
+                    aria-label="YAML schema editor"
+                ></textarea>
+                <div id="editorStatus" class="editor-status">
+                    <span id="editorStatusText">Ready</span>
+                </div>
+            </aside>
+
+            <!-- Resize Handle -->
+            <div id="editorResizeHandle" class="editor-resize-handle" title="Drag to resize"></div>
+
+            <div class="viewport">
+                <div
+                    id="diagramCanvas"
+                    class="diagram-canvas"
+                    role="region"
+                    aria-label="ER Diagram"
                 >
-                <span id="searchResultCount" class="search-result-count" aria-live="polite"></span>
-                <button id="searchNeighboursBtn" class="btn btn-small btn-secondary search-neighbours-btn" title="Show table and its FK neighbours" style="display:none;">Neighbours</button>
-                <button id="clearSearchBtn" class="btn btn-small btn-secondary" title="Clear search (Esc)" style="display:none;" aria-label="Clear search">✕</button>
-            </div>
-            <div class="control-group">
-                <button id="settingsBtn" class="btn btn-secondary" aria-label="Open settings">
-                    ⚙️ Settings
-                </button>
-            </div>
-            <div class="control-group menu-wrapper">
-                <button id="menuBtn" class="btn btn-secondary" aria-label="Open actions menu" aria-expanded="false" aria-controls="actionsMenu">
-                    ☰ Menu
-                </button>
-                <div id="actionsMenu" class="actions-menu" aria-label="Actions menu">
-                    <div class="actions-menu-section">
-                        <div class="actions-menu-title">Data</div>
-                        <button id="loadYamlBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Load YAML data">📁 Load YAML</button>
-                        <button id="importSQLBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Import SQL DDL">🗄️ Import SQL</button>
-                        <button id="sampleBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Load sample data">📋 Sample</button>
-                        <button id="toggleEditorBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Toggle YAML editor panel">📝 Toggle Editor</button>
-                    </div>
+                    <!-- SVG Layer for connections -->
+                    <svg
+                        id="connections"
+                        style="
+                            position: absolute;
+                            top: 0;
+                            left: 0;
+                            width: 100%;
+                            height: 100%;
+                            overflow: visible;
+                            z-index: 1;
+                            pointer-events: none;
+                        "
+                    >
+                        <defs>
+                            <marker
+                                id="arrowhead"
+                                markerWidth="10"
+                                markerHeight="7"
+                                refX="9"
+                                refY="3.5"
+                                orient="auto"
+                            >
+                                <polygon points="0 0, 10 3.5, 0 7" fill="var(--connection-color)" />
+                            </marker>
+                        </defs>
+                    </svg>
+                    <!-- Tables and groups will be dynamically added here -->
+                </div>
 
-                    <div class="actions-menu-section">
-                        <div class="actions-menu-title">Layout</div>
-                        <div class="actions-menu-row">
-                            <label for="layoutSelect">Layout:</label>
-                            <select id="layoutSelect" aria-label="Select layout type">
-                                <option value="grid">Grid</option>
-                                <option value="circular">Circular</option>
-                                <option value="hierarchical">Hierarchical</option>
-                            </select>
-                        </div>
-                        <div class="actions-menu-row">
-                            <label for="spacingSelect">Spacing:</label>
-                            <select id="spacingSelect" aria-label="Select spacing">
-                                <option value="compact">Compact</option>
-                                <option value="normal" selected>Normal</option>
-                                <option value="wide">Wide</option>
-                            </select>
-                        </div>
-                        <button id="optimizeBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Optimize layout">⚡ Optimize</button>
-                        <button id="resetBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Reset view">🔄 Reset</button>
-                    </div>
+                <!-- Minimap (inside viewport so it clears the editor panel) -->
+                <div
+                    id="minimapContainer"
+                    class="minimap-container"
+                    aria-label="Diagram overview minimap"
+                >
+                    <canvas
+                        id="minimapCanvas"
+                        class="minimap-canvas"
+                        width="200"
+                        height="130"
+                        aria-label="Minimap"
+                    ></canvas>
+                    <button
+                        id="minimapToggleBtn"
+                        class="minimap-toggle-btn"
+                        title="Toggle minimap"
+                        aria-label="Toggle minimap"
+                    >
+                        ⊞
+                    </button>
+                </div>
+            </div>
 
-                    <div class="actions-menu-section">
-                        <div class="actions-menu-title">Export</div>
-                        <button id="exportPNGBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as PNG">🖼️ PNG</button>
-                        <button id="exportSVGBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as SVG">📐 SVG</button>
-                        <button id="exportSQLBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as SQL">💾 SQL</button>
-                        <button id="copyShareLinkBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Copy shareable link">🔗 Copy Link</button>
-                    </div>
+            <!-- Zoom Controls -->
+            <div class="zoom-controls" role="group" aria-label="Zoom controls">
+                <button id="zoomInBtn" class="zoom-btn" aria-label="Zoom in" title="Zoom in (+)">
+                    +
+                </button>
+                <button id="zoomOutBtn" class="zoom-btn" aria-label="Zoom out" title="Zoom out (-)">
+                    −
+                </button>
+                <button
+                    id="resetZoomBtn"
+                    class="zoom-btn"
+                    aria-label="Reset zoom"
+                    title="Reset zoom (0)"
+                >
+                    ⊙
+                </button>
+                <button
+                    id="fitScreenBtn"
+                    class="zoom-btn"
+                    aria-label="Fit to screen"
+                    title="Fit to screen (F)"
+                >
+                    ⛶
+                </button>
+                <div id="zoomLevel" class="zoom-level">100%</div>
+            </div>
+
+            <!-- Keyboard Shortcuts Panel -->
+            <aside
+                id="keyboardHelp"
+                class="keyboard-shortcuts"
+                role="complementary"
+                aria-label="Keyboard shortcuts"
+            >
+                <h4>Keyboard Shortcuts</h4>
+                <div class="shortcut-item">
+                    <span>Zoom In</span>
+                    <span class="shortcut-key">+</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Zoom Out</span>
+                    <span class="shortcut-key">-</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Reset Zoom</span>
+                    <span class="shortcut-key">0</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Fit to Screen</span>
+                    <span class="shortcut-key">F</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Optimize Layout</span>
+                    <span class="shortcut-key">O</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Toggle View</span>
+                    <span class="shortcut-key">V</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Pan</span>
+                    <span class="shortcut-key">Drag / Space+Drag / Middle</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Toggle Editor</span>
+                    <span class="shortcut-key">E</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Copy YAML</span>
+                    <span class="shortcut-key">Ctrl+S</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Undo</span>
+                    <span class="shortcut-key">Ctrl+Z</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Redo</span>
+                    <span class="shortcut-key">Ctrl+Y</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Toggle Help</span>
+                    <span class="shortcut-key">?</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Header Icon ◧</span>
+                    <span class="shortcut-key">Toggle table detail</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Header Icon ⊚/◉/🔑</span>
+                    <span class="shortcut-key">Auto / All / Key+Ref</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Header Icon #</span>
+                    <span class="shortcut-key">Set top rows</span>
+                </div>
+                <div class="shortcut-item">
+                    <span>Close</span>
+                    <span class="shortcut-key">Esc</span>
+                </div>
+                <div
+                    style="
+                        margin-top: 0.75rem;
+                        padding-top: 0.6rem;
+                        border-top: 1px solid rgba(255, 255, 255, 0.15);
+                    "
+                >
+                    <button
+                        id="openYamlFormatBtn"
+                        class="btn"
+                        style="width: 100%; font-size: 0.85rem; padding: 0.35rem 0.5rem"
+                        title="Open YAML format reference"
+                    >
+                        📄 YAML Format Reference
+                    </button>
+                </div>
+            </aside>
+        </main>
+
+        <!-- YAML Input Modal -->
+        <div
+            id="yamlModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="yamlModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="yamlModalTitle">Load YAML Data</h3>
+                <p>Paste your YAML schema below:</p>
+                <textarea
+                    id="yamlInput"
+                    class="yaml-input"
+                    placeholder="Paste your YAML here..."
+                    aria-label="YAML input"
+                ></textarea>
+                <div
+                    style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end"
+                >
+                    <button id="cancelYamlBtn" class="btn btn-secondary">Cancel</button>
+                    <button id="loadDiagramBtn" class="btn">Load Diagram</button>
                 </div>
             </div>
         </div>
-    </header>
 
-    <!-- Main Content -->
-    <main id="main-content" class="diagram-container" role="main" aria-label="Diagram workspace">
-        <!-- YAML Editor Panel (split view) -->
-        <aside id="yamlEditorPanel" class="yaml-editor-panel" aria-label="YAML Editor">
-            <div class="editor-panel-header">
-                <span class="editor-panel-title">📝 YAML Schema</span>
-                <div class="editor-panel-actions">
-                    <button id="copyYamlBtn" class="btn btn-small btn-secondary" title="Copy to clipboard">📋 Copy</button>
-                    <button id="closeEditorBtn" class="btn btn-small btn-secondary" title="Close editor">✕</button>
+        <!-- Sample Data Modal -->
+        <div
+            id="sampleModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="sampleModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="sampleModalTitle">Sample YAML Data</h3>
+                <p>
+                    This is a sample ER diagram showing a database schema with tables,
+                    relationships, and groups.
+                </p>
+                <div class="sample-yaml" id="sampleYamlDisplay" aria-label="Sample YAML data"></div>
+                <div
+                    style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end"
+                >
+                    <button id="closeSampleBtn" class="btn btn-secondary">Close</button>
+                    <button id="loadSampleBtn" class="btn">Load Sample</button>
                 </div>
             </div>
-            <textarea id="yamlEditorTextarea" class="yaml-editor-textarea" spellcheck="false" aria-label="YAML schema editor"></textarea>
-            <div id="editorStatus" class="editor-status">
-                <span id="editorStatusText">Ready</span>
-            </div>
-        </aside>
-
-        <!-- Resize Handle -->
-        <div id="editorResizeHandle" class="editor-resize-handle" title="Drag to resize"></div>
-
-        <div class="viewport">
-            <div id="diagramCanvas" class="diagram-canvas" role="region" aria-label="ER Diagram">
-                <!-- SVG Layer for connections -->
-                <svg id="connections" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: visible; z-index: 1; pointer-events: none;">
-                    <defs>
-                        <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-                            <polygon points="0 0, 10 3.5, 0 7" fill="var(--connection-color)" />
-                        </marker>
-                    </defs>
-                </svg>
-                <!-- Tables and groups will be dynamically added here -->
-            </div>
-
-            <!-- Minimap (inside viewport so it clears the editor panel) -->
-            <div id="minimapContainer" class="minimap-container" aria-label="Diagram overview minimap">
-                <canvas id="minimapCanvas" class="minimap-canvas" width="200" height="130" aria-label="Minimap"></canvas>
-                <button id="minimapToggleBtn" class="minimap-toggle-btn" title="Toggle minimap" aria-label="Toggle minimap">⊞</button>
-            </div>
         </div>
 
-        <!-- Zoom Controls -->
-        <div class="zoom-controls" role="group" aria-label="Zoom controls">
-            <button id="zoomInBtn" class="zoom-btn" aria-label="Zoom in" title="Zoom in (+)">+</button>
-            <button id="zoomOutBtn" class="zoom-btn" aria-label="Zoom out" title="Zoom out (-)">−</button>
-            <button id="resetZoomBtn" class="zoom-btn" aria-label="Reset zoom" title="Reset zoom (0)">⊙</button>
-            <button id="fitScreenBtn" class="zoom-btn" aria-label="Fit to screen" title="Fit to screen (F)">⛶</button>
-            <div id="zoomLevel" class="zoom-level">100%</div>
-        </div>
-
-        <!-- Keyboard Shortcuts Panel -->
-        <aside id="keyboardHelp" class="keyboard-shortcuts" role="complementary" aria-label="Keyboard shortcuts">
-            <h4>Keyboard Shortcuts</h4>
-            <div class="shortcut-item">
-                <span>Zoom In</span>
-                <span class="shortcut-key">+</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Zoom Out</span>
-                <span class="shortcut-key">-</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Reset Zoom</span>
-                <span class="shortcut-key">0</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Fit to Screen</span>
-                <span class="shortcut-key">F</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Optimize Layout</span>
-                <span class="shortcut-key">O</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Toggle View</span>
-                <span class="shortcut-key">V</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Pan</span>
-                <span class="shortcut-key">Drag / Space+Drag / Middle</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Toggle Editor</span>
-                <span class="shortcut-key">E</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Copy YAML</span>
-                <span class="shortcut-key">Ctrl+S</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Undo</span>
-                <span class="shortcut-key">Ctrl+Z</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Redo</span>
-                <span class="shortcut-key">Ctrl+Y</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Toggle Help</span>
-                <span class="shortcut-key">?</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Header Icon ◧</span>
-                <span class="shortcut-key">Toggle table detail</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Header Icon ⊚/◉/🔑</span>
-                <span class="shortcut-key">Auto / All / Key+Ref</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Header Icon #</span>
-                <span class="shortcut-key">Set top rows</span>
-            </div>
-            <div class="shortcut-item">
-                <span>Close</span>
-                <span class="shortcut-key">Esc</span>
-            </div>
-            <div style="margin-top:0.75rem; padding-top:0.6rem; border-top: 1px solid rgba(255,255,255,0.15);">
-                <button id="openYamlFormatBtn" class="btn" style="width:100%; font-size:0.85rem; padding:0.35rem 0.5rem;"
-                    title="Open YAML format reference">
-                    📄 YAML Format Reference
-                </button>
-            </div>
-        </aside>
-    </main>
-
-    <!-- YAML Input Modal -->
-    <div id="yamlModal" class="modal" role="dialog" aria-labelledby="yamlModalTitle" aria-modal="true">
-        <div class="modal-content">
-            <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
-            <h3 id="yamlModalTitle">Load YAML Data</h3>
-            <p>Paste your YAML schema below:</p>
-            <textarea
-                id="yamlInput"
-                class="yaml-input"
-                placeholder="Paste your YAML here..."
-                aria-label="YAML input"
-            ></textarea>
-            <div style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end;">
-                <button id="cancelYamlBtn" class="btn btn-secondary">Cancel</button>
-                <button id="loadDiagramBtn" class="btn">Load Diagram</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Sample Data Modal -->
-    <div id="sampleModal" class="modal" role="dialog" aria-labelledby="sampleModalTitle" aria-modal="true">
-        <div class="modal-content">
-            <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
-            <h3 id="sampleModalTitle">Sample YAML Data</h3>
-            <p>This is a sample ER diagram showing a database schema with tables, relationships, and groups.</p>
-            <div class="sample-yaml" id="sampleYamlDisplay" aria-label="Sample YAML data"></div>
-            <div style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end;">
-                <button id="closeSampleBtn" class="btn btn-secondary">Close</button>
-                <button id="loadSampleBtn" class="btn">Load Sample</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- SQL Import Modal -->
-    <div id="sqlModal" class="modal" role="dialog" aria-labelledby="sqlModalTitle" aria-modal="true">
-        <div class="modal-content modal-content-wide">
-            <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
-            <h3 id="sqlModalTitle">🗄️ Import SQL DDL</h3>
-            <p>Paste your SQL CREATE TABLE statements below. Supports PostgreSQL, MySQL, and SQLite.</p>
-            <textarea
-                id="sqlInput"
-                class="yaml-input sql-input"
-                placeholder="-- Paste your SQL DDL here...
+        <!-- SQL Import Modal -->
+        <div
+            id="sqlModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="sqlModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content modal-content-wide">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="sqlModalTitle">🗄️ Import SQL DDL</h3>
+                <p>
+                    Paste your SQL CREATE TABLE statements below. Supports PostgreSQL, MySQL, and
+                    SQLite.
+                </p>
+                <textarea
+                    id="sqlInput"
+                    class="yaml-input sql-input"
+                    placeholder="-- Paste your SQL DDL here...
 CREATE TABLE users (
     id SERIAL PRIMARY KEY,
     email VARCHAR(255) NOT NULL UNIQUE,
@@ -272,114 +508,199 @@ CREATE TABLE posts (
     title VARCHAR(255) NOT NULL,
     body TEXT
 );"
-                aria-label="SQL DDL input"
-            ></textarea>
-            <div id="sqlDialectDetected" class="dialect-badge">Dialect: auto-detect</div>
-            <div id="sqlParseErrors" class="parse-errors" style="display:none;"></div>
-            <div style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end;">
-                <button id="cancelSQLBtn" class="btn btn-secondary">Cancel</button>
-                <button id="loadSQLBtn" class="btn">Import & Generate Diagram</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Settings Modal -->
-    <div id="settingsModal" class="modal" role="dialog" aria-labelledby="settingsModalTitle" aria-modal="true">
-        <div class="modal-content">
-            <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
-            <h3 id="settingsModalTitle">Settings</h3>
-
-            <div class="settings-stack">
-                <div class="control-group">
-                    <label for="themeSelect">Theme:</label>
-                    <select id="themeSelect" aria-label="Select theme">
-                        <option value="dark">Dark</option>
-                        <option value="light">Light</option>
-                        <option value="forest">Forest</option>
-                        <option value="ocean">Ocean</option>
-                        <option value="sunset">Sunset</option>
-                    </select>
-                </div>
-
-                <div class="control-group">
-                    <label for="lineStyleSelect">Lines:</label>
-                    <select id="lineStyleSelect" aria-label="Select line style">
-                        <option value="curved">Curved</option>
-                        <option value="orthogonal">Orthogonal (Round)</option>
-                        <option value="orthogonal-sharp">Orthogonal (Sharp)</option>
-                        <option value="straight">Straight</option>
-                    </select>
-                    <button id="viewBtn" class="btn btn-small" aria-label="Toggle view mode">
-                        View: Detailed
-                    </button>
-                </div>
-
-                <div class="control-group">
-                    <label for="columnDisplayModeSelect">Columns:</label>
-                    <select id="columnDisplayModeSelect" aria-label="Select column visibility mode">
-                        <option value="all">All</option>
-                        <option value="key-ref-only">Key/Ref Only</option>
-                    </select>
-                    <label for="maxVisibleColumnsInput">Top:</label>
-                    <input id="maxVisibleColumnsInput" type="number" min="1" max="200" value="10" aria-label="Set maximum visible columns before scrolling">
+                    aria-label="SQL DDL input"
+                ></textarea>
+                <div id="sqlDialectDetected" class="dialect-badge">Dialect: auto-detect</div>
+                <div id="sqlParseErrors" class="parse-errors" style="display: none"></div>
+                <div
+                    style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end"
+                >
+                    <button id="cancelSQLBtn" class="btn btn-secondary">Cancel</button>
+                    <button id="loadSQLBtn" class="btn">Import & Generate Diagram</button>
                 </div>
             </div>
+        </div>
 
-            <div style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end;">
-                <button id="closeSettingsBtn" class="btn btn-secondary">Close</button>
+        <!-- Settings Modal -->
+        <div
+            id="settingsModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="settingsModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="settingsModalTitle">Settings</h3>
+
+                <div class="settings-stack">
+                    <div class="control-group">
+                        <label for="themeSelect">Theme:</label>
+                        <select id="themeSelect" aria-label="Select theme">
+                            <option value="dark">Dark</option>
+                            <option value="light">Light</option>
+                            <option value="forest">Forest</option>
+                            <option value="ocean">Ocean</option>
+                            <option value="sunset">Sunset</option>
+                        </select>
+                    </div>
+
+                    <div class="control-group">
+                        <label for="lineStyleSelect">Lines:</label>
+                        <select id="lineStyleSelect" aria-label="Select line style">
+                            <option value="curved">Curved</option>
+                            <option value="orthogonal">Orthogonal (Round)</option>
+                            <option value="orthogonal-sharp">Orthogonal (Sharp)</option>
+                            <option value="straight">Straight</option>
+                        </select>
+                        <button id="viewBtn" class="btn btn-small" aria-label="Toggle view mode">
+                            View: Detailed
+                        </button>
+                    </div>
+
+                    <div class="control-group">
+                        <label for="columnDisplayModeSelect">Columns:</label>
+                        <select
+                            id="columnDisplayModeSelect"
+                            aria-label="Select column visibility mode"
+                        >
+                            <option value="all">All</option>
+                            <option value="key-ref-only">Key/Ref Only</option>
+                        </select>
+                        <label for="maxVisibleColumnsInput">Top:</label>
+                        <input
+                            id="maxVisibleColumnsInput"
+                            type="number"
+                            min="1"
+                            max="200"
+                            value="10"
+                            aria-label="Set maximum visible columns before scrolling"
+                        />
+                    </div>
+                </div>
+
+                <div
+                    style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end"
+                >
+                    <button id="closeSettingsBtn" class="btn btn-secondary">Close</button>
+                </div>
             </div>
         </div>
-    </div>
 
-    <!-- File Drop Overlay -->
-    <div id="dropOverlay" class="drop-overlay" style="display:none;">
-        <div class="drop-overlay-content">
-            <div class="drop-icon">📂</div>
-            <div class="drop-text">Drop .sql or .yml file here</div>
+        <!-- File Drop Overlay -->
+        <div id="dropOverlay" class="drop-overlay" style="display: none">
+            <div class="drop-overlay-content">
+                <div class="drop-icon">📂</div>
+                <div class="drop-text">Drop .sql or .yml file here</div>
+            </div>
         </div>
-    </div>
 
-    <!-- Toast Container for notifications -->
-    <div id="toastContainer" class="toast-container" role="status" aria-live="polite" aria-atomic="true"></div>
+        <!-- Toast Container for notifications -->
+        <div
+            id="toastContainer"
+            class="toast-container"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+        ></div>
 
-    <!-- YAML Format Reference Modal -->
-    <div id="yamlFormatModal" class="modal" role="dialog" aria-labelledby="yamlFormatModalTitle" aria-modal="true">
-        <div class="modal-content" style="max-width:760px; max-height:88vh; display:flex; flex-direction:column;">
-            <button type="button" class="close-btn" aria-label="Close">&times;</button>
-            <h3 id="yamlFormatModalTitle" style="margin:0 0 1rem;">📄 YAML Format Reference</h3>
-            <div style="overflow-y:auto; flex:1; font-size:0.88rem; line-height:1.55;">
-
-                <h4 style="margin:0 0 0.4rem;">Top-level Structure</h4>
-                <pre style="background:var(--bg-secondary);padding:0.6rem 0.85rem;border-radius:6px;overflow-x:auto;"><code>settings:   # optional — global display defaults
+        <!-- YAML Format Reference Modal -->
+        <div
+            id="yamlFormatModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="yamlFormatModalTitle"
+            aria-modal="true"
+        >
+            <div
+                class="modal-content"
+                style="max-width: 760px; max-height: 88vh; display: flex; flex-direction: column"
+            >
+                <button type="button" class="close-btn" aria-label="Close">&times;</button>
+                <h3 id="yamlFormatModalTitle" style="margin: 0 0 1rem">📄 YAML Format Reference</h3>
+                <div style="overflow-y: auto; flex: 1; font-size: 0.88rem; line-height: 1.55">
+                    <h4 style="margin: 0 0 0.4rem">Top-level Structure</h4>
+                    <pre
+                        style="
+                            background: var(--bg-secondary);
+                            padding: 0.6rem 0.85rem;
+                            border-radius: 6px;
+                            overflow-x: auto;
+                        "
+                    ><code>settings:   # optional — global display defaults
 groups:     # optional — visual group containers
 tables:     # required — table definitions</code></pre>
 
-                <h4 style="margin:1rem 0 0.4rem;">settings</h4>
-                <table style="width:100%;border-collapse:collapse;font-size:0.85rem;">
-                    <thead><tr style="border-bottom:1px solid var(--border-color);">
-                        <th style="text-align:left;padding:0.25rem 0.5rem;">Field</th>
-                        <th style="text-align:left;padding:0.25rem 0.5rem;">Values</th>
-                        <th style="text-align:left;padding:0.25rem 0.5rem;">Description</th>
-                    </tr></thead>
-                    <tbody>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>detail_mode</code></td><td style="padding:0.2rem 0.5rem;"><code>detailed</code> | <code>simple</code></td><td style="padding:0.2rem 0.5rem;">Show or hide column types/descriptions globally</td></tr>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>column_mode</code></td><td style="padding:0.2rem 0.5rem;"><code>all</code> | <code>key-ref-only</code></td><td style="padding:0.2rem 0.5rem;">Show all columns or only PK/FK columns globally</td></tr>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>max_visible_columns</code></td><td style="padding:0.2rem 0.5rem;">integer</td><td style="padding:0.2rem 0.5rem;">Max rows before scroll bar appears</td></tr>
-                    </tbody>
-                </table>
+                    <h4 style="margin: 1rem 0 0.4rem">settings</h4>
+                    <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem">
+                        <thead>
+                            <tr style="border-bottom: 1px solid var(--border-color)">
+                                <th style="text-align: left; padding: 0.25rem 0.5rem">Field</th>
+                                <th style="text-align: left; padding: 0.25rem 0.5rem">Values</th>
+                                <th style="text-align: left; padding: 0.25rem 0.5rem">
+                                    Description
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>detail_mode</code></td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    <code>detailed</code> | <code>simple</code>
+                                </td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    Show or hide column types/descriptions globally
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>column_mode</code></td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    <code>all</code> | <code>key-ref-only</code>
+                                </td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    Show all columns or only PK/FK columns globally
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    <code>max_visible_columns</code>
+                                </td>
+                                <td style="padding: 0.2rem 0.5rem">integer</td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    Max rows before scroll bar appears
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
 
-                <h4 style="margin:1rem 0 0.4rem;">groups</h4>
-                <pre style="background:var(--bg-secondary);padding:0.6rem 0.85rem;border-radius:6px;overflow-x:auto;"><code>groups:
+                    <h4 style="margin: 1rem 0 0.4rem">groups</h4>
+                    <pre
+                        style="
+                            background: var(--bg-secondary);
+                            padding: 0.6rem 0.85rem;
+                            border-radius: 6px;
+                            overflow-x: auto;
+                        "
+                    ><code>groups:
   my_group:
     name: "Group Label"   # displayed above the group box
     color: "#3a6a8a"      # hex colour for border and tinted fill
     tables:
       - table_a
       - table_b</code></pre>
-                <p style="margin:0.3rem 0 0; color:var(--text-secondary);">Groups resize automatically when tables are dragged inside them.</p>
+                    <p style="margin: 0.3rem 0 0; color: var(--text-secondary)">
+                        Groups resize automatically when tables are dragged inside them.
+                    </p>
 
-                <h4 style="margin:1rem 0 0.4rem;">tables</h4>
-                <pre style="background:var(--bg-secondary);padding:0.6rem 0.85rem;border-radius:6px;overflow-x:auto;"><code>tables:
+                    <h4 style="margin: 1rem 0 0.4rem">tables</h4>
+                    <pre
+                        style="
+                            background: var(--bg-secondary);
+                            padding: 0.6rem 0.85rem;
+                            border-radius: 6px;
+                            overflow-x: auto;
+                        "
+                    ><code>tables:
   users:
     description: "Registered users"
     view:                        # per-table overrides (optional)
@@ -402,83 +723,185 @@ tables:     # required — table definitions</code></pre>
           column: id             # column in the referenced table
           cardinality: many-to-one</code></pre>
 
-                <h4 style="margin:1rem 0 0.4rem;">Column Fields</h4>
-                <table style="width:100%;border-collapse:collapse;font-size:0.85rem;">
-                    <thead><tr style="border-bottom:1px solid var(--border-color);">
-                        <th style="text-align:left;padding:0.25rem 0.5rem;">Field</th>
-                        <th style="text-align:left;padding:0.25rem 0.5rem;">Type</th>
-                        <th style="text-align:left;padding:0.25rem 0.5rem;">Description</th>
-                    </tr></thead>
-                    <tbody>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>name</code></td><td style="padding:0.2rem 0.5rem;">string</td><td style="padding:0.2rem 0.5rem;"><strong>Required.</strong> Column name</td></tr>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>type</code></td><td style="padding:0.2rem 0.5rem;">string</td><td style="padding:0.2rem 0.5rem;"><strong>Required.</strong> SQL type e.g. <code>INT</code>, <code>VARCHAR(255)</code></td></tr>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>primary_key</code></td><td style="padding:0.2rem 0.5rem;">boolean</td><td style="padding:0.2rem 0.5rem;">Marks as primary key (🔑 icon)</td></tr>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>auto_increment</code></td><td style="padding:0.2rem 0.5rem;">boolean</td><td style="padding:0.2rem 0.5rem;">Column is auto-incremented</td></tr>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>unique</code></td><td style="padding:0.2rem 0.5rem;">boolean</td><td style="padding:0.2rem 0.5rem;">Column has a unique constraint</td></tr>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>description</code></td><td style="padding:0.2rem 0.5rem;">string</td><td style="padding:0.2rem 0.5rem;">Shown in detailed view below the column name</td></tr>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>foreign_key</code></td><td style="padding:0.2rem 0.5rem;">object</td><td style="padding:0.2rem 0.5rem;">See below</td></tr>
-                    </tbody>
-                </table>
+                    <h4 style="margin: 1rem 0 0.4rem">Column Fields</h4>
+                    <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem">
+                        <thead>
+                            <tr style="border-bottom: 1px solid var(--border-color)">
+                                <th style="text-align: left; padding: 0.25rem 0.5rem">Field</th>
+                                <th style="text-align: left; padding: 0.25rem 0.5rem">Type</th>
+                                <th style="text-align: left; padding: 0.25rem 0.5rem">
+                                    Description
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>name</code></td>
+                                <td style="padding: 0.2rem 0.5rem">string</td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    <strong>Required.</strong> Column name
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>type</code></td>
+                                <td style="padding: 0.2rem 0.5rem">string</td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    <strong>Required.</strong> SQL type e.g. <code>INT</code>,
+                                    <code>VARCHAR(255)</code>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>primary_key</code></td>
+                                <td style="padding: 0.2rem 0.5rem">boolean</td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    Marks as primary key (🔑 icon)
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>auto_increment</code></td>
+                                <td style="padding: 0.2rem 0.5rem">boolean</td>
+                                <td style="padding: 0.2rem 0.5rem">Column is auto-incremented</td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>unique</code></td>
+                                <td style="padding: 0.2rem 0.5rem">boolean</td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    Column has a unique constraint
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>description</code></td>
+                                <td style="padding: 0.2rem 0.5rem">string</td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    Shown in detailed view below the column name
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>foreign_key</code></td>
+                                <td style="padding: 0.2rem 0.5rem">object</td>
+                                <td style="padding: 0.2rem 0.5rem">See below</td>
+                            </tr>
+                        </tbody>
+                    </table>
 
-                <h4 style="margin:1rem 0 0.4rem;">foreign_key Fields</h4>
-                <table style="width:100%;border-collapse:collapse;font-size:0.85rem;">
-                    <thead><tr style="border-bottom:1px solid var(--border-color);">
-                        <th style="text-align:left;padding:0.25rem 0.5rem;">Field</th>
-                        <th style="text-align:left;padding:0.25rem 0.5rem;">Description</th>
-                    </tr></thead>
-                    <tbody>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>table</code></td><td style="padding:0.2rem 0.5rem;">Key of the referenced table under <code>tables:</code></td></tr>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>column</code></td><td style="padding:0.2rem 0.5rem;">Column name in the referenced table</td></tr>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>cardinality</code></td><td style="padding:0.2rem 0.5rem;"><code>one-to-one</code> | <code>one-to-many</code> | <code>many-to-one</code> | <code>many-to-many</code></td></tr>
-                    </tbody>
-                </table>
+                    <h4 style="margin: 1rem 0 0.4rem">foreign_key Fields</h4>
+                    <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem">
+                        <thead>
+                            <tr style="border-bottom: 1px solid var(--border-color)">
+                                <th style="text-align: left; padding: 0.25rem 0.5rem">Field</th>
+                                <th style="text-align: left; padding: 0.25rem 0.5rem">
+                                    Description
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>table</code></td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    Key of the referenced table under <code>tables:</code>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>column</code></td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    Column name in the referenced table
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>cardinality</code></td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    <code>one-to-one</code> | <code>one-to-many</code> |
+                                    <code>many-to-one</code> | <code>many-to-many</code>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
 
-                <h4 style="margin:1rem 0 0.4rem;">Table Header Icons</h4>
-                <table style="width:100%;border-collapse:collapse;font-size:0.85rem;">
-                    <thead><tr style="border-bottom:1px solid var(--border-color);">
-                        <th style="text-align:left;padding:0.25rem 0.5rem;">Icon</th>
-                        <th style="text-align:left;padding:0.25rem 0.5rem;">Action</th>
-                    </tr></thead>
-                    <tbody>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>◧</code></td><td style="padding:0.2rem 0.5rem;">Toggle <strong>detailed</strong> (type + description) vs <strong>simple</strong> (name only) rows</td></tr>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>⊚ / ◉ / 🔑</code></td><td style="padding:0.2rem 0.5rem;">Cycle column visibility: <em>auto</em> → <em>all columns</em> → <em>keys &amp; refs only</em></td></tr>
-                        <tr><td style="padding:0.2rem 0.5rem;"><code>#</code> / <em>n</em></td><td style="padding:0.2rem 0.5rem;">Set per-table max visible rows. Shows <code>#</code> when using global default</td></tr>
-                    </tbody>
-                </table>
-                <p style="margin:0.75rem 0 0; color:var(--text-secondary); font-size:0.82rem;">Icon changes are saved back to the YAML <code>view:</code> block automatically.</p>
-
+                    <h4 style="margin: 1rem 0 0.4rem">Table Header Icons</h4>
+                    <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem">
+                        <thead>
+                            <tr style="border-bottom: 1px solid var(--border-color)">
+                                <th style="text-align: left; padding: 0.25rem 0.5rem">Icon</th>
+                                <th style="text-align: left; padding: 0.25rem 0.5rem">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>◧</code></td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    Toggle <strong>detailed</strong> (type + description) vs
+                                    <strong>simple</strong> (name only) rows
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>⊚ / ◉ / 🔑</code></td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    Cycle column visibility: <em>auto</em> → <em>all columns</em> →
+                                    <em>keys &amp; refs only</em>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 0.2rem 0.5rem"><code>#</code> / <em>n</em></td>
+                                <td style="padding: 0.2rem 0.5rem">
+                                    Set per-table max visible rows. Shows <code>#</code> when using
+                                    global default
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <p
+                        style="
+                            margin: 0.75rem 0 0;
+                            color: var(--text-secondary);
+                            font-size: 0.82rem;
+                        "
+                    >
+                        Icon changes are saved back to the YAML <code>view:</code> block
+                        automatically.
+                    </p>
+                </div>
             </div>
         </div>
-    </div>
 
-    <!-- Help Button (Fixed position) -->
-    <button
-        class="btn"
-        style="position: fixed; bottom: 1rem; left: 1rem; border-radius: 50%; width: 44px; height: 44px; padding: 0; font-size: 1.2rem; z-index: 999;"
-        onclick="document.getElementById('keyboardHelp').classList.toggle('show')"
-        aria-label="Toggle keyboard shortcuts help"
-        title="Keyboard Shortcuts (?)">
-        ?
-    </button>
+        <!-- Help Button (Fixed position) -->
+        <button
+            class="btn"
+            style="
+                position: fixed;
+                bottom: 1rem;
+                left: 1rem;
+                border-radius: 50%;
+                width: 44px;
+                height: 44px;
+                padding: 0;
+                font-size: 1.2rem;
+                z-index: 999;
+            "
+            onclick="document.getElementById('keyboardHelp').classList.toggle('show')"
+            aria-label="Toggle keyboard shortcuts help"
+            title="Keyboard Shortcuts (?)"
+        >
+            ?
+        </button>
 
-    <!-- JavaScript Modules -->
-    <script type="module" src="js/config.js?v=20261002-2"></script>
-    <script type="module" src="js/utils.js?v=20261001-23"></script>
-    <script type="module" src="js/state.js?v=20261002-2"></script>
-    <script type="module" src="js/layout-engine.js?v=20261002-2"></script>
-    <script type="module" src="js/diagram-renderer.js?v=20261002-2"></script>
-    <script type="module" src="js/export.js?v=20261002-2"></script>
-    <script type="module" src="js/sql-parser.js?v=20261001-23"></script>
-    <script type="module" src="js/app.js?v=20261002-2"></script>
+        <!-- JavaScript Modules -->
+        <script type="module" src="js/config.js?v=20261002-3"></script>
+        <script type="module" src="js/utils.js?v=20261002-3"></script>
+        <script type="module" src="js/state.js?v=20261002-3"></script>
+        <script type="module" src="js/layout-engine.js?v=20261002-3"></script>
+        <script type="module" src="js/diagram-renderer.js?v=20261002-3"></script>
+        <script type="module" src="js/export.js?v=20261002-3"></script>
+        <script type="module" src="js/sql-parser.js?v=20261002-3"></script>
+        <script type="module" src="js/app.js?v=20261002-3"></script>
 
-    <!-- Service Worker for PWA support (optional) -->
-    <script>
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                // Uncomment to enable PWA
-                // navigator.serviceWorker.register('/sw.js');
-            });
-        }
-    </script>
-</body>
+        <!-- Service Worker for PWA support (optional) -->
+        <script>
+            if ('serviceWorker' in navigator) {
+                window.addEventListener('load', () => {
+                    // Uncomment to enable PWA
+                    // navigator.serviceWorker.register('/sw.js');
+                });
+            }
+        </script>
+    </body>
 </html>

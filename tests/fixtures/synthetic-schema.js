@@ -15,9 +15,7 @@ export function generateSyntheticSchema(tableCount) {
     const relationships = [];
 
     tableNames.forEach((name, i) => {
-        const columns = [
-            { name: 'id', type: 'INTEGER', primary_key: true }
-        ];
+        const columns = [{ name: 'id', type: 'INTEGER', primary_key: true }];
 
         if (i > 0) {
             const parentIndex = Math.floor((i - 1) / 3);
@@ -25,7 +23,7 @@ export function generateSyntheticSchema(tableCount) {
             columns.push({
                 name: `${parentName}_id`,
                 type: 'INTEGER',
-                foreign_key: { table: parentName, column: 'id', cardinality: 'many-to-one' }
+                foreign_key: { table: parentName, column: 'id', cardinality: 'many-to-one' },
             });
             relationships.push({ from: name, to: parentName, cardinality: 'many-to-one' });
         }

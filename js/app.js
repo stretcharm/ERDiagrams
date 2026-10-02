@@ -1,30 +1,29 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261002-2';
+import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261002-3';
 import {
     showToast,
     validateYAML,
     debounce,
-    saveToStorage,
-    loadFromStorage,
     prefersDarkMode,
     copyToClipboard,
     patchTableViewYaml,
     clamp,
     zoomAnchoredPan,
-    withAlpha
-} from './utils.js?v=20261001-23';
-import { stateManager } from './state.js?v=20261002-2';
-import { layoutEngine } from './layout-engine.js?v=20261002-2';
-import { diagramRenderer } from './diagram-renderer.js?v=20261002-2';
-import { exportManager } from './export.js?v=20261002-2';
-import { sqlParser } from './sql-parser.js?v=20261001-23';
+    withAlpha,
+} from './utils.js?v=20261002-3';
+import { stateManager } from './state.js?v=20261002-3';
+import { layoutEngine } from './layout-engine.js?v=20261002-3';
+import { diagramRenderer } from './diagram-renderer.js?v=20261002-3';
+import { exportManager } from './export.js?v=20261002-3';
+import { sqlParser } from './sql-parser.js?v=20261002-3';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
 
 // Elements that can take focus inside a modal
-const MODAL_FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const MODAL_FOCUSABLE =
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -155,11 +154,12 @@ class ERDiagramApp {
             searchNeighboursBtn: document.getElementById('searchNeighboursBtn'),
             clearSearchBtn: document.getElementById('clearSearchBtn'),
             minimapCanvas: document.getElementById('minimapCanvas'),
-            minimapContainer: document.getElementById('minimapContainer')
+            minimapContainer: document.getElementById('minimapContainer'),
         };
 
         if (this.elements.viewport) {
-            this.elements.viewport.title = 'Pan: drag empty space, hold Space + drag, or middle mouse drag';
+            this.elements.viewport.title =
+                'Pan: drag empty space, hold Space + drag, or middle mouse drag';
         }
     }
 
@@ -186,7 +186,9 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261002-2', { type: 'module' });
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261002-3', {
+                type: 'module',
+            });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;
@@ -217,7 +219,7 @@ class ERDiagramApp {
             return Promise.resolve(layoutEngine.calculatePositions(tableNames, tablesData, groups));
         }
         const id = ++this._layoutRequestId;
-        return new Promise((resolve) => {
+        return new Promise(resolve => {
             this._pendingLayouts.set(id, resolve);
             this._pendingLayoutArgs.set(id, [tableNames, tablesData, groups]);
             this._layoutWorker.postMessage({
@@ -239,19 +241,35 @@ class ERDiagramApp {
      */
     setupEventListeners() {
         // Button events
-        document.getElementById('loadYamlBtn').addEventListener('click', () => this.showYamlModal());
-        document.getElementById('loadDiagramBtn').addEventListener('click', () => this.loadFromYaml());
-        document.getElementById('cancelYamlBtn').addEventListener('click', () => this.hideYamlModal());
-        document.getElementById('sampleBtn').addEventListener('click', () => this.showSampleModal());
-        document.getElementById('loadSampleBtn').addEventListener('click', () => this.loadSampleData());
-        document.getElementById('closeSampleBtn').addEventListener('click', () => this.hideSampleModal());
+        document
+            .getElementById('loadYamlBtn')
+            .addEventListener('click', () => this.showYamlModal());
+        document
+            .getElementById('loadDiagramBtn')
+            .addEventListener('click', () => this.loadFromYaml());
+        document
+            .getElementById('cancelYamlBtn')
+            .addEventListener('click', () => this.hideYamlModal());
+        document
+            .getElementById('sampleBtn')
+            .addEventListener('click', () => this.showSampleModal());
+        document
+            .getElementById('loadSampleBtn')
+            .addEventListener('click', () => this.loadSampleData());
+        document
+            .getElementById('closeSampleBtn')
+            .addEventListener('click', () => this.hideSampleModal());
         document.getElementById('viewBtn').addEventListener('click', () => this.toggleView());
         document.getElementById('resetBtn').addEventListener('click', () => this.resetView());
-        document.getElementById('optimizeBtn').addEventListener('click', () => this.optimizeLayout());
+        document
+            .getElementById('optimizeBtn')
+            .addEventListener('click', () => this.optimizeLayout());
         document.getElementById('exportPNGBtn').addEventListener('click', () => this.exportAsPNG());
         document.getElementById('exportSVGBtn').addEventListener('click', () => this.exportAsSVG());
         document.getElementById('exportSQLBtn').addEventListener('click', () => this.exportAsSQL());
-        document.getElementById('copyShareLinkBtn').addEventListener('click', () => this.copyShareLink());
+        document
+            .getElementById('copyShareLinkBtn')
+            .addEventListener('click', () => this.copyShareLink());
         window.addEventListener('hashchange', () => {
             if (window.location.hash.includes('data=')) {
                 this.checkURLData();
@@ -269,34 +287,47 @@ class ERDiagramApp {
         }
 
         if (this.elements.menuBtn) {
-            this.elements.menuBtn.addEventListener('click', (event) => {
+            this.elements.menuBtn.addEventListener('click', event => {
                 event.stopPropagation();
                 this.toggleActionsMenu();
             });
         }
 
         // SQL Import
-        document.getElementById('importSQLBtn').addEventListener('click', () => this.showSQLModal());
+        document
+            .getElementById('importSQLBtn')
+            .addEventListener('click', () => this.showSQLModal());
         document.getElementById('loadSQLBtn').addEventListener('click', () => this.importSQL());
-        document.getElementById('cancelSQLBtn').addEventListener('click', () => this.hideSQLModal());
+        document
+            .getElementById('cancelSQLBtn')
+            .addEventListener('click', () => this.hideSQLModal());
 
         // SQL input dialect auto-detect
-        this.elements.sqlInput.addEventListener('input', debounce(() => {
-            const text = this.elements.sqlInput.value.trim();
-            if (text) {
-                const dialect = sqlParser.detectDialect(text);
-                this.elements.sqlDialectBadge.textContent = `Dialect: ${dialect}`;
-                this.elements.sqlDialectBadge.classList.add('detected');
-            } else {
-                this.elements.sqlDialectBadge.textContent = 'Dialect: auto-detect';
-                this.elements.sqlDialectBadge.classList.remove('detected');
-            }
-        }, 300));
+        this.elements.sqlInput.addEventListener(
+            'input',
+            debounce(() => {
+                const text = this.elements.sqlInput.value.trim();
+                if (text) {
+                    const dialect = sqlParser.detectDialect(text);
+                    this.elements.sqlDialectBadge.textContent = `Dialect: ${dialect}`;
+                    this.elements.sqlDialectBadge.classList.add('detected');
+                } else {
+                    this.elements.sqlDialectBadge.textContent = 'Dialect: auto-detect';
+                    this.elements.sqlDialectBadge.classList.remove('detected');
+                }
+            }, 300)
+        );
 
         // Editor panel
-        document.getElementById('toggleEditorBtn').addEventListener('click', () => this.toggleEditor());
-        document.getElementById('closeEditorBtn').addEventListener('click', () => this.toggleEditor(false));
-        document.getElementById('copyYamlBtn').addEventListener('click', () => this.copyYamlToClipboard());
+        document
+            .getElementById('toggleEditorBtn')
+            .addEventListener('click', () => this.toggleEditor());
+        document
+            .getElementById('closeEditorBtn')
+            .addEventListener('click', () => this.toggleEditor(false));
+        document
+            .getElementById('copyYamlBtn')
+            .addEventListener('click', () => this.copyYamlToClipboard());
 
         // Editor two-way sync: YAML textarea → diagram (debounced)
         this.elements.editorTextarea.addEventListener('input', () => {
@@ -315,20 +346,30 @@ class ERDiagramApp {
         document.getElementById('resetZoomBtn').addEventListener('click', () => this.resetZoom());
         document.getElementById('fitScreenBtn').addEventListener('click', () => this.fitToScreen());
         // Select changes
-        this.elements.themeSelect.addEventListener('change', (e) => this.changeTheme(e.target.value));
-        this.elements.lineStyleSelect.addEventListener('change', (e) => this.changeLineStyle(e.target.value));
-        this.elements.layoutSelect.addEventListener('change', (e) => this.changeLayout(e.target.value));
-        this.elements.spacingSelect.addEventListener('change', (e) => this.changeSpacing(e.target.value));
-        this.elements.columnDisplayModeSelect.addEventListener('change', (e) => this.changeColumnDisplayMode(e.target.value));
-        this.elements.maxVisibleColumnsInput.addEventListener('change', (e) => this.changeMaxVisibleColumns(e.target.value));
+        this.elements.themeSelect.addEventListener('change', e => this.changeTheme(e.target.value));
+        this.elements.lineStyleSelect.addEventListener('change', e =>
+            this.changeLineStyle(e.target.value)
+        );
+        this.elements.layoutSelect.addEventListener('change', e =>
+            this.changeLayout(e.target.value)
+        );
+        this.elements.spacingSelect.addEventListener('change', e =>
+            this.changeSpacing(e.target.value)
+        );
+        this.elements.columnDisplayModeSelect.addEventListener('change', e =>
+            this.changeColumnDisplayMode(e.target.value)
+        );
+        this.elements.maxVisibleColumnsInput.addEventListener('change', e =>
+            this.changeMaxVisibleColumns(e.target.value)
+        );
 
         // Per-table view controls emitted by renderer
-        this.elements.canvas.addEventListener('er:table-view-change', (event) => {
+        this.elements.canvas.addEventListener('er:table-view-change', event => {
             this.applyTableViewSettingChange(event.detail);
         });
 
         // Group focus button (delegated from canvas)
-        this.elements.canvas.addEventListener('click', (e) => {
+        this.elements.canvas.addEventListener('click', e => {
             const focusBtn = e.target.closest('.group-focus-btn');
             if (!focusBtn) return;
             const groupEl = focusBtn.closest('[data-group-key]');
@@ -337,12 +378,12 @@ class ERDiagramApp {
         });
 
         // Focus mode exit button (delegated from document)
-        document.addEventListener('click', (e) => {
+        document.addEventListener('click', e => {
             if (e.target.id === 'focusModeExitBtn') this.exitFocusMode();
         });
 
         // Group collapse / expand toggle
-        this.elements.canvas.addEventListener('click', (e) => {
+        this.elements.canvas.addEventListener('click', e => {
             const btn = e.target.closest('.group-collapse-btn');
             if (!btn) return;
             const groupEl = btn.closest('[data-group-key]');
@@ -353,7 +394,7 @@ class ERDiagramApp {
         });
 
         // Fit-to-group button inside group title bars
-        this.elements.canvas.addEventListener('click', (e) => {
+        this.elements.canvas.addEventListener('click', e => {
             const fitBtn = e.target.closest('.group-fit-btn');
             if (!fitBtn) return;
             e.stopPropagation();
@@ -362,23 +403,28 @@ class ERDiagramApp {
         });
 
         // Keyboard shortcuts and pan modifier key state
-        document.addEventListener('keydown', (e) => this.handleKeyboard(e));
-        document.addEventListener('keyup', (e) => this.handleKeyboard(e));
+        document.addEventListener('keydown', e => this.handleKeyboard(e));
+        document.addEventListener('keyup', e => this.handleKeyboard(e));
 
         // Pointer events for panning (mouse, touch, pen)
-        this.elements.viewport.addEventListener('pointerdown', (e) => this.startPan(e));
-        document.addEventListener('pointermove', (e) => this.handlePan(e));
+        this.elements.viewport.addEventListener('pointerdown', e => this.startPan(e));
+        document.addEventListener('pointermove', e => this.handlePan(e));
         document.addEventListener('pointerup', () => this.endPan());
         document.addEventListener('pointercancel', () => this.endPan());
-        this.elements.viewport.addEventListener('wheel', (e) => this.handleWheel(e), { passive: false });
+        this.elements.viewport.addEventListener('wheel', e => this.handleWheel(e), {
+            passive: false,
+        });
 
         // Window resize
-        window.addEventListener('resize', debounce(() => {
-            this.refreshViewport();
-        }, CONFIG.PERFORMANCE.DEBOUNCE_DELAY));
+        window.addEventListener(
+            'resize',
+            debounce(() => {
+                this.refreshViewport();
+            }, CONFIG.PERFORMANCE.DEBOUNCE_DELAY)
+        );
 
         // Close modals on escape
-        document.addEventListener('keydown', (e) => {
+        document.addEventListener('keydown', e => {
             if (e.key === 'Escape') {
                 // Close only the top-most open modal; otherwise dismiss menu/help
                 if (this.modalStack.length) {
@@ -402,31 +448,31 @@ class ERDiagramApp {
         });
 
         // Modal close (x) buttons
-        document.querySelectorAll('.modal .close-btn').forEach((btn) => {
+        document.querySelectorAll('.modal .close-btn').forEach(btn => {
             btn.addEventListener('click', () => this.closeModal(btn.closest('.modal')));
         });
 
         // Close modal on background click
-        this.elements.yamlModal.addEventListener('click', (e) => {
+        this.elements.yamlModal.addEventListener('click', e => {
             if (e.target === this.elements.yamlModal) {
                 this.hideYamlModal();
             }
         });
 
-        this.elements.sampleModal.addEventListener('click', (e) => {
+        this.elements.sampleModal.addEventListener('click', e => {
             if (e.target === this.elements.sampleModal) {
                 this.hideSampleModal();
             }
         });
 
-        this.elements.sqlModal.addEventListener('click', (e) => {
+        this.elements.sqlModal.addEventListener('click', e => {
             if (e.target === this.elements.sqlModal) {
                 this.hideSQLModal();
             }
         });
 
         if (this.elements.settingsModal) {
-            this.elements.settingsModal.addEventListener('click', (e) => {
+            this.elements.settingsModal.addEventListener('click', e => {
                 if (e.target === this.elements.settingsModal) {
                     this.hideSettingsModal();
                 }
@@ -434,7 +480,7 @@ class ERDiagramApp {
         }
 
         if (this.elements.actionsMenu) {
-            this.elements.actionsMenu.addEventListener('click', (event) => {
+            this.elements.actionsMenu.addEventListener('click', event => {
                 event.stopPropagation();
                 if (event.target && event.target.closest('[data-menu-action="true"]')) {
                     this.hideActionsMenu();
@@ -442,7 +488,7 @@ class ERDiagramApp {
             });
         }
 
-        document.addEventListener('click', (event) => {
+        document.addEventListener('click', event => {
             if (!this.elements.actionsMenu || !this.elements.menuBtn) return;
 
             const clickedMenu = this.elements.actionsMenu.contains(event.target);
@@ -455,11 +501,14 @@ class ERDiagramApp {
 
         // Table search
         if (this.elements.tableSearchInput) {
-            this.elements.tableSearchInput.addEventListener('input', debounce(() => {
-                this.onSearchInput();
-            }, 200));
+            this.elements.tableSearchInput.addEventListener(
+                'input',
+                debounce(() => {
+                    this.onSearchInput();
+                }, 200)
+            );
 
-            this.elements.tableSearchInput.addEventListener('keydown', (e) => {
+            this.elements.tableSearchInput.addEventListener('keydown', e => {
                 if (e.key === 'Enter') {
                     this.cycleSearchMatch();
                 } else if (e.key === 'Escape') {
@@ -473,7 +522,9 @@ class ERDiagramApp {
         }
 
         if (this.elements.searchNeighboursBtn) {
-            this.elements.searchNeighboursBtn.addEventListener('click', () => this.toggleNeighbourFilter());
+            this.elements.searchNeighboursBtn.addEventListener('click', () =>
+                this.toggleNeighbourFilter()
+            );
         }
     }
 
@@ -496,8 +547,10 @@ class ERDiagramApp {
         this.elements.lineStyleSelect.value = savedSettings.lineStyle;
         this.elements.layoutSelect.value = savedSettings.layout;
         this.elements.spacingSelect.value = savedSettings.spacing;
-        this.elements.columnDisplayModeSelect.value = savedSettings.columnDisplayMode || DEFAULT_SETTINGS.columnDisplayMode;
-        this.elements.maxVisibleColumnsInput.value = savedSettings.maxVisibleColumns || DEFAULT_SETTINGS.maxVisibleColumns;
+        this.elements.columnDisplayModeSelect.value =
+            savedSettings.columnDisplayMode || DEFAULT_SETTINGS.columnDisplayMode;
+        this.elements.maxVisibleColumnsInput.value =
+            savedSettings.maxVisibleColumns || DEFAULT_SETTINGS.maxVisibleColumns;
 
         this.updateViewButtonLabel(savedSettings.isDetailedView !== false);
 
@@ -537,7 +590,10 @@ class ERDiagramApp {
         }
 
         if (updates.action === 'saveFailed') {
-            showToast('Could not save diagram to browser storage (storage full or unavailable)', 'error');
+            showToast(
+                'Could not save diagram to browser storage (storage full or unavailable)',
+                'error'
+            );
             return;
         }
 
@@ -577,7 +633,8 @@ class ERDiagramApp {
         this.modalStack.push({ modal, trigger: document.activeElement });
         modal.classList.add('show');
         modal.style.display = 'flex';
-        const target = modal.querySelector(MODAL_FOCUSABLE) || modal.querySelector('.modal-content');
+        const target =
+            modal.querySelector(MODAL_FOCUSABLE) || modal.querySelector('.modal-content');
         if (target) {
             if (!target.matches(MODAL_FOCUSABLE)) target.tabIndex = -1;
             target.focus();
@@ -589,7 +646,7 @@ class ERDiagramApp {
      */
     closeModal(modal) {
         if (!modal) return;
-        const index = this.modalStack.findIndex((entry) => entry.modal === modal);
+        const index = this.modalStack.findIndex(entry => entry.modal === modal);
         modal.classList.remove('show');
         modal.style.display = 'none';
         if (index === -1) return;
@@ -602,7 +659,9 @@ class ERDiagramApp {
      */
     trapModalFocus(e) {
         const { modal } = this.modalStack[this.modalStack.length - 1];
-        const items = [...modal.querySelectorAll(MODAL_FOCUSABLE)].filter((el) => el.offsetParent !== null);
+        const items = [...modal.querySelectorAll(MODAL_FOCUSABLE)].filter(
+            el => el.offsetParent !== null
+        );
         if (!items.length) {
             e.preventDefault();
             return;
@@ -761,7 +820,8 @@ class ERDiagramApp {
             for (const name of tableNames) {
                 if (savedPositions && savedPositions[name]) restored[name] = savedPositions[name];
             }
-            const restoring = tableNames.length > 0 && Object.keys(restored).length === tableNames.length;
+            const restoring =
+                tableNames.length > 0 && Object.keys(restored).length === tableNames.length;
             const positions = restoring
                 ? restored
                 : await this._calculatePositionsAsync(tableNames, data.tables, data.groups);
@@ -789,7 +849,10 @@ class ERDiagramApp {
             const relCount = diagramRenderer.relationships.length;
             if (validation.warnings.length > 0) {
                 showToast(`Warning: ${validation.warnings[0]}`, 'warning');
-                this.setEditorStatus('warning', `${tableCount} tables — ${validation.warnings.length} warning(s)`);
+                this.setEditorStatus(
+                    'warning',
+                    `${tableCount} tables — ${validation.warnings.length} warning(s)`
+                );
             } else {
                 showToast(`Loaded ${tableCount} tables and ${relCount} relationships`, 'success');
                 this.setEditorStatus('success', `${tableCount} tables, ${relCount} relationships`);
@@ -856,7 +919,10 @@ class ERDiagramApp {
         // Check if we got any tables
         const tableCount = Object.keys(result.tables).length;
         if (tableCount === 0) {
-            showToast('No tables found in SQL. Check that your SQL contains CREATE TABLE statements.', 'error');
+            showToast(
+                'No tables found in SQL. Check that your SQL contains CREATE TABLE statements.',
+                'error'
+            );
             return false;
         }
 
@@ -875,9 +941,14 @@ class ERDiagramApp {
             this.toggleEditor(true);
         }
 
-        const relCount = Object.values(result.tables).reduce((sum, t) =>
-            sum + t.columns.filter(c => c.foreign_key).length, 0);
-        showToast(`Imported ${tableCount} tables and ${relCount} relationships from ${result.dialect} SQL`, 'success');
+        const relCount = Object.values(result.tables).reduce(
+            (sum, t) => sum + t.columns.filter(c => c.foreign_key).length,
+            0
+        );
+        showToast(
+            `Imported ${tableCount} tables and ${relCount} relationships from ${result.dialect} SQL`,
+            'success'
+        );
         return true;
     }
 
@@ -958,11 +1029,16 @@ class ERDiagramApp {
                 const tableCount = Object.keys(data.tables).length;
                 const relCount = diagramRenderer.relationships.length;
                 if (validation.warnings.length > 0) {
-                    this.setEditorStatus('warning', `${tableCount} tables — ${validation.warnings.length} warning(s)`);
+                    this.setEditorStatus(
+                        'warning',
+                        `${tableCount} tables — ${validation.warnings.length} warning(s)`
+                    );
                 } else {
-                    this.setEditorStatus('success', `${tableCount} tables, ${relCount} relationships`);
+                    this.setEditorStatus(
+                        'success',
+                        `${tableCount} tables, ${relCount} relationships`
+                    );
                 }
-
             } catch (e) {
                 this.setEditorStatus('error', e.message);
             }
@@ -1004,7 +1080,7 @@ class ERDiagramApp {
         const handle = this.elements.editorResizeHandle;
         if (!handle) return;
 
-        handle.addEventListener('mousedown', (e) => {
+        handle.addEventListener('mousedown', e => {
             e.preventDefault();
             this._isResizing = true;
             handle.classList.add('dragging');
@@ -1012,7 +1088,7 @@ class ERDiagramApp {
             document.body.style.userSelect = 'none';
         });
 
-        document.addEventListener('mousemove', (e) => {
+        document.addEventListener('mousemove', e => {
             if (!this._isResizing) return;
             const panel = this.elements.editorPanel;
             const containerRect = panel.parentElement.getBoundingClientRect();
@@ -1044,9 +1120,9 @@ class ERDiagramApp {
     setupFileDragDrop() {
         let dragCounter = 0;
         const overlay = this.elements.dropOverlay;
-        const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
+        const hasFiles = e => Array.from(e.dataTransfer?.types || []).includes('Files');
 
-        document.addEventListener('dragenter', (e) => {
+        document.addEventListener('dragenter', e => {
             if (!hasFiles(e)) return;
             e.preventDefault();
             dragCounter++;
@@ -1055,7 +1131,7 @@ class ERDiagramApp {
             }
         });
 
-        document.addEventListener('dragleave', (e) => {
+        document.addEventListener('dragleave', e => {
             if (!hasFiles(e)) return;
             e.preventDefault();
             dragCounter--;
@@ -1064,11 +1140,11 @@ class ERDiagramApp {
             }
         });
 
-        document.addEventListener('dragover', (e) => {
+        document.addEventListener('dragover', e => {
             if (hasFiles(e)) e.preventDefault();
         });
 
-        document.addEventListener('drop', (e) => {
+        document.addEventListener('drop', e => {
             if (!hasFiles(e)) return;
             e.preventDefault();
             dragCounter = 0;
@@ -1080,7 +1156,7 @@ class ERDiagramApp {
             const file = files[0];
             const reader = new FileReader();
 
-            reader.onload = async (evt) => {
+            reader.onload = async evt => {
                 const content = evt.target.result;
                 const ext = file.name.split('.').pop().toLowerCase();
 
@@ -1099,7 +1175,10 @@ class ERDiagramApp {
                 } else {
                     // Try to detect content type
                     const trimmed = content.trim();
-                    if (/^\s*CREATE\s+TABLE/im.test(trimmed) || /^\s*ALTER\s+TABLE/im.test(trimmed)) {
+                    if (
+                        /^\s*CREATE\s+TABLE/im.test(trimmed) ||
+                        /^\s*ALTER\s+TABLE/im.test(trimmed)
+                    ) {
                         this.elements.sqlInput.value = content;
                         this.importSQL();
                     } else {
@@ -1120,8 +1199,12 @@ class ERDiagramApp {
         const tables = this.elements.canvas.querySelectorAll('.table');
 
         tables.forEach(table => {
-            table.onmousedown = (e) => {
-                if (e.target.closest('.table-view-toggle') || e.target.closest('.table-control-btn')) return;
+            table.onmousedown = e => {
+                if (
+                    e.target.closest('.table-view-toggle') ||
+                    e.target.closest('.table-control-btn')
+                )
+                    return;
 
                 this.isDragging = true;
                 this.dragElement = table;
@@ -1137,7 +1220,7 @@ class ERDiagramApp {
 
                 this.dragOffset = {
                     x: worldMouseX - tableLeft,
-                    y: worldMouseY - tableTop
+                    y: worldMouseY - tableTop,
                 };
 
                 table.classList.add('dragging');
@@ -1151,7 +1234,7 @@ class ERDiagramApp {
 
         this._dragListenersBound = true;
 
-        document.addEventListener('mousemove', (e) => {
+        document.addEventListener('mousemove', e => {
             if (!this.isDragging || !this.dragElement) return;
 
             const canvasRect = this.elements.canvas.getBoundingClientRect();
@@ -1176,7 +1259,9 @@ class ERDiagramApp {
                 requestAnimationFrame(() => {
                     this._dragRenderScheduled = false;
                     if (!this.isDragging || !this.dragElement) return;
-                    this.redrawRelationships({ onlyTable: this.dragElement.getAttribute('data-table-name') });
+                    this.redrawRelationships({
+                        onlyTable: this.dragElement.getAttribute('data-table-name'),
+                    });
                 });
             }
         });
@@ -1195,7 +1280,7 @@ class ERDiagramApp {
                 // above) is corrected once dragging actually stops.
                 afterLayout(() => {
                     if (this.yamlData?.groups) {
-                        diagramRenderer.refitGroups(this.yamlData.groups, {});
+                        diagramRenderer.refitGroups(this.yamlData.groups);
                     }
                     this.redrawRelationships();
                 });
@@ -1256,7 +1341,7 @@ class ERDiagramApp {
 
         stateManager.setState({
             tables: Array.from(diagramRenderer.tables.values()),
-            relationships: diagramRenderer.relationships
+            relationships: diagramRenderer.relationships,
         });
 
         this.makeDraggable();
@@ -1285,7 +1370,9 @@ class ERDiagramApp {
                 // First listed group owns a shared table (matches the layout)
                 const tables = (data.groups[groupKey].tables || []).filter(t => !groupOf[t]);
                 groupMembers[groupKey] = tables;
-                tables.forEach(tableName => { groupOf[tableName] = groupKey; });
+                tables.forEach(tableName => {
+                    groupOf[tableName] = groupKey;
+                });
             });
             // Ungrouped tables share one collision key (so they still separate
             // from each other) but are not a group box: they are pushed out of
@@ -1318,7 +1405,9 @@ class ERDiagramApp {
         const moved = Object.keys(corrected).some(name => {
             const before = positions[name];
             const after = corrected[name];
-            return !before || Math.abs(before.x - after.x) > 0.5 || Math.abs(before.y - after.y) > 0.5;
+            return (
+                !before || Math.abs(before.x - after.x) > 0.5 || Math.abs(before.y - after.y) > 0.5
+            );
         });
         if (!moved) return;
 
@@ -1327,7 +1416,7 @@ class ERDiagramApp {
         this.makeDraggable();
         afterLayout(() => {
             if (data.groups) {
-                diagramRenderer.refitGroups(data.groups, corrected);
+                diagramRenderer.refitGroups(data.groups);
             }
             this.redrawRelationships();
         });
@@ -1344,11 +1433,11 @@ class ERDiagramApp {
         this._minimapCanvas = canvas;
         this._minimapCtx = canvas.getContext('2d');
 
-        canvas.addEventListener('mousedown', (e) => {
+        canvas.addEventListener('mousedown', e => {
             this._minimapDragging = true;
             this._panToMinimapPoint(e);
         });
-        document.addEventListener('mousemove', (e) => {
+        document.addEventListener('mousemove', e => {
             if (this._minimapDragging) this._panToMinimapPoint(e);
         });
         document.addEventListener('mouseup', () => {
@@ -1393,10 +1482,15 @@ class ERDiagramApp {
         ctx.clearRect(0, 0, W, H);
 
         const collapsedMembers = this.getCollapsedMemberTableNames();
-        const tableNames = Array.from(diagramRenderer.tables.keys()).filter(name => !collapsedMembers.has(name));
+        const tableNames = Array.from(diagramRenderer.tables.keys()).filter(
+            name => !collapsedMembers.has(name)
+        );
         if (tableNames.length === 0) return;
 
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let minX = Infinity,
+            minY = Infinity,
+            maxX = -Infinity,
+            maxY = -Infinity;
         tableNames.forEach(name => {
             const rect = diagramRenderer.getTableRect(name);
             if (!rect) return;
@@ -1412,8 +1506,8 @@ class ERDiagramApp {
         const scaleX = (W - pad * 2) / contentW;
         const scaleY = (H - pad * 2) / contentH;
         const scale = Math.min(scaleX, scaleY);
-        const offsetX = pad + ((W - pad * 2) - contentW * scale) / 2;
-        const offsetY = pad + ((H - pad * 2) - contentH * scale) / 2;
+        const offsetX = pad + (W - pad * 2 - contentW * scale) / 2;
+        const offsetY = pad + (H - pad * 2 - contentH * scale) / 2;
 
         this._minimapInfo = { scale, offsetX, offsetY, minX, minY };
 
@@ -1421,7 +1515,10 @@ class ERDiagramApp {
         if (this.yamlData?.groups) {
             Object.values(this.yamlData.groups).forEach(gData => {
                 if (!gData.tables?.length) return;
-                let gMinX = Infinity, gMinY = Infinity, gMaxX = -Infinity, gMaxY = -Infinity;
+                let gMinX = Infinity,
+                    gMinY = Infinity,
+                    gMaxX = -Infinity,
+                    gMaxY = -Infinity;
                 gData.tables.forEach(tName => {
                     const rect = diagramRenderer.getTableRect(tName);
                     if (!rect) return;
@@ -1439,13 +1536,13 @@ class ERDiagramApp {
                     offsetX + (gMinX - minX - 20) * scale,
                     offsetY + (gMinY - minY - 20) * scale,
                     (gMaxX - gMinX + 40) * scale,
-                    (gMaxY - gMinY + 40) * scale,
+                    (gMaxY - gMinY + 40) * scale
                 );
                 ctx.strokeRect(
                     offsetX + (gMinX - minX - 20) * scale,
                     offsetY + (gMinY - minY - 20) * scale,
                     (gMaxX - gMinX + 40) * scale,
-                    (gMaxY - gMinY + 40) * scale,
+                    (gMaxY - gMinY + 40) * scale
                 );
             });
         }
@@ -1496,7 +1593,10 @@ class ERDiagramApp {
 
         if (tableRects.length === 0) return;
 
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let minX = Infinity,
+            minY = Infinity,
+            maxX = -Infinity,
+            maxY = -Infinity;
         tableRects.forEach(rect => {
             minX = Math.min(minX, rect.x);
             minY = Math.min(minY, rect.y);
@@ -1514,8 +1614,8 @@ class ERDiagramApp {
             Math.min(
                 (vw - margin * 2) / contentW,
                 (vh - margin * 2) / contentH,
-                CONFIG.CANVAS.MAX_ZOOM,
-            ),
+                CONFIG.CANVAS.MAX_ZOOM
+            )
         );
         const panX = (vw - contentW * zoom) / 2 - minX * zoom;
         const panY = (vh - contentH * zoom) / 2 - minY * zoom;
@@ -1597,10 +1697,12 @@ class ERDiagramApp {
     persistYamlFromData(patchedText = null) {
         if (!this.yamlData) return;
 
-        const yamlText = patchedText ?? jsyaml.dump(this.yamlData, {
-            noRefs: true,
-            lineWidth: -1
-        });
+        const yamlText =
+            patchedText ??
+            jsyaml.dump(this.yamlData, {
+                noRefs: true,
+                lineWidth: -1,
+            });
 
         stateManager.setState({ yamlData: yamlText }, yamlText);
         this.elements.yamlInput.value = yamlText;
@@ -1689,7 +1791,11 @@ class ERDiagramApp {
      * Explain panning controls in a visible, immediate way.
      */
     showPanHelp() {
-        showToast('Pan: drag empty background, or hold Space + drag, or use middle mouse drag', 'info', 5000);
+        showToast(
+            'Pan: drag empty background, or hold Space + drag, or use middle mouse drag',
+            'info',
+            5000
+        );
     }
 
     /**
@@ -1741,7 +1847,9 @@ class ERDiagramApp {
     changeMaxVisibleColumns(value) {
         const parsed = Number.parseInt(value, 10);
         if (!Number.isFinite(parsed) || parsed <= 0) {
-            this.elements.maxVisibleColumnsInput.value = stateManager.get('settings.maxVisibleColumns') || DEFAULT_SETTINGS.maxVisibleColumns;
+            this.elements.maxVisibleColumnsInput.value =
+                stateManager.get('settings.maxVisibleColumns') ||
+                DEFAULT_SETTINGS.maxVisibleColumns;
             showToast('Top columns must be a positive number', 'warning');
             return;
         }
@@ -1812,7 +1920,7 @@ class ERDiagramApp {
             // Keep positions, then re-route once the table has its new height
             this.rerenderWithCurrentPositions();
             afterLayout(() => {
-                diagramRenderer.refitGroups(this.yamlData.groups || {}, stateManager.get('tablePositions') || {});
+                diagramRenderer.refitGroups(this.yamlData.groups || {});
                 this.redrawRelationships();
             });
         } else {
@@ -1845,7 +1953,10 @@ class ERDiagramApp {
         }
 
         if (patched === null) {
-            showToast('Could not edit the YAML in place; comments and formatting were reset', 'warning');
+            showToast(
+                'Could not edit the YAML in place; comments and formatting were reset',
+                'warning'
+            );
         }
         this.persistYamlFromData(patched);
     }
@@ -1884,7 +1995,7 @@ class ERDiagramApp {
         const newZoom = clamp(zoom, CONFIG.CANVAS.MIN_ZOOM, CONFIG.CANVAS.MAX_ZOOM);
         const point = anchor || {
             x: this.elements.viewport.clientWidth / 2,
-            y: this.elements.viewport.clientHeight / 2
+            y: this.elements.viewport.clientHeight / 2,
         };
         this.setViewTransform(newZoom, zoomAnchoredPan(current, pan, newZoom, point));
     }
@@ -1900,7 +2011,7 @@ class ERDiagramApp {
         const zoom = stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM;
         this.setZoom(zoom * Math.exp(-e.deltaY * unit * sensitivity), {
             x: e.clientX - rect.left,
-            y: e.clientY - rect.top
+            y: e.clientY - rect.top,
         });
     }
 
@@ -1909,10 +2020,15 @@ class ERDiagramApp {
      */
     fitToScreen(showNotification = true, minZoomFloor = CONFIG.CANVAS.MIN_ZOOM) {
         const collapsedMembers = this.getCollapsedMemberTableNames();
-        const tableNames = Array.from(diagramRenderer.tables.keys()).filter(name => !collapsedMembers.has(name));
+        const tableNames = Array.from(diagramRenderer.tables.keys()).filter(
+            name => !collapsedMembers.has(name)
+        );
         if (tableNames.length === 0) return;
 
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let minX = Infinity,
+            minY = Infinity,
+            maxX = -Infinity,
+            maxY = -Infinity;
 
         tableNames.forEach(tableName => {
             const rect = diagramRenderer.getTableRect(tableName);
@@ -1961,7 +2077,9 @@ class ERDiagramApp {
         this.elements.canvas.style.transform = `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
 
         if (diagramRenderer.virtualizationActive) {
-            const changed = diagramRenderer.updateVirtualViewport(this.getViewportWorldRect(zoom, pan));
+            const changed = diagramRenderer.updateVirtualViewport(
+                this.getViewportWorldRect(zoom, pan)
+            );
             if (changed) {
                 this.makeDraggable();
                 if (this._activeHighlightTarget) {
@@ -1987,7 +2105,7 @@ class ERDiagramApp {
             x: -pan.x / zoom,
             y: -pan.y / zoom,
             width: vw / zoom,
-            height: vh / zoom
+            height: vh / zoom,
         };
     }
 
@@ -2000,7 +2118,7 @@ class ERDiagramApp {
         this.currentTransform = { ...pan };
         stateManager.setState({
             zoom,
-            pan: { ...pan }
+            pan: { ...pan },
         });
         this.applyCanvasTransform(zoom, pan);
         this.updateMinimap();
@@ -2074,7 +2192,7 @@ class ERDiagramApp {
         const zoom = stateManager.get('zoom');
         this.currentTransform = {
             x: this.panOrigin.x + e.clientX - this.panStart.x,
-            y: this.panOrigin.y + e.clientY - this.panStart.y
+            y: this.panOrigin.y + e.clientY - this.panStart.y,
         };
 
         // Move the canvas immediately; coalesce virtualization (mount/unmount + re-route) and minimap to one per frame
@@ -2103,7 +2221,10 @@ class ERDiagramApp {
      * Handle keyboard shortcuts
      */
     handleKeyboard(e) {
-        const typingInField = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT';
+        const typingInField =
+            e.target.tagName === 'INPUT' ||
+            e.target.tagName === 'TEXTAREA' ||
+            e.target.tagName === 'SELECT';
 
         if (e.type === 'keydown' && e.code === 'Space') {
             if (typingInField) return;
@@ -2137,7 +2258,7 @@ class ERDiagramApp {
         }
 
         // Ctrl+Z: undo, Ctrl+Y / Ctrl+Shift+Z: redo
-        if ((e.ctrlKey || e.metaKey)) {
+        if (e.ctrlKey || e.metaKey) {
             const key = e.key.toLowerCase();
             if (key === 'z' || key === 'y') {
                 e.preventDefault();
@@ -2153,7 +2274,7 @@ class ERDiagramApp {
         // Return early if any modifier key is held (prevents hijacking browser shortcuts)
         if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-        switch(e.key) {
+        switch (e.key) {
             case '+':
             case '=':
                 e.preventDefault();
@@ -2235,16 +2356,25 @@ class ERDiagramApp {
         const groupData = this.yamlData.groups[groupKey];
         const groupTableKeys = (groupData.tables || []).filter(t => this.yamlData.tables[t]);
         const focusedTablesData = {};
-        groupTableKeys.forEach(t => { focusedTablesData[t] = this.yamlData.tables[t]; });
+        groupTableKeys.forEach(t => {
+            focusedTablesData[t] = this.yamlData.tables[t];
+        });
 
         const activeSettings = stateManager.get('settings');
         layoutEngine.setRenderSettings(activeSettings);
 
         const positions = layoutEngine.calculatePositions(groupTableKeys, focusedTablesData, null);
         // Keep the full map in state so autosave doesn't persist only the focused subset
-        stateManager.setState({ tablePositions: { ...this._preFocusPositions, ...positions } }, undefined, false);
+        stateManager.setState(
+            { tablePositions: { ...this._preFocusPositions, ...positions } },
+            undefined,
+            false
+        );
 
-        diagramRenderer.render(this.yamlData, positions, { ...activeSettings, focusedGroup: groupKey });
+        diagramRenderer.render(this.yamlData, positions, {
+            ...activeSettings,
+            focusedGroup: groupKey,
+        });
         this.makeDraggable();
 
         this.showFocusBanner(groupData.name || groupKey);
@@ -2343,13 +2473,21 @@ class ERDiagramApp {
         this._dropFocusMode();
         const collapsed = stateManager.get('collapsedGroups') || {};
         const isNowCollapsed = !collapsed[groupKey];
-        stateManager.setState({ collapsedGroups: { ...collapsed, [groupKey]: isNowCollapsed } }, undefined, false);
+        stateManager.setState(
+            { collapsedGroups: { ...collapsed, [groupKey]: isNowCollapsed } },
+            undefined,
+            false
+        );
 
         const positions = stateManager.get('tablePositions') || {};
         this.renderDiagram(this.yamlData, positions);
 
         const groupName = this.yamlData.groups[groupKey].name || groupKey;
-        showToast(isNowCollapsed ? `"${groupName}" collapsed` : `"${groupName}" expanded`, 'info', 1500);
+        showToast(
+            isNowCollapsed ? `"${groupName}" collapsed` : `"${groupName}" expanded`,
+            'info',
+            1500
+        );
     }
 
     /**
@@ -2375,9 +2513,18 @@ class ERDiagramApp {
             return;
         }
         const ok = await copyToClipboard(url);
-        showToast(ok ? 'Share link copied to clipboard' : 'Failed to copy share link', ok ? 'success' : 'error');
+        showToast(
+            ok ? 'Share link copied to clipboard' : 'Failed to copy share link',
+            ok ? 'success' : 'error'
+        );
         if (url.length > MAX_SHARE_URL_LENGTH) {
-            showToast('Share link is very long (' + Math.round(url.length / 1024) + ' KB) and may not work in all browsers or apps', 'warning', 5000);
+            showToast(
+                'Share link is very long (' +
+                    Math.round(url.length / 1024) +
+                    ' KB) and may not work in all browsers or apps',
+                'warning',
+                5000
+            );
         }
     }
 
@@ -2398,7 +2545,8 @@ class ERDiagramApp {
         this._searchMatchIndex = 0;
 
         const count = this._searchMatches.length;
-        this.elements.searchResultCount.textContent = count === 0 ? 'No results' : `${count} result${count === 1 ? '' : 's'}`;
+        this.elements.searchResultCount.textContent =
+            count === 0 ? 'No results' : `${count} result${count === 1 ? '' : 's'}`;
         this.elements.clearSearchBtn.style.display = 'inline-flex';
         this.elements.searchNeighboursBtn.style.display = count > 0 ? 'inline-flex' : 'none';
 
