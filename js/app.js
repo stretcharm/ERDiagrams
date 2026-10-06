@@ -12,11 +12,12 @@ import {
     zoomAnchoredPan,
     withAlpha,
     downloadFile,
-} from './utils.js?v=20261002-4';
-import { stateManager } from './state.js?v=20261006-4';
-import { layoutEngine } from './layout-engine.js?v=20261006-4';
-import { diagramRenderer } from './diagram-renderer.js?v=20261006-4';
-import { exportManager } from './export.js?v=20261006-4';
+    lintSchema,
+} from './utils.js?v=20261006-8';
+import { stateManager } from './state.js?v=20261006-8';
+import { layoutEngine } from './layout-engine.js?v=20261006-8';
+import { diagramRenderer } from './diagram-renderer.js?v=20261006-8';
+import { exportManager } from './export.js?v=20261006-8';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
 import { mermaidConverter } from './mermaid.js?v=20261006-1';
 import { dbmlConverter } from './dbml.js?v=20261006-2';
@@ -28,6 +29,14 @@ const MAX_SHARE_URL_LENGTH = 8192;
 // Elements that can take focus inside a modal
 const MODAL_FOCUSABLE =
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+// Schema issues panel sections: title and the lintSchema codes listed under it
+const ISSUE_GROUPS = [
+    ['Missing FK targets', ['fk-missing-table', 'fk-missing-column']],
+    ['FK type mismatches', ['fk-type-mismatch']],
+    ['No primary key', ['no-primary-key']],
+    ['Orphan tables', ['orphan-table']],
+];
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -171,6 +180,12 @@ class ERDiagramApp {
             clearSearchBtn: document.getElementById('clearSearchBtn'),
             minimapCanvas: document.getElementById('minimapCanvas'),
             minimapContainer: document.getElementById('minimapContainer'),
+            // Schema issues
+            issuesBtn: document.getElementById('issuesBtn'),
+            issuesCount: document.getElementById('issuesCount'),
+            issuesPanel: document.getElementById('issuesPanel'),
+            issuesList: document.getElementById('issuesList'),
+            closeIssuesBtn: document.getElementById('closeIssuesBtn'),
         };
 
         if (this.elements.viewport) {
@@ -202,7 +217,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261006-4', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261006-8', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
@@ -497,6 +512,10 @@ class ERDiagramApp {
                 this.hideActionsMenu();
                 if (menuWasOpen) this.elements.menuBtn.focus();
                 this.elements.keyboardHelp.classList.remove('show');
+                if (this.elements.issuesPanel.contains(document.activeElement)) {
+                    this.elements.issuesBtn.focus();
+                }
+                this.toggleIssuesPanel(false);
             } else if (e.key === 'Tab' && this.modalStack.length) {
                 this.trapModalFocus(e);
             }
@@ -619,6 +638,18 @@ class ERDiagramApp {
                 if (tableName) this.enterTableFocusMode(tableName);
             });
         }
+
+        // Schema issues panel
+        this.elements.issuesBtn.addEventListener('click', () => this.toggleIssuesPanel());
+        this.elements.closeIssuesBtn.addEventListener('click', () => {
+            this.toggleIssuesPanel(false);
+            this.elements.issuesBtn.focus();
+        });
+        this.elements.issuesList.addEventListener('click', e => {
+            const item = e.target.closest('.issues-item');
+            if (item) this.showIssueTable(item.dataset.table);
+        });
+        this.updateIssuesPanel();
     }
 
     /**
@@ -707,6 +738,7 @@ class ERDiagramApp {
         this._dropFocusMode(false);
         const data = jsyaml.load(state.yamlData);
         this.yamlData = data;
+        this.updateIssuesPanel();
         layoutEngine.setRenderSettings(state.settings);
         this.renderDiagram(data, state.tablePositions);
 
@@ -898,6 +930,7 @@ class ERDiagramApp {
 
             // Store data
             this.yamlData = data;
+            this.updateIssuesPanel();
             // History is recorded by the tablePositions update below, so one load is one undo step
             stateManager.setState({ yamlData: yamlText }, yamlText, false);
 
@@ -1249,6 +1282,7 @@ class ERDiagramApp {
 
                 // Valid YAML — reload diagram without re-syncing back to editor
                 this.yamlData = data;
+                this.updateIssuesPanel();
                 this._dropFocusMode();
                 stateManager.setState({ yamlData: yamlText }, yamlText, false);
                 this.elements.yamlInput.value = yamlText;
@@ -2944,6 +2978,77 @@ class ERDiagramApp {
                 'warning',
                 5000
             );
+        }
+    }
+
+    // ──────────────────────────────────────────────
+    // Schema Issues
+    // ──────────────────────────────────────────────
+
+    /**
+     * Show or hide the schema issues panel.
+     * @param {boolean} [open] - Force open/closed; toggles when omitted
+     */
+    toggleIssuesPanel(open = this.elements.issuesPanel.hidden) {
+        this.elements.issuesPanel.hidden = !open;
+        this.elements.issuesBtn.setAttribute('aria-expanded', String(open));
+    }
+
+    /**
+     * Re-run lintSchema on the current model and rebuild the issues list and count.
+     */
+    updateIssuesPanel() {
+        const findings = lintSchema(this.yamlData);
+        const list = this.elements.issuesList;
+        this.elements.issuesCount.textContent = String(findings.length);
+        list.textContent = '';
+
+        if (findings.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'issues-empty';
+            empty.textContent = 'No issues found.';
+            list.appendChild(empty);
+            return;
+        }
+
+        ISSUE_GROUPS.forEach(([title, codes], index) => {
+            const items = findings.filter(f => codes.includes(f.code));
+            if (items.length === 0) return;
+
+            const heading = document.createElement('h5');
+            heading.className = 'issues-group-title';
+            heading.id = `issuesGroup${index}`;
+            heading.textContent = `${title} (${items.length})`;
+            const ul = document.createElement('ul');
+            ul.className = 'issues-group';
+            ul.setAttribute('aria-labelledby', heading.id);
+
+            items.forEach(finding => {
+                const li = document.createElement('li');
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `issues-item severity-${finding.severity}`;
+                btn.dataset.table = finding.table;
+                btn.textContent = finding.message;
+                li.appendChild(btn);
+                ul.appendChild(li);
+            });
+            list.append(heading, ul);
+        });
+    }
+
+    /**
+     * Select and scroll to a table from the issues panel, via the table search.
+     * @param {string} tableName
+     */
+    showIssueTable(tableName) {
+        this.elements.tableSearchInput.value = tableName;
+        this.onSearchInput();
+        // The name can also be a substring of other tables; jump to the exact match
+        const index = this._searchMatches.indexOf(tableName);
+        if (index > 0) {
+            this._searchMatchIndex = index;
+            this.focusSearchMatch(index);
         }
     }
 

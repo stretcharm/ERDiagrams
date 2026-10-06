@@ -11,6 +11,7 @@ import {
     escapeHtml,
     patchTableViewYaml,
     zoomAnchoredPan,
+    lintSchema,
 } from '../js/utils.js';
 
 describe('Utility Functions', () => {
@@ -602,6 +603,170 @@ describe('zoomAnchoredPan', () => {
         expect(zoomAnchoredPan(1.5, { x: 10, y: 20 }, 1.5, { x: 99, y: 7 })).toEqual({
             x: 10,
             y: 20,
+        });
+    });
+});
+
+describe('lintSchema', () => {
+    const pk = (name = 'id', type = 'INTEGER') => ({ name, type, primary_key: true });
+    const fk = (name, type, table, column = 'id') => ({
+        name,
+        type,
+        foreign_key: { table, column },
+    });
+    const codes = (findings, code) => findings.filter(f => f.code === code);
+
+    test('returns no findings for a clean, connected schema', () => {
+        const data = {
+            tables: {
+                users: { columns: [pk()] },
+                orders: { columns: [pk(), fk('user_id', 'INT', 'users')] },
+            },
+        };
+        expect(lintSchema(data)).toEqual([]);
+    });
+
+    test('tolerates missing or malformed input', () => {
+        expect(lintSchema(null)).toEqual([]);
+        expect(lintSchema({})).toEqual([]);
+        expect(lintSchema({ tables: [] })).toEqual([]);
+    });
+
+    describe('missing FK targets', () => {
+        test('reports an FK to a missing table as an error', () => {
+            const data = {
+                tables: { orders: { columns: [pk(), fk('user_id', 'INTEGER', 'users')] } },
+            };
+            expect(codes(lintSchema(data), 'fk-missing-table')).toEqual([
+                {
+                    severity: 'error',
+                    code: 'fk-missing-table',
+                    table: 'orders',
+                    column: 'user_id',
+                    message: 'orders.user_id references missing table "users"',
+                },
+            ]);
+        });
+
+        test('reports an FK to a missing column as an error', () => {
+            const data = {
+                tables: {
+                    users: { columns: [pk()] },
+                    orders: { columns: [pk(), fk('user_id', 'INTEGER', 'users', 'uid')] },
+                },
+            };
+            const [finding] = codes(lintSchema(data), 'fk-missing-column');
+            expect(finding).toMatchObject({
+                severity: 'error',
+                table: 'orders',
+                column: 'user_id',
+            });
+            expect(finding.message).toContain('"uid"');
+        });
+
+        test('does not treat inherited object keys as tables', () => {
+            const data = {
+                tables: { t: { columns: [pk(), fk('x', 'INTEGER', 'toString', 'id')] } },
+            };
+            expect(codes(lintSchema(data), 'fk-missing-table')).toHaveLength(1);
+        });
+    });
+
+    describe('no primary key', () => {
+        test('reports a table without a primary key column', () => {
+            const data = {
+                tables: {
+                    logs: { columns: [{ name: 'msg', type: 'TEXT' }] },
+                    users: { columns: [pk()] },
+                },
+            };
+            expect(codes(lintSchema(data), 'no-primary-key')).toEqual([
+                {
+                    severity: 'warning',
+                    code: 'no-primary-key',
+                    table: 'logs',
+                    message: 'Table "logs" has no primary key',
+                },
+            ]);
+        });
+    });
+
+    describe('orphan tables', () => {
+        test('reports tables with no FKs in or out', () => {
+            const data = {
+                tables: {
+                    users: { columns: [pk()] },
+                    orders: { columns: [pk(), fk('user_id', 'INTEGER', 'users')] },
+                    settings: { columns: [pk()] },
+                },
+            };
+            const orphans = codes(lintSchema(data), 'orphan-table');
+            expect(orphans.map(f => f.table)).toEqual(['settings']);
+            expect(orphans[0].severity).toBe('info');
+        });
+
+        test('a self-reference alone still counts as orphan', () => {
+            const data = {
+                tables: {
+                    employees: { columns: [pk(), fk('manager_id', 'INTEGER', 'employees')] },
+                },
+            };
+            expect(codes(lintSchema(data), 'orphan-table').map(f => f.table)).toEqual([
+                'employees',
+            ]);
+        });
+
+        test('an FK to a missing table does not link the table', () => {
+            const data = {
+                tables: { orders: { columns: [pk(), fk('user_id', 'INTEGER', 'users')] } },
+            };
+            expect(codes(lintSchema(data), 'orphan-table').map(f => f.table)).toEqual(['orders']);
+        });
+    });
+
+    describe('FK type mismatches', () => {
+        const pair = (fkType, refType) => ({
+            tables: {
+                parent: { columns: [pk('id', refType)] },
+                child: { columns: [pk(), fk('parent_id', fkType, 'parent')] },
+            },
+        });
+        const mismatches = (fkType, refType) =>
+            codes(lintSchema(pair(fkType, refType)), 'fk-type-mismatch');
+
+        test.each([
+            ['INT', 'INTEGER'],
+            ['int4', 'Integer'],
+            ['INTEGER', 'SERIAL'],
+            ['BIGINT', 'BIGSERIAL'],
+            ['int8', 'BIGINT'],
+            ['VARCHAR(50)', 'VARCHAR(100)'],
+            ['varchar(36)', 'CHARACTER VARYING(36)'],
+            ['DECIMAL(10,2)', 'NUMERIC(12, 2)'],
+            ['uuid', 'UUID'],
+        ])('treats %s and %s as the same type', (a, b) => {
+            expect(mismatches(a, b)).toEqual([]);
+        });
+
+        test.each([
+            ['INTEGER', 'VARCHAR(20)'],
+            ['INT', 'BIGINT'],
+            ['SMALLINT', 'INTEGER'],
+            ['UUID', 'VARCHAR(36)'],
+        ])('reports %s vs %s', (a, b) => {
+            expect(mismatches(a, b)).toEqual([
+                {
+                    severity: 'warning',
+                    code: 'fk-type-mismatch',
+                    table: 'child',
+                    column: 'parent_id',
+                    message: `child.parent_id (${a}) doesn't match parent.id (${b})`,
+                },
+            ]);
+        });
+
+        test('skips the comparison when either type is missing', () => {
+            expect(mismatches(undefined, 'INTEGER')).toEqual([]);
         });
     });
 });

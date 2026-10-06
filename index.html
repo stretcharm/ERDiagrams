@@ -33,7 +33,7 @@
         ></script>
 
         <!-- Styles -->
-        <link rel="stylesheet" href="css/styles.css?v=20261002-4" />
+        <link rel="stylesheet" href="css/styles.css?v=20261006-8" />
     </head>
     <body data-theme="dark">
         <!-- Skip to main content link for accessibility -->
@@ -87,6 +87,17 @@
                 <div class="control-group">
                     <button id="settingsBtn" class="btn btn-secondary" aria-label="Open settings">
                         ⚙️ Settings
+                    </button>
+                </div>
+                <div class="control-group">
+                    <button
+                        id="issuesBtn"
+                        class="btn btn-secondary"
+                        aria-expanded="false"
+                        aria-controls="issuesPanel"
+                        title="Schema issues"
+                    >
+                        ⚠ Issues (<span id="issuesCount">0</span>)
                     </button>
                 </div>
                 <div class="control-group menu-wrapper">
@@ -386,6 +397,21 @@
                     </button>
                 </div>
             </div>
+
+            <!-- Schema Issues Panel -->
+            <aside id="issuesPanel" class="issues-panel" aria-labelledby="issuesPanelTitle" hidden>
+                <div class="issues-panel-header">
+                    <h4 id="issuesPanelTitle">Schema Issues</h4>
+                    <button
+                        id="closeIssuesBtn"
+                        class="btn btn-small btn-secondary"
+                        aria-label="Close schema issues"
+                    >
+                        ✕
+                    </button>
+                </div>
+                <div id="issuesList" class="issues-list"></div>
+            </aside>
 
             <!-- Zoom Controls -->
             <div class="zoom-controls" role="group" aria-label="Zoom controls">
@@ -1072,16 +1098,16 @@ tables:     # required — table definitions</code></pre>
 
         <!-- JavaScript Modules -->
         <script type="module" src="js/config.js?v=20261006-4"></script>
-        <script type="module" src="js/utils.js?v=20261002-4"></script>
-        <script type="module" src="js/state.js?v=20261006-4"></script>
-        <script type="module" src="js/layout-engine.js?v=20261006-4"></script>
-        <script type="module" src="js/diagram-renderer.js?v=20261006-4"></script>
-        <script type="module" src="js/export.js?v=20261006-4"></script>
+        <script type="module" src="js/utils.js?v=20261006-8"></script>
+        <script type="module" src="js/state.js?v=20261006-8"></script>
+        <script type="module" src="js/layout-engine.js?v=20261006-8"></script>
+        <script type="module" src="js/diagram-renderer.js?v=20261006-8"></script>
+        <script type="module" src="js/export.js?v=20261006-8"></script>
         <script type="module" src="js/sql-parser.js?v=20261002-4"></script>
         <script type="module" src="js/mermaid.js?v=20261006-1"></script>
         <script type="module" src="js/dbml.js?v=20261006-2"></script>
         <script type="module" src="js/plantuml.js?v=20261006-7"></script>
-        <script type="module" src="js/app.js?v=20261006-7"></script>
+        <script type="module" src="js/app.js?v=20261006-9"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>
