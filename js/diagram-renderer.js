@@ -88,6 +88,8 @@ export class DiagramRenderer {
         this._highlightedTable = null;
         this._neighbourSet = null;
         this._neighbourEdgeKeys = null;
+        // Schema diff marks ({ tables, columns }), re-applied whenever a table is rendered
+        this._diffMarks = null;
         this.tableGroups = new Map();
         this.isDetailedView = true;
         this.renderSettings = {
@@ -881,6 +883,7 @@ export class DiagramRenderer {
         }
 
         table.appendChild(body);
+        this.applyDiffMarks(tableName, table);
 
         // Add to canvas
         this.canvas.appendChild(table);
@@ -2811,6 +2814,35 @@ export class DiagramRenderer {
                       )
                     : !neighbourSet.has(from) || !neighbourSet.has(to));
             el.classList.toggle('search-dimmed', dimmed);
+        });
+    }
+
+    /**
+     * Mark added/changed tables and columns from a schema diff. Remembered so
+     * tables rendered later (re-render, virtualization) are marked too.
+     * @param {{tables: Object, columns: Object}|null} marks - diffMarks() result, or null to clear
+     */
+    setDiffHighlights(marks) {
+        this._diffMarks = marks;
+        this.tables.forEach((table, name) => {
+            if (table.element) this.applyDiffMarks(name, table.element);
+        });
+    }
+
+    /**
+     * Apply the current diff marks to one table element and its field rows.
+     * @param {string} tableName
+     * @param {HTMLElement} tableEl
+     */
+    applyDiffMarks(tableName, tableEl) {
+        const tableMark = this._diffMarks?.tables[tableName];
+        tableEl.classList.toggle('diff-added', tableMark === 'added');
+        tableEl.classList.toggle('diff-changed', tableMark === 'changed');
+        const columnMarks = this._diffMarks?.columns[tableName] || {};
+        tableEl.querySelectorAll('.field').forEach(field => {
+            const mark = columnMarks[field.getAttribute('data-field')];
+            field.classList.toggle('diff-added', mark === 'added');
+            field.classList.toggle('diff-changed', mark === 'changed');
         });
     }
 

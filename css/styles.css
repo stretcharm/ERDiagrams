@@ -1059,9 +1059,10 @@ input:focus {
     text-align: center;
 }
 
-/* ===== Schema Issues / Join Path Panels ===== */
+/* ===== Schema Issues / Join Path / Schema Diff Panels ===== */
 .issues-panel,
-.path-panel {
+.path-panel,
+.diff-panel {
     position: absolute;
     top: 0.75rem;
     right: 0.75rem;
@@ -1078,7 +1079,8 @@ input:focus {
 }
 
 .issues-panel[hidden],
-.path-panel[hidden] {
+.path-panel[hidden],
+.diff-panel[hidden] {
     display: none;
 }
 
@@ -1204,6 +1206,44 @@ input:focus {
 .path-sql:focus {
     outline: 2px solid var(--accent-color);
     outline-offset: 1px;
+}
+
+/* Schema diff: change list and diagram highlights */
+.issues-item.diff-added {
+    border-left-color: var(--success-color);
+}
+
+.issues-item.diff-changed {
+    border-left-color: var(--warning-color);
+}
+
+.issues-item.diff-removed {
+    border-left-color: var(--error-color);
+}
+
+.diff-details {
+    display: block;
+    margin-top: 0.2rem;
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+}
+
+.table.diff-added {
+    outline: 3px solid var(--success-color);
+    outline-offset: 3px;
+}
+
+.table.diff-changed {
+    outline: 3px dashed var(--warning-color);
+    outline-offset: 3px;
+}
+
+.field.diff-added {
+    box-shadow: inset 4px 0 0 var(--success-color);
+}
+
+.field.diff-changed {
+    box-shadow: inset 4px 0 0 var(--warning-color);
 }
 
 /* ===== Toast Notifications ===== */

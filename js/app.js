@@ -16,14 +16,22 @@ import {
 } from './utils.js?v=20261006-8';
 import { stateManager } from './state.js?v=20261006-8';
 import { layoutEngine } from './layout-engine.js?v=20261006-8';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261006-11';
-import { exportManager } from './export.js?v=20261006-11';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261007-2';
+import { exportManager } from './export.js?v=20261007-2';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
 import { mermaidConverter } from './mermaid.js?v=20261006-1';
 import { dbmlConverter } from './dbml.js?v=20261006-2';
 import { plantUmlConverter } from './plantuml.js?v=20261006-7';
 import { dataDictionaryGenerator } from './data-dictionary.js?v=20261006-10';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
+import {
+    diffSchemas,
+    hasChanges,
+    diffMarks,
+    describeChange,
+    detectSchemaFormat,
+    generateMigrationSQL,
+} from './schema-diff.js?v=20261007-2';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -73,6 +81,8 @@ class ERDiagramApp {
         this._neighbourFilterActive = false;
         this._activeHighlightTarget = null;
         this._joinPathActive = false;
+        // Base ("old") tables loaded into the schema diff panel, or null
+        this._diffBase = null;
 
         // Focus/solo mode state
         this._focusedGroup = null;
@@ -199,6 +209,14 @@ class ERDiagramApp {
             pathStatus: document.getElementById('pathStatus'),
             pathSteps: document.getElementById('pathSteps'),
             pathSqlOutput: document.getElementById('pathSqlOutput'),
+            // Schema diff
+            diffPanel: document.getElementById('diffPanel'),
+            diffInput: document.getElementById('diffInput'),
+            diffFileInput: document.getElementById('diffFileInput'),
+            diffStatus: document.getElementById('diffStatus'),
+            diffList: document.getElementById('diffList'),
+            diffDialect: document.getElementById('diffDialect'),
+            diffSqlOutput: document.getElementById('diffSqlOutput'),
         };
 
         if (this.elements.viewport) {
@@ -542,6 +560,10 @@ class ERDiagramApp {
                     this.elements.menuBtn.focus();
                 }
                 this.togglePathPanel(false);
+                if (this.elements.diffPanel.contains(document.activeElement)) {
+                    this.elements.menuBtn.focus();
+                }
+                this.toggleDiffPanel(false);
             } else if (e.key === 'Tab' && this.modalStack.length) {
                 this.trapModalFocus(e);
             }
@@ -698,6 +720,42 @@ class ERDiagramApp {
                 ok ? 'success' : 'error'
             );
         });
+
+        // Schema diff panel
+        document
+            .getElementById('compareSchemaBtn')
+            .addEventListener('click', () => this.toggleDiffPanel(true));
+        document.getElementById('closeDiffBtn').addEventListener('click', () => {
+            this.toggleDiffPanel(false);
+            this.elements.menuBtn.focus();
+        });
+        document
+            .getElementById('diffFileBtn')
+            .addEventListener('click', () => this.elements.diffFileInput.click());
+        this.elements.diffFileInput.addEventListener('change', async () => {
+            const file = this.elements.diffFileInput.files[0];
+            this.elements.diffFileInput.value = '';
+            if (!file) return;
+            this.elements.diffInput.value = await file.text();
+            this.runSchemaDiff(file.name);
+        });
+        document.getElementById('runDiffBtn').addEventListener('click', () => this.runSchemaDiff());
+        document
+            .getElementById('clearDiffBtn')
+            .addEventListener('click', () => this.clearSchemaDiff());
+        this.elements.diffList.addEventListener('click', e => {
+            const item = e.target.closest('.issues-item');
+            if (item?.dataset.table) this.showIssueTable(item.dataset.table);
+        });
+        document.getElementById('copyDiffSqlBtn').addEventListener('click', async () => {
+            const sql = this.elements.diffSqlOutput.value;
+            if (!sql) return;
+            const ok = await copyToClipboard(sql);
+            showToast(
+                ok ? 'Migration SQL copied to clipboard' : 'Failed to copy',
+                ok ? 'success' : 'error'
+            );
+        });
     }
 
     /**
@@ -788,6 +846,7 @@ class ERDiagramApp {
         this.yamlData = data;
         this.updateIssuesPanel();
         this.resetPathFinder();
+        this.updateSchemaDiff();
         layoutEngine.setRenderSettings(state.settings);
         this.renderDiagram(data, state.tablePositions);
 
@@ -981,6 +1040,7 @@ class ERDiagramApp {
             this.yamlData = data;
             this.updateIssuesPanel();
             this.resetPathFinder();
+            this.updateSchemaDiff();
             // History is recorded by the tablePositions update below, so one load is one undo step
             stateManager.setState({ yamlData: yamlText }, yamlText, false);
 
@@ -1334,6 +1394,7 @@ class ERDiagramApp {
                 this.yamlData = data;
                 this.updateIssuesPanel();
                 this.resetPathFinder();
+                this.updateSchemaDiff();
                 this._dropFocusMode();
                 stateManager.setState({ yamlData: yamlText }, yamlText, false);
                 this.elements.yamlInput.value = yamlText;
@@ -3082,8 +3143,11 @@ class ERDiagramApp {
      * @param {boolean} [open] - Force open/closed; toggles when omitted
      */
     toggleIssuesPanel(open = this.elements.issuesPanel.hidden) {
-        // The path finder shares the same corner
-        if (open) this.togglePathPanel(false);
+        // The path finder and schema diff share the same corner
+        if (open) {
+            this.togglePathPanel(false);
+            this.toggleDiffPanel(false);
+        }
         this.elements.issuesPanel.hidden = !open;
         this.elements.issuesBtn.setAttribute('aria-expanded', String(open));
     }
@@ -3161,6 +3225,7 @@ class ERDiagramApp {
             return;
         }
         this.toggleIssuesPanel(false);
+        this.toggleDiffPanel(false);
         this.populatePathSelects();
         this.elements.pathPanel.hidden = false;
         this.elements.pathFromSelect.focus();
@@ -3237,6 +3302,175 @@ class ERDiagramApp {
     resetPathFinder() {
         this.clearJoinPath();
         if (!this.elements.pathPanel.hidden) this.populatePathSelects();
+    }
+
+    // ──────────────────────────────────────────────
+    // Schema Diff
+    // ──────────────────────────────────────────────
+
+    /**
+     * Show or hide the schema diff panel. Closing it keeps the highlights; Clear removes them.
+     * @param {boolean} open
+     */
+    toggleDiffPanel(open) {
+        if (!open) {
+            this.elements.diffPanel.hidden = true;
+            return;
+        }
+        this.toggleIssuesPanel(false);
+        this.togglePathPanel(false);
+        this.elements.diffDialect.textContent = this.getSQLDialect();
+        // The SQL dialect may have changed since the last diff
+        this.updateSchemaDiff();
+        this.elements.diffPanel.hidden = false;
+        this.elements.diffInput.focus();
+    }
+
+    /**
+     * Parse the base schema text with the parser for its format.
+     * @param {string} text
+     * @param {string} [fileName] - Used to pick the format by extension
+     * @returns {{tables: Object|null, error: string|null}}
+     */
+    parseDiffBase(text, fileName) {
+        try {
+            const format = detectSchemaFormat(text, fileName);
+            if (format === 'yaml') {
+                const data = jsyaml.load(text);
+                const validation = validateYAML(data);
+                if (!validation.valid) return { tables: null, error: validation.errors[0] };
+                return { tables: data.tables, error: null };
+            }
+            const parser = { sql: sqlParser, mermaid: mermaidConverter, dbml: dbmlConverter }[
+                format
+            ];
+            const result = parser.parse(text);
+            if (Object.keys(result.tables).length === 0) {
+                return { tables: null, error: `no tables found in the ${format} text` };
+            }
+            // SQL goes through its YAML conversion, as on import
+            const tables =
+                format === 'sql' ? jsyaml.load(sqlParser.toYAML(result)).tables : result.tables;
+            return { tables, error: null };
+        } catch (error) {
+            return { tables: null, error: error.message };
+        }
+    }
+
+    /**
+     * Load the base schema from the panel and diff the current diagram against it.
+     * @param {string} [fileName] - Name of a picked file, to pick the format by extension
+     */
+    runSchemaDiff(fileName) {
+        const text = this.elements.diffInput.value.trim();
+        if (!text) {
+            showToast('Paste or choose the base schema to compare against', 'warning');
+            return;
+        }
+        if (!this.yamlData) {
+            showToast('Load a diagram first', 'warning');
+            return;
+        }
+        const { tables, error } = this.parseDiffBase(text, fileName);
+        if (error) {
+            this.elements.diffStatus.textContent = `Could not read the base schema: ${error}`;
+            return;
+        }
+        this._diffBase = tables;
+        this.updateSchemaDiff();
+    }
+
+    /**
+     * Re-diff the current model against the loaded base and rebuild the change
+     * list, migration SQL and diagram highlights. No-op when no base is loaded.
+     */
+    updateSchemaDiff() {
+        if (!this._diffBase || !this.yamlData) return;
+        const diff = diffSchemas(this._diffBase, this.yamlData);
+        const dialect = this.getSQLDialect();
+        diagramRenderer.setDiffHighlights(diffMarks(diff));
+        this.elements.diffDialect.textContent = dialect;
+        this.elements.diffSqlOutput.value = generateMigrationSQL(
+            diff,
+            this.yamlData.tables,
+            dialect,
+            exportManager
+        );
+
+        const list = this.elements.diffList;
+        list.textContent = '';
+        if (!hasChanges(diff)) {
+            this.elements.diffStatus.textContent = 'No differences found.';
+            return;
+        }
+        const count =
+            diff.addedTables.length + diff.removedTables.length + diff.changedTables.length;
+        this.elements.diffStatus.textContent = `${count} table${count === 1 ? '' : 's'} differ:`;
+
+        const section = (title, kind, entries) => {
+            if (entries.length === 0) return;
+            const heading = document.createElement('h5');
+            heading.className = 'issues-group-title';
+            heading.textContent = `${title} (${entries.length})`;
+            const ul = document.createElement('ul');
+            ul.className = 'issues-group';
+            entries.forEach(({ table, details }) => {
+                const li = document.createElement('li');
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `issues-item diff-${kind}`;
+                // Removed tables are not on the diagram, so there is nothing to jump to
+                if (kind === 'removed') btn.disabled = true;
+                else btn.dataset.table = table;
+                btn.textContent = table;
+                if (details.length) {
+                    const small = document.createElement('span');
+                    small.className = 'diff-details';
+                    small.textContent = details.join('; ');
+                    btn.appendChild(small);
+                }
+                li.appendChild(btn);
+                ul.appendChild(li);
+            });
+            list.append(heading, ul);
+        };
+
+        section(
+            'Added tables',
+            'added',
+            diff.addedTables.map(table => ({ table, details: [] }))
+        );
+        section(
+            'Changed tables',
+            'changed',
+            diff.changedTables.map(t => ({
+                table: t.name,
+                details: [
+                    ...t.addedColumns.map(c => `+ ${c}`),
+                    ...t.removedColumns.map(c => `− ${c} (removed)`),
+                    ...t.changedColumns.map(
+                        c => `${c.name}: ${c.changes.map(describeChange).join(', ')}`
+                    ),
+                    ...(t.description ? ['description changed'] : []),
+                ],
+            }))
+        );
+        section(
+            'Removed tables',
+            'removed',
+            diff.removedTables.map(table => ({ table, details: [] }))
+        );
+    }
+
+    /**
+     * Forget the base schema and remove the diff highlights and results.
+     */
+    clearSchemaDiff() {
+        this._diffBase = null;
+        diagramRenderer.setDiffHighlights(null);
+        this.elements.diffStatus.textContent = '';
+        this.elements.diffList.textContent = '';
+        this.elements.diffSqlOutput.value = '';
     }
 
     // ──────────────────────────────────────────────

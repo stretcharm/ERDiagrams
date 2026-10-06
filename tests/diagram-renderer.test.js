@@ -920,6 +920,42 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('schema diff highlights (#144)', () => {
+        const tableData = {
+            columns: [
+                { name: 'id', type: 'INTEGER' },
+                { name: 'email', type: 'TEXT' },
+            ],
+        };
+        const marks = {
+            tables: { users: 'changed', audit: 'added' },
+            columns: { users: { email: 'changed' } },
+        };
+
+        beforeEach(() => {
+            renderer.canvas = document.createElement('div');
+        });
+
+        test('marks tables rendered after the highlights are set', () => {
+            renderer.setDiffHighlights(marks);
+            const users = renderer.renderTable('users', tableData, { x: 0, y: 0 });
+            const audit = renderer.renderTable('audit', tableData, { x: 0, y: 0 });
+            expect(users.classList.contains('diff-changed')).toBe(true);
+            expect(audit.classList.contains('diff-added')).toBe(true);
+            const fields = [...users.querySelectorAll('.field')];
+            expect(fields.map(f => f.className)).toEqual(['field', 'field diff-changed']);
+        });
+
+        test('clearing removes the marks from mounted tables', () => {
+            const users = renderer.renderTable('users', tableData, { x: 0, y: 0 });
+            renderer.setDiffHighlights(marks);
+            expect(users.classList.contains('diff-changed')).toBe(true);
+            renderer.setDiffHighlights(null);
+            expect(users.classList.contains('diff-changed')).toBe(false);
+            expect(users.querySelector('.diff-changed')).toBeNull();
+        });
+    });
+
     describe('virtualized edges with one unmounted endpoint (#79)', () => {
         const mkEl = (left, top, name) => {
             const el = document.createElement('div');
