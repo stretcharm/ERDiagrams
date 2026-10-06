@@ -19,6 +19,7 @@ import { diagramRenderer } from './diagram-renderer.js?v=20261006-2';
 import { exportManager } from './export.js?v=20261006-2';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
 import { mermaidConverter } from './mermaid.js?v=20261006-1';
+import { dbmlConverter } from './dbml.js?v=20261006-2';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -147,6 +148,10 @@ class ERDiagramApp {
             mermaidModal: document.getElementById('mermaidModal'),
             mermaidInput: document.getElementById('mermaidInput'),
             mermaidParseErrors: document.getElementById('mermaidParseErrors'),
+            // DBML
+            dbmlModal: document.getElementById('dbmlModal'),
+            dbmlInput: document.getElementById('dbmlInput'),
+            dbmlParseErrors: document.getElementById('dbmlParseErrors'),
             // Drop overlay
             dropOverlay: document.getElementById('dropOverlay'),
             // Settings modal/button
@@ -279,6 +284,9 @@ class ERDiagramApp {
             .getElementById('exportMermaidBtn')
             .addEventListener('click', () => this.exportAsMermaid());
         document
+            .getElementById('exportDBMLBtn')
+            .addEventListener('click', () => this.exportAsDBML());
+        document
             .getElementById('copyShareLinkBtn')
             .addEventListener('click', () => this.copyShareLink());
         window.addEventListener('hashchange', () => {
@@ -323,6 +331,15 @@ class ERDiagramApp {
         document
             .getElementById('cancelMermaidBtn')
             .addEventListener('click', () => this.hideMermaidModal());
+
+        // DBML Import
+        document
+            .getElementById('importDBMLBtn')
+            .addEventListener('click', () => this.showDBMLModal());
+        document.getElementById('loadDBMLBtn').addEventListener('click', () => this.importDBML());
+        document
+            .getElementById('cancelDBMLBtn')
+            .addEventListener('click', () => this.hideDBMLModal());
 
         // SQL input dialect auto-detect
         this.elements.sqlInput.addEventListener(
@@ -501,6 +518,12 @@ class ERDiagramApp {
         this.elements.mermaidModal.addEventListener('click', e => {
             if (e.target === this.elements.mermaidModal) {
                 this.hideMermaidModal();
+            }
+        });
+
+        this.elements.dbmlModal.addEventListener('click', e => {
+            if (e.target === this.elements.dbmlModal) {
+                this.hideDBMLModal();
             }
         });
 
@@ -1065,6 +1088,81 @@ class ERDiagramApp {
         return true;
     }
 
+    /**
+     * Show DBML import modal
+     */
+    showDBMLModal() {
+        this.openModal(this.elements.dbmlModal);
+        this.elements.dbmlInput.focus();
+        this.elements.dbmlParseErrors.style.display = 'none';
+    }
+
+    /**
+     * Hide DBML import modal
+     */
+    hideDBMLModal() {
+        this.closeModal(this.elements.dbmlModal);
+    }
+
+    /**
+     * Import DBML → parse → convert to YAML → render diagram
+     * @returns {Promise<boolean>} Whether the diagram was loaded
+     */
+    async importDBML() {
+        const text = this.elements.dbmlInput.value.trim();
+        if (!text) {
+            showToast('Please enter DBML', 'warning');
+            return false;
+        }
+
+        const result = dbmlConverter.parse(text);
+
+        if (result.errors.length > 0) {
+            this.showDBMLModal();
+            this.elements.dbmlParseErrors.textContent = result.errors.join('\n');
+            this.elements.dbmlParseErrors.style.display = 'block';
+        } else {
+            this.elements.dbmlParseErrors.style.display = 'none';
+        }
+
+        const tableCount = Object.keys(result.tables).length;
+        if (tableCount === 0) {
+            showToast(
+                'No tables found. Check that the text contains "Table name { ... }".',
+                'error'
+            );
+            return false;
+        }
+
+        const data = { tables: result.tables };
+        if (Object.keys(result.groups).length > 0) data.groups = result.groups;
+        const yamlText = jsyaml.dump(data, { lineWidth: -1 });
+        this.elements.yamlInput.value = yamlText;
+        if (!(await this.loadYAMLText(yamlText))) return false;
+        if (result.errors.length === 0) {
+            this.hideDBMLModal();
+        }
+
+        if (!this.editorOpen) {
+            this.toggleEditor(true);
+        }
+
+        const relCount = Object.values(result.tables).reduce(
+            (sum, t) => sum + t.columns.filter(c => c.foreign_key).length,
+            0
+        );
+        showToast(`Imported ${tableCount} tables and ${relCount} refs from DBML`, 'success');
+        if (result.errors.length > 0) {
+            showToast(
+                `${result.errors.length} problem(s) found; the affected statements were skipped`,
+                'warning',
+                8000
+            );
+        }
+        result.warnings.forEach(w => showToast(w, 'warning', 8000));
+        return true;
+    }
+
     // ──────────────────────────────────────────────
     // YAML Editor Panel (split view)
     // ──────────────────────────────────────────────
@@ -1276,6 +1374,9 @@ class ERDiagramApp {
                 if (ext === 'mmd' || ext === 'mermaid') {
                     this.elements.mermaidInput.value = content;
                     this.importMermaid();
+                } else if (ext === 'dbml') {
+                    this.elements.dbmlInput.value = content;
+                    this.importDBML();
                 } else if (ext === 'sql') {
                     // Import as SQL
                     this.elements.sqlInput.value = content;
@@ -1294,6 +1395,9 @@ class ERDiagramApp {
                     if (/^\s*erDiagram\b/m.test(trimmed)) {
                         this.elements.mermaidInput.value = content;
                         this.importMermaid();
+                    } else if (/^\s*Table\s+\S+(\s+as\s+\w+)?\s*(\[.*\])?\s*\{/im.test(trimmed)) {
+                        this.elements.dbmlInput.value = content;
+                        this.importDBML();
                     } else if (
                         /^\s*CREATE\s+TABLE/im.test(trimmed) ||
                         /^\s*ALTER\s+TABLE/im.test(trimmed)
@@ -2700,6 +2804,20 @@ class ERDiagramApp {
         const { text, warnings } = mermaidConverter.toMermaid(this.yamlData);
         downloadFile(text, 'schema.mmd', 'text/plain');
         showToast('Mermaid exported', 'success');
+        warnings.forEach(w => showToast(w, 'warning', 8000));
+    }
+
+    /**
+     * Export as DBML, warning about anything DBML can't represent
+     */
+    exportAsDBML() {
+        if (!this.yamlData) {
+            showToast('No diagram to export', 'warning');
+            return;
+        }
+        const { text, warnings } = dbmlConverter.toDbml(this.yamlData);
+        downloadFile(text, 'schema.dbml', 'text/plain');
+        showToast('DBML exported', 'success');
         warnings.forEach(w => showToast(w, 'warning', 8000));
     }
 

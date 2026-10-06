@@ -1,0 +1,365 @@
+// Tests for DBML converter
+
+import fs from 'fs';
+import path from 'path';
+import { DbmlConverter } from '../js/dbml.js';
+import { validateYAML } from '../js/utils.js';
+
+const jsyaml = require('js-yaml');
+
+describe('DbmlConverter', () => {
+    let converter;
+
+    beforeEach(() => {
+        converter = new DbmlConverter();
+    });
+
+    const col = (result, table, name) => result.tables[table].columns.find(c => c.name === name);
+
+    describe('parse', () => {
+        test('parses tables, types and column settings', () => {
+            const r = converter.parse(`
+                Table users {
+                    id integer [pk, increment]
+                    email varchar(255) [unique, not null, note: 'Login email']
+                    balance decimal(10, 4) [default: 0]
+                    status varchar [default: 'active']
+                    created timestamp [default: \`now()\`]
+                    Note: 'App users'
+                }`);
+            expect(r.errors).toEqual([]);
+            expect(r.tables.users.description).toBe('App users');
+            expect(col(r, 'users', 'id')).toEqual({
+                name: 'id',
+                type: 'integer',
+                primary_key: true,
+                auto_increment: true,
+            });
+            expect(col(r, 'users', 'email')).toEqual({
+                name: 'email',
+                type: 'varchar(255)',
+                unique: true,
+                not_null: true,
+                description: 'Login email',
+            });
+            expect(col(r, 'users', 'balance').type).toBe('decimal(10, 4)');
+            expect(col(r, 'users', 'balance').default).toBe('0');
+            expect(col(r, 'users', 'status').default).toBe('active');
+            expect(col(r, 'users', 'created').default).toBe('now()');
+        });
+
+        test('accepts "primary key" and "null" settings', () => {
+            const r = converter.parse('Table t { a int [primary key]\n b int [not null, null] }');
+            expect(col(r, 't', 'a').primary_key).toBe(true);
+            expect(col(r, 't', 'b').not_null).toBeUndefined();
+        });
+
+        test('handles quoted names, schema-qualified names and aliases', () => {
+            const r = converter.parse(`
+                Table "order items" { "item id" int [pk] }
+                Table public.orders as O { id int [pk] }
+                Ref: public.orders.id > "order items"."item id"
+                Ref: O.id - "order items"."item id"`);
+            expect(r.errors).toEqual([]);
+            expect(Object.keys(r.tables)).toEqual(['order items', 'orders']);
+            expect(col(r, 'orders', 'id').foreign_key).toEqual({
+                table: 'order items',
+                column: 'item id',
+                cardinality: 'one-to-one',
+            });
+        });
+
+        test('keeps quoted types and schema-qualified types', () => {
+            const r = converter.parse('Table t { a "double precision"\n b public.my_enum }');
+            expect(col(r, 't', 'a').type).toBe('double precision');
+            expect(col(r, 't', 'b').type).toBe('public.my_enum');
+        });
+
+        test('ignores comments, enums, projects, indexes and standalone notes', () => {
+            const r = converter.parse(`
+                // line comment
+                /* block
+                   comment */
+                Project p { database_type: 'PostgreSQL' }
+                Enum status { active  // inline
+                    "in active" }
+                Note intro { 'hello // not a comment' }
+                Table t {
+                    id int [pk] // trailing
+                    s status
+                    indexes { (id, s) [unique] }
+                }`);
+            expect(r.errors).toEqual([]);
+            expect(r.tables.t.columns.map(c => c.name)).toEqual(['id', 's']);
+            expect(col(r, 't', 's').type).toBe('status');
+        });
+
+        test('does not treat // inside strings as a comment', () => {
+            const r = converter.parse("Table t { a int [note: 'see http://x.y'] }");
+            expect(col(r, 't', 'a').description).toBe('see http://x.y');
+        });
+
+        test('parses all inline ref operators', () => {
+            const r = converter.parse(`
+                Table a { id int [pk] }
+                Table b {
+                    c1 int [ref: > a.id]
+                    c2 int [ref: < a.id]
+                    c3 int [ref: - a.id]
+                    c4 int [ref: <> a.id]
+                }`);
+            expect(r.errors).toEqual([]);
+            const cards = ['c1', 'c3', 'c4'].map(n => col(r, 'b', n).foreign_key.cardinality);
+            expect(cards).toEqual(['many-to-one', 'one-to-one', 'many-to-many']);
+            expect(col(r, 'b', 'c2').foreign_key).toBeUndefined();
+            expect(col(r, 'a', 'id').foreign_key).toEqual({
+                table: 'b',
+                column: 'c2',
+                cardinality: 'many-to-one',
+            });
+            expect(col(r, 'b', 'c1').foreign_key).toMatchObject({ table: 'a', column: 'id' });
+        });
+
+        test('parses standalone Ref forms with referential actions', () => {
+            const r = converter.parse(`
+                Table a { id int [pk] }
+                Table b { a_id int }
+                Table c { a_id int }
+                Ref fk_b: b.a_id > a.id [delete: cascade, update: set null]
+                Ref {
+                    c.a_id > a.id
+                }`);
+            expect(r.errors).toEqual([]);
+            expect(col(r, 'b', 'a_id').foreign_key).toEqual({
+                table: 'a',
+                column: 'id',
+                cardinality: 'many-to-one',
+                on_delete: 'CASCADE',
+                on_update: 'SET NULL',
+            });
+            expect(col(r, 'c', 'a_id').foreign_key.table).toBe('a');
+        });
+
+        test('supports composite refs in table.(a, b) form', () => {
+            const r = converter.parse(`
+                Table a { x int\n y int }
+                Table b { x int\n y int }
+                Table c { x int\n y int }
+                Ref: b.(x, y) > public.a.(x, y)
+                Ref { c.(x, y) > a.(x, y) }`);
+            expect(r.errors).toEqual([]);
+            expect(r.warnings).toEqual([]);
+            expect(col(r, 'b', 'x').foreign_key).toMatchObject({ table: 'a', column: 'x' });
+            expect(col(r, 'b', 'y').foreign_key).toMatchObject({ table: 'a', column: 'y' });
+            expect(col(r, 'c', 'y').foreign_key.table).toBe('a');
+        });
+
+        test('puts the FK on the many side for <', () => {
+            const r = converter.parse(`
+                Table users { id int [pk] }
+                Table posts { user_id int }
+                Table tags { id int [pk]\n post_id int [ref: < posts.user_id] }
+                Ref: users.id < posts.user_id`);
+            expect(r.errors).toEqual([]);
+            expect(col(r, 'users', 'id').foreign_key).toBeUndefined();
+            expect(col(r, 'posts', 'user_id').foreign_key).toEqual({
+                table: 'users',
+                column: 'id',
+                cardinality: 'many-to-one',
+            });
+        });
+
+        test('parses TableGroups with colour and note', () => {
+            const r = converter.parse(`
+                Table a { id int }
+                Table b { id int }
+                TableGroup core [color: #4a9eff] {
+                    a
+                    public.b
+                    Note: 'Core Tables'
+                }
+                TableGroup plain { a }`);
+            expect(r.errors).toEqual([]);
+            expect(r.groups.core).toEqual({
+                name: 'Core Tables',
+                tables: ['a', 'b'],
+                color: '#4a9eff',
+            });
+            expect(r.groups.plain).toEqual({ name: 'plain', tables: ['a'] });
+        });
+
+        test('warns about refs and group members that cannot be resolved', () => {
+            const r = converter.parse(`
+                Table a { id int }
+                Ref: a.id > ghost.id
+                Ref: a.nope > a.id
+                TableGroup g { a\n ghost }`);
+            expect(r.errors).toEqual([]);
+            expect(r.warnings.join('\n')).toMatch(/unknown table "ghost"/);
+            expect(r.warnings.join('\n')).toMatch(/unknown column "nope"/);
+            expect(r.groups.g.tables).toEqual(['a']);
+        });
+
+        test('adds a placeholder column to empty tables', () => {
+            const r = converter.parse('Table empty {}');
+            expect(r.tables.empty.columns).toHaveLength(1);
+            expect(r.warnings[0]).toMatch(/placeholder/);
+        });
+
+        test('reports unrecognised statements with a line number', () => {
+            const r = converter.parse('Table a { id int }\nbogus thing\nTable b { id int }');
+            expect(r.errors).toHaveLength(1);
+            expect(r.errors[0]).toMatch(/^Line 2: unrecognised statement "bogus"/);
+            expect(Object.keys(r.tables)).toEqual(['a', 'b']);
+        });
+
+        test('reports a bad column and keeps parsing the rest of the table', () => {
+            const r = converter.parse('Table a {\n id int\n [oops]\n name text\n}');
+            expect(r.errors).toHaveLength(1);
+            expect(r.errors[0]).toMatch(/^Line 3:/);
+            expect(r.tables.a.columns.map(c => c.name)).toEqual(['id', 'name']);
+        });
+
+        test('reports unclosed tables, strings, comments and bad refs', () => {
+            expect(converter.parse('Table a { id int').errors[0]).toMatch(/closing "}"/);
+            expect(converter.parse("Table a { id int [note: 'x] }").errors[0]).toMatch(
+                /unterminated string/
+            );
+            expect(converter.parse('/* never closed').errors[0]).toMatch(/unterminated/);
+            const bad = converter.parse('Table a { id int }\nRef: a.id ?? a.id');
+            expect(bad.errors[0]).toMatch(/relationship operator/);
+            expect(converter.parse('Table a { id int [ref: a.id] }').errors[0]).toMatch(
+                /invalid inline ref/
+            );
+            expect(converter.parse('Table a { id int }\nRef: a > a.id').errors[0]).toMatch(
+                /table\.column/
+            );
+        });
+    });
+
+    describe('toDbml', () => {
+        const sample = {
+            groups: { core: { name: 'Core', tables: ['users'], color: '#4a9eff' } },
+            tables: {
+                users: {
+                    description: "App's users",
+                    columns: [
+                        { name: 'id', type: 'INTEGER', primary_key: true, auto_increment: true },
+                        {
+                            name: 'email',
+                            type: 'VARCHAR(255)',
+                            unique: true,
+                            not_null: true,
+                            default: 'a@b.c',
+                            description: 'Login',
+                        },
+                    ],
+                },
+                'order items': {
+                    columns: [
+                        { name: 'id', type: 'DOUBLE PRECISION', primary_key: true },
+                        {
+                            name: 'user_id',
+                            type: 'INTEGER',
+                            foreign_key: {
+                                table: 'users',
+                                column: 'id',
+                                cardinality: 'one-to-many',
+                                on_delete: 'CASCADE',
+                            },
+                        },
+                    ],
+                },
+            },
+        };
+
+        test('emits tables, settings, refs, notes and groups', () => {
+            const { text, warnings } = converter.toDbml(sample);
+            expect(warnings).toEqual([
+                'DBML refs keep the FK on the many side, so one-to-many was written as many-to-one: order items.user_id',
+            ]);
+            expect(text).toContain('Table users {');
+            expect(text).toContain('id INTEGER [pk, increment]');
+            expect(text).toContain("email VARCHAR(255) [unique, not null, default: 'a@b.c'");
+            expect(text).toContain("note: 'Login']");
+            expect(text).toContain("Note: 'App\\'s users'");
+            expect(text).toContain('Table "order items" {');
+            expect(text).toContain('id "DOUBLE PRECISION" [pk]');
+            expect(text).toContain('Ref: "order items".user_id > users.id [delete: cascade]');
+            expect(text).toContain('TableGroup core [color: #4a9eff] {');
+            expect(text).toContain("Note: 'Core'");
+        });
+
+        test('warns about settings and view overrides', () => {
+            const { warnings } = converter.toDbml({
+                settings: { detail_mode: 'simple' },
+                tables: { t: { view: 'simple', columns: [{ name: 'a', type: 'int' }] } },
+            });
+            expect(warnings[0]).toMatch(/settings, per-table view overrides/);
+        });
+
+        test('quotes defaults appropriately', () => {
+            expect(converter.defaultValue('42')).toBe('42');
+            expect(converter.defaultValue('now()')).toBe('`now()`');
+            expect(converter.defaultValue('x y')).toBe("'x y'");
+        });
+    });
+
+    describe('round trip', () => {
+        test('toDbml → parse restores the schema', () => {
+            const data = {
+                groups: { g: { name: 'G', tables: ['a'], color: '#ff0000' } },
+                tables: {
+                    a: {
+                        description: 'Table A',
+                        columns: [
+                            { name: 'id', type: 'INTEGER', primary_key: true },
+                            { name: 'n', type: 'TEXT', not_null: true, default: 'x\ny' },
+                        ],
+                    },
+                    b: {
+                        columns: [
+                            {
+                                name: 'a_id',
+                                type: 'INTEGER',
+                                foreign_key: {
+                                    table: 'a',
+                                    column: 'id',
+                                    cardinality: 'many-to-many',
+                                },
+                            },
+                        ],
+                    },
+                },
+            };
+            const r = converter.parse(converter.toDbml(data).text);
+            expect(r.errors).toEqual([]);
+            expect({ groups: r.groups, tables: r.tables }).toEqual(data);
+        });
+
+        test('sample_er.yml keeps tables, columns, FKs and groups', () => {
+            const yaml = fs.readFileSync(path.join(process.cwd(), 'sample_er.yml'), 'utf8');
+            const original = jsyaml.load(yaml);
+            const { text } = converter.toDbml(original);
+            const r = converter.parse(text);
+
+            expect(r.errors).toEqual([]);
+            expect(r.warnings).toEqual([]);
+            expect(validateYAML({ tables: r.tables, groups: r.groups }).valid).toBe(true);
+            expect(r.groups).toEqual(original.groups);
+            expect(Object.keys(r.tables)).toEqual(Object.keys(original.tables));
+            for (const [name, table] of Object.entries(original.tables)) {
+                expect(r.tables[name].description).toBe(table.description);
+                expect(r.tables[name].columns.map(c => [c.name, c.type])).toEqual(
+                    table.columns.map(c => [c.name, c.type])
+                );
+                table.columns.forEach((c, i) => {
+                    const got = r.tables[name].columns[i];
+                    expect(got.foreign_key).toEqual(c.foreign_key);
+                    expect(!!got.primary_key).toBe(!!c.primary_key);
+                    expect(got.description).toBe(c.description);
+                });
+            }
+        });
+    });
+});

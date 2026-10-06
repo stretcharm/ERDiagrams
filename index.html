@@ -127,6 +127,14 @@
                                 🧜 Import Mermaid
                             </button>
                             <button
+                                id="importDBMLBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Import DBML"
+                            >
+                                🧱 Import DBML
+                            </button>
+                            <button
                                 id="sampleBtn"
                                 class="btn btn-secondary actions-menu-btn"
                                 data-menu-action="true"
@@ -213,6 +221,14 @@
                                 aria-label="Export as Mermaid erDiagram"
                             >
                                 🧜 Mermaid
+                            </button>
+                            <button
+                                id="exportDBMLBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Export as DBML"
+                            >
+                                🧱 DBML
                             </button>
                             <button
                                 id="copyShareLinkBtn"
@@ -585,6 +601,45 @@ CREATE TABLE posts (
             </div>
         </div>
 
+        <!-- DBML Import Modal -->
+        <div
+            id="dbmlModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="dbmlModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content modal-content-wide">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="dbmlModalTitle">🧱 Import DBML</h3>
+                <p>
+                    Paste DBML (dbdiagram.io) below. Tables, columns, refs, TableGroups and Notes
+                    are imported; enums, indexes and project settings are ignored.
+                </p>
+                <textarea
+                    id="dbmlInput"
+                    class="yaml-input sql-input"
+                    placeholder="Table users {
+    id integer [pk, increment]
+    name varchar(100) [not null]
+}
+
+Table posts {
+    id integer [pk]
+    user_id integer [ref: > users.id]
+}"
+                    aria-label="DBML input"
+                ></textarea>
+                <div id="dbmlParseErrors" class="parse-errors" style="display: none"></div>
+                <div
+                    style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end"
+                >
+                    <button id="cancelDBMLBtn" class="btn btn-secondary">Cancel</button>
+                    <button id="loadDBMLBtn" class="btn">Import & Generate Diagram</button>
+                </div>
+            </div>
+        </div>
+
         <!-- Settings Modal -->
         <div
             id="settingsModal"
@@ -655,7 +710,7 @@ CREATE TABLE posts (
         <div id="dropOverlay" class="drop-overlay" style="display: none">
             <div class="drop-overlay-content">
                 <div class="drop-icon">📂</div>
-                <div class="drop-text">Drop .sql, .yml or .mmd file here</div>
+                <div class="drop-text">Drop .sql, .yml, .mmd or .dbml file here</div>
             </div>
         </div>
 
@@ -957,7 +1012,8 @@ tables:     # required — table definitions</code></pre>
         <script type="module" src="js/export.js?v=20261006-2"></script>
         <script type="module" src="js/sql-parser.js?v=20261002-4"></script>
         <script type="module" src="js/mermaid.js?v=20261006-1"></script>
-        <script type="module" src="js/app.js?v=20261006-2"></script>
+        <script type="module" src="js/dbml.js?v=20261006-2"></script>
+        <script type="module" src="js/app.js?v=20261006-3"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>
