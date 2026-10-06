@@ -14,9 +14,9 @@ import {
     downloadFile,
 } from './utils.js?v=20261002-4';
 import { stateManager } from './state.js?v=20261002-4';
-import { layoutEngine } from './layout-engine.js?v=20261002-4';
-import { diagramRenderer } from './diagram-renderer.js?v=20261002-4';
-import { exportManager } from './export.js?v=20261002-4';
+import { layoutEngine } from './layout-engine.js?v=20261006-2';
+import { diagramRenderer } from './diagram-renderer.js?v=20261006-2';
+import { exportManager } from './export.js?v=20261006-2';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
 import { mermaidConverter } from './mermaid.js?v=20261006-1';
 
@@ -62,6 +62,7 @@ class ERDiagramApp {
 
         // Focus/solo mode state
         this._focusedGroup = null;
+        this._focusedTable = null;
         this._preFocusPositions = null;
 
         // Minimap state
@@ -158,6 +159,7 @@ class ERDiagramApp {
             tableSearchInput: document.getElementById('tableSearchInput'),
             searchResultCount: document.getElementById('searchResultCount'),
             searchNeighboursBtn: document.getElementById('searchNeighboursBtn'),
+            searchFocusBtn: document.getElementById('searchFocusBtn'),
             clearSearchBtn: document.getElementById('clearSearchBtn'),
             minimapCanvas: document.getElementById('minimapCanvas'),
             minimapContainer: document.getElementById('minimapContainer'),
@@ -192,7 +194,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261002-4', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261006-2', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
@@ -397,6 +399,11 @@ class ERDiagramApp {
             if (groupKey) this.enterFocusMode(groupKey);
         });
 
+        // Table focus button (emitted by renderer)
+        this.elements.canvas.addEventListener('er:table-focus', event => {
+            this.enterTableFocusMode(event.detail.tableName);
+        });
+
         // Focus mode exit button (delegated from document)
         document.addEventListener('click', e => {
             if (e.target.id === 'focusModeExitBtn') this.exitFocusMode();
@@ -551,6 +558,13 @@ class ERDiagramApp {
             this.elements.searchNeighboursBtn.addEventListener('click', () =>
                 this.toggleNeighbourFilter()
             );
+        }
+
+        if (this.elements.searchFocusBtn) {
+            this.elements.searchFocusBtn.addEventListener('click', () => {
+                const tableName = this._searchMatches[this._searchMatchIndex];
+                if (tableName) this.enterTableFocusMode(tableName);
+            });
         }
     }
 
@@ -2454,21 +2468,10 @@ class ERDiagramApp {
         if (!this.yamlData?.groups?.[groupKey]) return;
         if (this._focusedGroup === groupKey) return;
 
-        // Only capture the restore point when entering from the full diagram;
-        // switching groups keeps the original one
-        if (!this._focusedGroup) {
-            // Save zoom/pan so we can restore on exit
-            const zoom = stateManager.get('zoom');
-            const pan = stateManager.get('pan') || { x: 0, y: 0 };
-            stateManager.setState({ preFocusTransform: { zoom, pan } }, undefined, false);
-
-            // Stash the full pre-focus layout so exitFocusMode can restore manual
-            // arrangements instead of recalculating from scratch
-            this._preFocusPositions = stateManager.get('tablePositions');
-            stateManager.setState({ preFocusPositions: this._preFocusPositions }, undefined, false);
-        }
+        this._saveFocusRestorePoint();
         stateManager.setState({ focusedGroup: groupKey }, undefined, false);
         this._focusedGroup = groupKey;
+        this._focusedTable = null;
 
         // Layout only the focused group's tables
         const groupData = this.yamlData.groups[groupKey];
@@ -2482,6 +2485,63 @@ class ERDiagramApp {
         layoutEngine.setRenderSettings(activeSettings);
 
         const positions = layoutEngine.calculatePositions(groupTableKeys, focusedTablesData, null);
+        this._renderFocusLayout(positions, { focusedGroup: groupKey }, groupData.name || groupKey);
+    }
+
+    /**
+     * Show only a table and the tables one FK hop away, the table in the centre
+     * and its neighbours on a ring around it. Shares the restore path with group focus.
+     * @param {string} tableName - Table to centre on
+     */
+    enterTableFocusMode(tableName) {
+        if (!this.yamlData?.tables?.[tableName]) return;
+        if (this._focusedTable === tableName) return;
+
+        this._saveFocusRestorePoint();
+        stateManager.setState({ focusedGroup: null }, undefined, false);
+        this._focusedGroup = null;
+        this._focusedTable = tableName;
+
+        const activeSettings = stateManager.get('settings');
+        layoutEngine.setRenderSettings(activeSettings);
+
+        const neighbours = layoutEngine.collectNeighbours(tableName, this.yamlData.tables);
+        const positions = layoutEngine.calculateRadialLayout(
+            tableName,
+            neighbours,
+            this.yamlData.tables
+        );
+        this._renderFocusLayout(
+            positions,
+            { focusedTables: [tableName, ...neighbours] },
+            tableName
+        );
+    }
+
+    /**
+     * Capture the zoom/pan and full layout to restore on exit. Only done when
+     * entering from the full diagram; switching focus keeps the original restore point.
+     */
+    _saveFocusRestorePoint() {
+        if (this._focusedGroup || this._focusedTable) return;
+        // Save zoom/pan so we can restore on exit
+        const zoom = stateManager.get('zoom');
+        const pan = stateManager.get('pan') || { x: 0, y: 0 };
+        stateManager.setState({ preFocusTransform: { zoom, pan } }, undefined, false);
+
+        // Stash the full pre-focus layout so exitFocusMode can restore manual
+        // arrangements instead of recalculating from scratch
+        this._preFocusPositions = stateManager.get('tablePositions');
+        stateManager.setState({ preFocusPositions: this._preFocusPositions }, undefined, false);
+    }
+
+    /**
+     * Render a focus-mode layout, show the banner and fit it to the screen.
+     * @param {Object} positions - Positions of the focused tables
+     * @param {Object} focusSettings - Renderer focus option (focusedGroup or focusedTables)
+     * @param {string} label - Name shown in the banner
+     */
+    _renderFocusLayout(positions, focusSettings, label) {
         // Keep the full map in state so autosave doesn't persist only the focused subset
         stateManager.setState(
             { tablePositions: { ...this._preFocusPositions, ...positions } },
@@ -2490,12 +2550,12 @@ class ERDiagramApp {
         );
 
         diagramRenderer.render(this.yamlData, positions, {
-            ...activeSettings,
-            focusedGroup: groupKey,
+            ...stateManager.get('settings'),
+            ...focusSettings,
         });
         this.makeDraggable();
 
-        this.showFocusBanner(groupData.name || groupKey);
+        this.showFocusBanner(label);
         setTimeout(() => this.fitToScreen(false, 0.25), 150);
     }
 
@@ -2508,6 +2568,7 @@ class ERDiagramApp {
             false
         );
         this._focusedGroup = null;
+        this._focusedTable = null;
         this.hideFocusBanner();
 
         if (!this.yamlData) return;
@@ -2543,7 +2604,7 @@ class ERDiagramApp {
      * @returns {boolean} Whether focus mode was active
      */
     _dropFocusMode(restorePositions = true) {
-        if (!this._focusedGroup) return false;
+        if (!this._focusedGroup && !this._focusedTable) return false;
         const preFocus = stateManager.get('preFocusTransform');
         if (restorePositions && this._preFocusPositions) {
             stateManager.setState({ tablePositions: this._preFocusPositions }, undefined, false);
@@ -2554,6 +2615,7 @@ class ERDiagramApp {
             false
         );
         this._focusedGroup = null;
+        this._focusedTable = null;
         this._preFocusPositions = null;
         this.hideFocusBanner();
         if (preFocus) afterLayout(() => this.setViewTransform(preFocus.zoom, preFocus.pan));
@@ -2689,6 +2751,7 @@ class ERDiagramApp {
             count === 0 ? 'No results' : `${count} result${count === 1 ? '' : 's'}`;
         this.elements.clearSearchBtn.style.display = 'inline-flex';
         this.elements.searchNeighboursBtn.style.display = count > 0 ? 'inline-flex' : 'none';
+        this.elements.searchFocusBtn.style.display = count > 0 ? 'inline-flex' : 'none';
 
         if (count > 0) {
             this.focusSearchMatch(0);
@@ -2776,6 +2839,7 @@ class ERDiagramApp {
         this.elements.clearSearchBtn.style.display = 'none';
         this.elements.searchNeighboursBtn.style.display = 'none';
         this.elements.searchNeighboursBtn.classList.remove('active');
+        this.elements.searchFocusBtn.style.display = 'none';
 
         this._searchMatches = [];
         this._searchMatchIndex = 0;

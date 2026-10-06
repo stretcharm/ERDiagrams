@@ -1144,4 +1144,94 @@ describe('LayoutEngine', () => {
             expect(inside).toBe(false);
         });
     });
+
+    describe('table focus', () => {
+        const fk = table => ({ name: `${table}_id`, foreign_key: { table, column: 'id' } });
+        const tables = {
+            users: { columns: [{ name: 'id' }] },
+            orders: { columns: [{ name: 'id' }, fk('users'), fk('orders')] },
+            order_items: { columns: [{ name: 'id' }, fk('orders'), fk('products')] },
+            products: { columns: [{ name: 'id' }] },
+            invoices: { columns: [{ name: 'id' }, fk('orders')] },
+            audit: { columns: [{ name: 'id' }] },
+        };
+
+        test('collectNeighbours returns FK parents and children only', () => {
+            expect(engine.collectNeighbours('orders', tables)).toEqual([
+                'users',
+                'order_items',
+                'invoices',
+            ]);
+        });
+
+        test('collectNeighbours ignores self-references and unknown targets', () => {
+            const data = {
+                emp: { columns: [fk('emp'), fk('missing')] },
+                dept: { columns: [] },
+            };
+            expect(engine.collectNeighbours('emp', data)).toEqual([]);
+            expect(engine.collectNeighbours('audit', tables)).toEqual([]);
+        });
+
+        test('calculateRadialLayout centres the table with neighbours on a ring', () => {
+            const neighbours = engine.collectNeighbours('orders', tables);
+            const positions = engine.calculateRadialLayout('orders', neighbours, tables);
+            const centreOf = name => {
+                const dim = engine.getTableDimensions(name, tables[name]);
+                return {
+                    x: positions[name].x + dim.width / 2,
+                    y: positions[name].y + dim.height / 2,
+                };
+            };
+
+            expect(Object.keys(positions).sort()).toEqual([...neighbours, 'orders'].sort());
+            const centre = centreOf('orders');
+            const distances = neighbours.map(n => {
+                const c = centreOf(n);
+                return Math.hypot(c.x - centre.x, c.y - centre.y);
+            });
+            distances.forEach(d => expect(d).toBeCloseTo(distances[0], 5));
+
+            // No table overlaps any other
+            const rects = Object.keys(positions).map(name => ({
+                ...positions[name],
+                ...engine.getTableDimensions(name, tables[name]),
+            }));
+            rects.forEach((a, i) =>
+                rects.slice(i + 1).forEach(b => {
+                    const overlap =
+                        a.x < b.x + b.width &&
+                        a.x + a.width > b.x &&
+                        a.y < b.y + b.height &&
+                        a.y + a.height > b.y;
+                    expect(overlap).toBe(false);
+                })
+            );
+        });
+
+        test('calculateRadialLayout places a lone table without neighbours', () => {
+            const positions = engine.calculateRadialLayout('audit', [], tables);
+            expect(Object.keys(positions)).toEqual(['audit']);
+            expect(Number.isFinite(positions.audit.x)).toBe(true);
+            expect(Number.isFinite(positions.audit.y)).toBe(true);
+        });
+
+        test('calculateRadialLayout keeps a single neighbour clear of the centre', () => {
+            const positions = engine.calculateRadialLayout('invoices', ['orders'], tables);
+            const a = {
+                ...positions.invoices,
+                ...engine.getTableDimensions('invoices', tables.invoices),
+            };
+            const b = {
+                ...positions.orders,
+                ...engine.getTableDimensions('orders', tables.orders),
+            };
+            const overlap =
+                a.x < b.x + b.width &&
+                a.x + a.width > b.x &&
+                a.y < b.y + b.height &&
+                a.y + a.height > b.y;
+            expect(overlap).toBe(false);
+        });
+    });
 });
