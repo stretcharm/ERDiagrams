@@ -33,6 +33,7 @@ export class DbmlConverter {
         const tables = data.tables || {};
 
         if (data.settings) lost.add('settings');
+        if (data.views) lost.add('views');
 
         for (const [tableName, table] of Object.entries(tables)) {
             if (table.view) lost.add('per-table view overrides');

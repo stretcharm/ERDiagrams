@@ -35,6 +35,7 @@ export class MermaidConverter {
 
         if (data.groups && Object.keys(data.groups).length > 0) lost.add('groups');
         if (data.settings) lost.add('settings');
+        if (data.views) lost.add('views');
 
         for (const [tableName, table] of Object.entries(data.tables || {})) {
             const entity = this.entityName(tableName);

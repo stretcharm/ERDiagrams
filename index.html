@@ -85,6 +85,26 @@
                     </button>
                 </div>
                 <div class="control-group">
+                    <select id="viewSelect" aria-label="Saved views" title="Show a saved view">
+                        <option value="">All tables</option>
+                    </select>
+                    <button
+                        id="saveViewBtn"
+                        class="btn btn-small btn-secondary"
+                        title="Save the focused tables (or the search matches) as a view in the YAML"
+                    >
+                        Save view
+                    </button>
+                    <button
+                        id="deleteViewBtn"
+                        class="btn btn-small btn-secondary"
+                        title="Delete the selected view from the YAML"
+                        disabled
+                    >
+                        Delete view
+                    </button>
+                </div>
+                <div class="control-group">
                     <button id="settingsBtn" class="btn btn-secondary" aria-label="Open settings">
                         ⚙️ Settings
                     </button>
@@ -1217,19 +1237,19 @@ tables:     # required — table definitions</code></pre>
 
         <!-- JavaScript Modules -->
         <script type="module" src="js/config.js?v=20261006-4"></script>
-        <script type="module" src="js/utils.js?v=20261006-8"></script>
-        <script type="module" src="js/state.js?v=20261006-8"></script>
-        <script type="module" src="js/layout-engine.js?v=20261006-8"></script>
-        <script type="module" src="js/diagram-renderer.js?v=20261007-2"></script>
-        <script type="module" src="js/export.js?v=20261007-2"></script>
+        <script type="module" src="js/utils.js?v=20261007-1"></script>
+        <script type="module" src="js/state.js?v=20261007-1"></script>
+        <script type="module" src="js/layout-engine.js?v=20261007-1"></script>
+        <script type="module" src="js/diagram-renderer.js?v=20261007-3"></script>
+        <script type="module" src="js/export.js?v=20261007-3"></script>
         <script type="module" src="js/sql-parser.js?v=20261002-4"></script>
-        <script type="module" src="js/mermaid.js?v=20261006-1"></script>
-        <script type="module" src="js/dbml.js?v=20261006-2"></script>
-        <script type="module" src="js/plantuml.js?v=20261006-7"></script>
+        <script type="module" src="js/mermaid.js?v=20261007-1"></script>
+        <script type="module" src="js/dbml.js?v=20261007-1"></script>
+        <script type="module" src="js/plantuml.js?v=20261007-1"></script>
         <script type="module" src="js/data-dictionary.js?v=20261006-10"></script>
         <script type="module" src="js/join-path.js?v=20261006-11"></script>
         <script type="module" src="js/schema-diff.js?v=20261007-2"></script>
-        <script type="module" src="js/app.js?v=20261007-2"></script>
+        <script type="module" src="js/app.js?v=20261007-3"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>

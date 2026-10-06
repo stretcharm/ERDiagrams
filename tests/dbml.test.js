@@ -290,12 +290,13 @@ describe('DbmlConverter', () => {
             expect(text).toContain("Note: 'Core'");
         });
 
-        test('warns about settings and view overrides', () => {
+        test('warns about settings, saved views and view overrides', () => {
             const { warnings } = converter.toDbml({
                 settings: { detail_mode: 'simple' },
+                views: { v: { tables: ['t'] } },
                 tables: { t: { view: 'simple', columns: [{ name: 'a', type: 'int' }] } },
             });
-            expect(warnings[0]).toMatch(/settings, per-table view overrides/);
+            expect(warnings[0]).toMatch(/settings, views, per-table view overrides/);
         });
 
         test('quotes defaults appropriately', () => {

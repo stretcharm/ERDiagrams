@@ -61,6 +61,7 @@ export class PlantUmlConverter {
         }
 
         if (data.settings) lost.add('settings');
+        if (data.views) lost.add('views');
 
         // A table in several groups goes in the first only
         const placed = new Set();
