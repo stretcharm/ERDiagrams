@@ -19,9 +19,11 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
     - PNG images (high resolution)
     - SVG vector graphics
     - SQL DDL (PostgreSQL, MySQL, SQLite)
+    - DBML (dbdiagram.io)
     - YAML copied to the clipboard
     - Shareable links with the diagram compressed into the URL fragment
 - **SQL Import**: Paste `CREATE TABLE` / `ALTER TABLE` DDL (PostgreSQL, MySQL, SQLite or SQL Server, including `GO` batches and quoted/bracketed/schema-qualified names) to generate the YAML
+- **DBML Import**: Paste DBML to generate the YAML (tables, columns, inline and standalone refs, TableGroups, Notes); enums and indexes are ignored
 - **Search & Filter**: Find tables by name and dim the rest, or narrow to a table's FK neighbours
 - **Minimap**: Overview of the whole diagram with the current viewport; click or drag to navigate
 - **Group Focus & Collapse**: Focus on a single group, or collapse groups to a compact pill
@@ -148,6 +150,7 @@ ERDiagrams/
 │   ├── layout-worker.js    # Web Worker that runs layout off the main thread
 │   ├── diagram-renderer.js # SVG and DOM rendering
 │   ├── export.js           # Export functionality
+│   ├── dbml.js             # DBML import/export
 │   └── sql-parser.js       # SQL DDL → YAML import
 ├── tests/                  # Jest test suites
 ├── samples/                # Example schemas (adventureworks, chinook, Festive50, musicbrainz, northwind, omop, scott)
