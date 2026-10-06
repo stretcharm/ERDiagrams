@@ -447,6 +447,7 @@ export const DEFAULT_SETTINGS = {
     columnDisplayMode: 'all',
     maxVisibleColumns: 10,
     autoSave: true,
+    sqlDialect: 'postgresql',
 };
 
 // Validation schema for YAML

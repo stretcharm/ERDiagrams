@@ -1,6 +1,6 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261002-4';
+import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261006-4';
 import {
     showToast,
     validateYAML,
@@ -13,10 +13,10 @@ import {
     withAlpha,
     downloadFile,
 } from './utils.js?v=20261002-4';
-import { stateManager } from './state.js?v=20261002-4';
-import { layoutEngine } from './layout-engine.js?v=20261006-2';
-import { diagramRenderer } from './diagram-renderer.js?v=20261006-2';
-import { exportManager } from './export.js?v=20261006-2';
+import { stateManager } from './state.js?v=20261006-4';
+import { layoutEngine } from './layout-engine.js?v=20261006-4';
+import { diagramRenderer } from './diagram-renderer.js?v=20261006-4';
+import { exportManager } from './export.js?v=20261006-4';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
 import { mermaidConverter } from './mermaid.js?v=20261006-1';
 import { dbmlConverter } from './dbml.js?v=20261006-2';
@@ -131,6 +131,8 @@ class ERDiagramApp {
             yamlModal: document.getElementById('yamlModal'),
             sampleModal: document.getElementById('sampleModal'),
             sqlModal: document.getElementById('sqlModal'),
+            sqlExportModal: document.getElementById('sqlExportModal'),
+            sqlDialectSelect: document.getElementById('sqlDialectSelect'),
             keyboardHelp: document.getElementById('keyboardHelp'),
             sampleYamlDisplay: document.getElementById('sampleYamlDisplay'),
             toastContainer: document.getElementById('toastContainer'),
@@ -199,7 +201,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261006-2', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261006-4', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
@@ -522,6 +524,18 @@ class ERDiagramApp {
             if (e.target === this.elements.sqlModal) {
                 this.hideSQLModal();
             }
+        });
+
+        this.elements.sqlExportModal.addEventListener('click', e => {
+            if (e.target === this.elements.sqlExportModal) {
+                this.closeModal(this.elements.sqlExportModal);
+            }
+        });
+        document.getElementById('cancelSQLExportBtn').addEventListener('click', () => {
+            this.closeModal(this.elements.sqlExportModal);
+        });
+        document.getElementById('confirmSQLExportBtn').addEventListener('click', () => {
+            this.confirmSQLExport();
         });
 
         this.elements.mermaidModal.addEventListener('click', e => {
@@ -2792,21 +2806,34 @@ class ERDiagramApp {
     }
 
     /**
-     * SQL dialect used by the SQL export and copy actions
+     * Last chosen SQL dialect, used by the SQL export dialog and Copy SQL
      */
     getSQLDialect() {
-        return 'postgresql';
+        const saved = stateManager.state.settings.sqlDialect;
+        const options = [...this.elements.sqlDialectSelect.options];
+        return options.some(o => o.value === saved) ? saved : 'postgresql';
     }
 
     /**
-     * Export as SQL
+     * Open the SQL export dialog, preselecting the last chosen dialect
      */
     exportAsSQL() {
         if (!this.yamlData) {
             showToast('No diagram to export', 'warning');
             return;
         }
-        exportManager.exportAsSQL(this.yamlData, this.getSQLDialect(), 'schema.sql');
+        this.elements.sqlDialectSelect.value = this.getSQLDialect();
+        this.openModal(this.elements.sqlExportModal);
+    }
+
+    /**
+     * Export SQL in the dialect chosen in the dialog and remember the choice
+     */
+    confirmSQLExport() {
+        const dialect = this.elements.sqlDialectSelect.value;
+        stateManager.setState({ settings: { sqlDialect: dialect } }, null, false);
+        this.closeModal(this.elements.sqlExportModal);
+        exportManager.exportAsSQL(this.yamlData, dialect, 'schema.sql');
     }
 
     /**

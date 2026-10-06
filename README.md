@@ -18,7 +18,7 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
 - **Export Capabilities**:
     - PNG images (high resolution)
     - SVG vector graphics
-    - SQL DDL (PostgreSQL, MySQL, SQLite)
+    - SQL DDL (PostgreSQL, MySQL, SQLite, SQL Server)
     - DBML (dbdiagram.io)
     - YAML copied to the clipboard
     - Shareable links with the diagram compressed into the URL fragment
@@ -329,7 +329,8 @@ The application automatically saves your work to localStorage:
 
 **SQL Export**:
 
-- PostgreSQL, MySQL, SQLite dialects
+- PostgreSQL, MySQL, SQLite and SQL Server dialects (picker remembers your choice)
+- Table and column descriptions emitted as comments (`COMMENT ON`, MySQL `COMMENT`, SQL Server `MS_Description`, `--` for SQLite)
 - CREATE TABLE statements
 - Foreign key constraints
 - Indexes for foreign keys

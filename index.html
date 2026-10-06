@@ -585,6 +585,33 @@ CREATE TABLE posts (
             </div>
         </div>
 
+        <!-- SQL Export Modal -->
+        <div
+            id="sqlExportModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="sqlExportModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="sqlExportModalTitle">💾 Export SQL DDL</h3>
+                <label for="sqlDialectSelect">SQL dialect</label>
+                <select id="sqlDialectSelect">
+                    <option value="postgresql">PostgreSQL</option>
+                    <option value="mysql">MySQL</option>
+                    <option value="sqlite">SQLite</option>
+                    <option value="sqlserver">SQL Server</option>
+                </select>
+                <div
+                    style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end"
+                >
+                    <button id="cancelSQLExportBtn" class="btn btn-secondary">Cancel</button>
+                    <button id="confirmSQLExportBtn" class="btn">Export</button>
+                </div>
+            </div>
+        </div>
+
         <!-- Mermaid Import Modal -->
         <div
             id="mermaidModal"
@@ -1028,16 +1055,16 @@ tables:     # required — table definitions</code></pre>
         </button>
 
         <!-- JavaScript Modules -->
-        <script type="module" src="js/config.js?v=20261002-4"></script>
+        <script type="module" src="js/config.js?v=20261006-4"></script>
         <script type="module" src="js/utils.js?v=20261002-4"></script>
-        <script type="module" src="js/state.js?v=20261002-4"></script>
-        <script type="module" src="js/layout-engine.js?v=20261006-2"></script>
-        <script type="module" src="js/diagram-renderer.js?v=20261006-2"></script>
-        <script type="module" src="js/export.js?v=20261006-2"></script>
+        <script type="module" src="js/state.js?v=20261006-4"></script>
+        <script type="module" src="js/layout-engine.js?v=20261006-4"></script>
+        <script type="module" src="js/diagram-renderer.js?v=20261006-4"></script>
+        <script type="module" src="js/export.js?v=20261006-4"></script>
         <script type="module" src="js/sql-parser.js?v=20261002-4"></script>
         <script type="module" src="js/mermaid.js?v=20261006-1"></script>
         <script type="module" src="js/dbml.js?v=20261006-2"></script>
-        <script type="module" src="js/app.js?v=20261006-5"></script>
+        <script type="module" src="js/app.js?v=20261006-6"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>
