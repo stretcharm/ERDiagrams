@@ -16,13 +16,14 @@ import {
 } from './utils.js?v=20261006-8';
 import { stateManager } from './state.js?v=20261006-8';
 import { layoutEngine } from './layout-engine.js?v=20261006-8';
-import { diagramRenderer } from './diagram-renderer.js?v=20261006-8';
-import { exportManager } from './export.js?v=20261006-8';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261006-11';
+import { exportManager } from './export.js?v=20261006-11';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
 import { mermaidConverter } from './mermaid.js?v=20261006-1';
 import { dbmlConverter } from './dbml.js?v=20261006-2';
 import { plantUmlConverter } from './plantuml.js?v=20261006-7';
 import { dataDictionaryGenerator } from './data-dictionary.js?v=20261006-10';
+import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -71,6 +72,7 @@ class ERDiagramApp {
         this._searchMatchIndex = 0;
         this._neighbourFilterActive = false;
         this._activeHighlightTarget = null;
+        this._joinPathActive = false;
 
         // Focus/solo mode state
         this._focusedGroup = null;
@@ -190,6 +192,13 @@ class ERDiagramApp {
             issuesPanel: document.getElementById('issuesPanel'),
             issuesList: document.getElementById('issuesList'),
             closeIssuesBtn: document.getElementById('closeIssuesBtn'),
+            // Join path finder
+            pathPanel: document.getElementById('pathPanel'),
+            pathFromSelect: document.getElementById('pathFromSelect'),
+            pathToSelect: document.getElementById('pathToSelect'),
+            pathStatus: document.getElementById('pathStatus'),
+            pathSteps: document.getElementById('pathSteps'),
+            pathSqlOutput: document.getElementById('pathSqlOutput'),
         };
 
         if (this.elements.viewport) {
@@ -520,6 +529,10 @@ class ERDiagramApp {
                     this.elements.issuesBtn.focus();
                 }
                 this.toggleIssuesPanel(false);
+                if (this.elements.pathPanel.contains(document.activeElement)) {
+                    this.elements.menuBtn.focus();
+                }
+                this.togglePathPanel(false);
             } else if (e.key === 'Tab' && this.modalStack.length) {
                 this.trapModalFocus(e);
             }
@@ -654,6 +667,28 @@ class ERDiagramApp {
             if (item) this.showIssueTable(item.dataset.table);
         });
         this.updateIssuesPanel();
+
+        // Join path finder panel
+        document
+            .getElementById('findJoinPathBtn')
+            .addEventListener('click', () => this.togglePathPanel(true));
+        document.getElementById('closePathBtn').addEventListener('click', () => {
+            this.togglePathPanel(false);
+            this.elements.menuBtn.focus();
+        });
+        document.getElementById('findPathBtn').addEventListener('click', () => this.showJoinPath());
+        document
+            .getElementById('clearPathBtn')
+            .addEventListener('click', () => this.clearJoinPath());
+        document.getElementById('copyPathSqlBtn').addEventListener('click', async () => {
+            const sql = this.elements.pathSqlOutput.value;
+            if (!sql) return;
+            const ok = await copyToClipboard(sql);
+            showToast(
+                ok ? 'JOIN SQL copied to clipboard' : 'Failed to copy',
+                ok ? 'success' : 'error'
+            );
+        });
     }
 
     /**
@@ -743,6 +778,7 @@ class ERDiagramApp {
         const data = jsyaml.load(state.yamlData);
         this.yamlData = data;
         this.updateIssuesPanel();
+        this.resetPathFinder();
         layoutEngine.setRenderSettings(state.settings);
         this.renderDiagram(data, state.tablePositions);
 
@@ -935,6 +971,7 @@ class ERDiagramApp {
             // Store data
             this.yamlData = data;
             this.updateIssuesPanel();
+            this.resetPathFinder();
             // History is recorded by the tablePositions update below, so one load is one undo step
             stateManager.setState({ yamlData: yamlText }, yamlText, false);
 
@@ -1287,6 +1324,7 @@ class ERDiagramApp {
                 // Valid YAML — reload diagram without re-syncing back to editor
                 this.yamlData = data;
                 this.updateIssuesPanel();
+                this.resetPathFinder();
                 this._dropFocusMode();
                 stateManager.setState({ yamlData: yamlText }, yamlText, false);
                 this.elements.yamlInput.value = yamlText;
@@ -3016,6 +3054,8 @@ class ERDiagramApp {
      * @param {boolean} [open] - Force open/closed; toggles when omitted
      */
     toggleIssuesPanel(open = this.elements.issuesPanel.hidden) {
+        // The path finder shares the same corner
+        if (open) this.togglePathPanel(false);
         this.elements.issuesPanel.hidden = !open;
         this.elements.issuesBtn.setAttribute('aria-expanded', String(open));
     }
@@ -3076,6 +3116,99 @@ class ERDiagramApp {
             this._searchMatchIndex = index;
             this.focusSearchMatch(index);
         }
+    }
+
+    // ──────────────────────────────────────────────
+    // Join Path Finder
+    // ──────────────────────────────────────────────
+
+    /**
+     * Show or hide the join path finder. Closing it also clears the path highlight.
+     * @param {boolean} open
+     */
+    togglePathPanel(open) {
+        if (!open) {
+            if (!this.elements.pathPanel.hidden) this.clearJoinPath();
+            this.elements.pathPanel.hidden = true;
+            return;
+        }
+        this.toggleIssuesPanel(false);
+        this.populatePathSelects();
+        this.elements.pathPanel.hidden = false;
+        this.elements.pathFromSelect.focus();
+    }
+
+    /**
+     * Fill both table selects from the current model, keeping still-valid selections.
+     */
+    populatePathSelects() {
+        const names = Object.keys(this.yamlData?.tables || {});
+        [this.elements.pathFromSelect, this.elements.pathToSelect].forEach((select, i) => {
+            const previous = select.value;
+            select.textContent = '';
+            names.forEach(name => select.add(new Option(name, name)));
+            select.value = names.includes(previous)
+                ? previous
+                : names[Math.min(i, names.length - 1)];
+        });
+    }
+
+    /**
+     * Find the join path between the selected tables, list it, build the SQL and
+     * highlight it. Focus mode is left first so the whole path is drawn.
+     */
+    showJoinPath() {
+        const from = this.elements.pathFromSelect.value;
+        const to = this.elements.pathToSelect.value;
+        if (!this.yamlData || !from || !to) return;
+
+        const path = findJoinPath(this.yamlData.tables, from, to);
+        this.clearJoinPath();
+        if (!path) {
+            this.elements.pathStatus.textContent = `No FK path between ${from} and ${to}.`;
+            return;
+        }
+
+        if (this._focusedGroup || this._focusedTable) this.exitFocusMode();
+        // The search filter shares the renderer's dimming; the path replaces it
+        this.clearSearch();
+
+        const hops = path.steps.length;
+        this.elements.pathStatus.textContent =
+            hops === 0 ? 'Same table: no joins needed.' : `${hops} join${hops === 1 ? '' : 's'}:`;
+        const edgeKeys = new Set();
+        path.steps.forEach(step => {
+            const li = document.createElement('li');
+            li.textContent = `${step.to} ON ${step.from}.${step.fromColumn} = ${step.to}.${step.toColumn}`;
+            this.elements.pathSteps.appendChild(li);
+            edgeKeys.add(
+                step.fkTable === step.from
+                    ? edgeKey(step.from, step.fromColumn, step.to, step.toColumn)
+                    : edgeKey(step.to, step.toColumn, step.from, step.fromColumn)
+            );
+        });
+        this.elements.pathSqlOutput.value = buildJoinSQL(path);
+        diagramRenderer.setNeighbourFilter(new Set(path.tables), edgeKeys);
+        this._joinPathActive = true;
+    }
+
+    /**
+     * Remove the path highlight and results (the table selections are kept).
+     */
+    clearJoinPath() {
+        this.elements.pathStatus.textContent = '';
+        this.elements.pathSteps.textContent = '';
+        this.elements.pathSqlOutput.value = '';
+        if (this._joinPathActive) diagramRenderer.setNeighbourFilter(null);
+        this._joinPathActive = false;
+    }
+
+    /**
+     * The model changed: drop any stale path and refresh the table lists.
+     */
+    resetPathFinder() {
+        this.clearJoinPath();
+        if (!this.elements.pathPanel.hidden) this.populatePathSelects();
     }
 
     // ──────────────────────────────────────────────
@@ -3163,6 +3296,8 @@ class ERDiagramApp {
     }
 
     applyNeighbourFilter(tableName) {
+        // Search dimming replaces any join path highlight
+        this._joinPathActive = false;
         if (!tableName) {
             diagramRenderer.setNeighbourFilter(null);
             return;
