@@ -1,7 +1,28 @@
 // Export functionality for ER Diagram Viewer
 
-import { showToast, downloadFile } from './utils.js?v=20260705-1';
-import { diagramRenderer } from './diagram-renderer.js?v=20260705-1';
+import { showToast, downloadFile } from './utils.js?v=20261002-4';
+import { diagramRenderer } from './diagram-renderer.js?v=20261002-4';
+
+// Run bytes through a Compression/DecompressionStream and collect the output
+async function pipeThrough(bytes, stream) {
+    const writer = stream.writable.getWriter();
+    // Not awaited (the reads below drain the stream); a stream error also rejects
+    // those reads, which report it, so these promises' copies are swallowed
+    writer.write(bytes).catch(() => {});
+    writer.close().catch(() => {});
+    const chunks = [];
+    const reader = stream.readable.getReader();
+    for (let r = await reader.read(); !r.done; r = await reader.read()) {
+        chunks.push(r.value);
+    }
+    const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+    let offset = 0;
+    chunks.forEach(c => {
+        out.set(c, offset);
+        offset += c.length;
+    });
+    return out;
+}
 
 /**
  * Export Manager class for handling various export formats
@@ -91,7 +112,8 @@ export class ExportManager {
         const restoreViewport = this._mountAllForExport();
         try {
             const colors = this._resolveThemeColors();
-            const svgClone = this.svgElement.cloneNode(true);
+            // render() replaces the canvas SVG, so use the renderer's live layer
+            const svgClone = (diagramRenderer.svgLayer || this.svgElement).cloneNode(true);
 
             // Resolve var(--*) on cloned connector paths/markers
             this._inlineColorsOnSVGClone(svgClone, colors);
@@ -118,7 +140,7 @@ export class ExportManager {
             // Reuse existing connector paths verbatim (already canvas-local)
             containerSVG.appendChild(svgClone.querySelector('defs').cloneNode(true));
             svgClone
-                .querySelectorAll('path, line, text')
+                .querySelectorAll(':scope > path, :scope > line, :scope > text')
                 .forEach(el => containerSVG.appendChild(el.cloneNode(true)));
 
             tableGroups.forEach(group =>
@@ -155,6 +177,7 @@ export class ExportManager {
             bgHeader: get('--bg-header') || get('--bg-table'),
             bgPrimary: get('--bg-primary'),
             borderColor: get('--border-color'),
+            groupBorder: get('--group-border') || get('--border-color'),
             textPrimary: get('--text-primary'),
             textSecondary: get('--text-secondary'),
             connectionColor: get('--connection-color'),
@@ -170,6 +193,7 @@ export class ExportManager {
             'var(--text-primary)': colors.textPrimary,
             'var(--border-color)': colors.borderColor,
             'var(--bg-primary)': colors.bgPrimary,
+            'var(--group-border)': colors.groupBorder,
         };
         svgEl.querySelectorAll('*').forEach(el => {
             ['fill', 'stroke'].forEach(attr => {
@@ -304,7 +328,10 @@ export class ExportManager {
         bg.setAttribute('width', w);
         bg.setAttribute('height', h);
         bg.setAttribute('fill', colors.bgTable + '18');
-        bg.setAttribute('stroke', group.style.borderColor || colors.borderColor);
+        // Computed style resolves var(--group-border) for groups without an explicit colour
+        const computedBorder = getComputedStyle(group).borderColor;
+        const border = computedBorder && !computedBorder.includes('var(') ? computedBorder : '';
+        bg.setAttribute('stroke', border || colors.groupBorder);
         bg.setAttribute('stroke-width', '2');
         bg.setAttribute('stroke-dasharray', '6,4');
         bg.setAttribute('rx', '12');
@@ -436,39 +463,65 @@ export class ExportManager {
 
             const columns = [];
             const primaryKeys = [];
+            const inlineForeignKeys = [];
+            const soleKey = (table.columns || []).filter(c => c.primary_key).length === 1;
+            let inlinePk = false;
 
             if (table.columns) {
                 table.columns.forEach(column => {
-                    let columnDef = `  ${this.quoteIdentifier(column.name, dialect)} ${column.type}`;
+                    const quotedName = this.quoteIdentifier(column.name, dialect);
+                    let columnDef = `  ${quotedName} ${this.mapType(column.type, dialect)}`;
 
-                    // Handle auto increment
-                    if (column.auto_increment) {
+                    // SQLite only accepts AUTOINCREMENT as INTEGER PRIMARY KEY AUTOINCREMENT
+                    if (
+                        dialect === 'sqlite' &&
+                        column.auto_increment &&
+                        column.primary_key &&
+                        soleKey
+                    ) {
+                        columnDef = `  ${quotedName} INTEGER PRIMARY KEY AUTOINCREMENT`;
+                        inlinePk = true;
+                    } else if (column.auto_increment && dialect !== 'sqlite') {
                         columnDef += this.getAutoIncrementSyntax(dialect);
                     }
 
+                    const fk = column.foreign_key;
+                    // one-to-one: at most one child row per parent, unless the column is the sole PK
+                    const needsUnique =
+                        column.unique ||
+                        (fk && fk.cardinality === 'one-to-one' && !(column.primary_key && soleKey));
+
                     // Handle unique
-                    if (column.unique) {
+                    if (needsUnique) {
                         columnDef += ' UNIQUE';
                     }
 
                     // Handle not null (for primary keys)
-                    if (column.primary_key) {
+                    if (column.primary_key && !inlinePk) {
                         columnDef += ' NOT NULL';
+                    }
+                    if (column.primary_key) {
                         primaryKeys.push(column.name);
                     }
 
                     columns.push(columnDef);
 
                     // Store foreign keys for later
-                    if (column.foreign_key) {
-                        foreignKeys.push({
+                    if (fk) {
+                        const entry = {
                             table: tableName,
                             column: column.name,
-                            refTable: column.foreign_key.table,
-                            refColumn: column.foreign_key.column,
-                            onDelete: column.foreign_key.on_delete,
-                            onUpdate: column.foreign_key.on_update,
-                        });
+                            refTable: fk.table,
+                            refColumn: fk.column,
+                            onDelete: fk.on_delete,
+                            onUpdate: fk.on_update,
+                        };
+                        foreignKeys.push(entry);
+                        if (dialect === 'sqlite') inlineForeignKeys.push(entry);
+                        if (fk.cardinality === 'many-to-many') {
+                            const note = `${tableName}.${column.name} is many-to-many; a single FK column cannot model it (use a junction table)`;
+                            statements.push(`-- WARNING: ${note.replace(/[\r\n]+/g, ' ')}`);
+                        }
                     }
                 });
             }
@@ -476,9 +529,14 @@ export class ExportManager {
             createTable += columns.join(',\n');
 
             // Add primary key constraint
-            if (primaryKeys.length > 0) {
+            if (primaryKeys.length > 0 && !inlinePk) {
                 createTable += `,\n  PRIMARY KEY (${primaryKeys.map(pk => this.quoteIdentifier(pk, dialect)).join(', ')})`;
             }
+
+            // SQLite cannot ALTER TABLE ADD CONSTRAINT, so its FKs go inline
+            inlineForeignKeys.forEach(fk => {
+                createTable += `,\n  ${this.foreignKeyClause(fk, dialect)}`;
+            });
 
             createTable += '\n)';
 
@@ -490,36 +548,99 @@ export class ExportManager {
             createTable += ';\n';
 
             if (table.description) {
-                statements.push(`-- ${table.description}`);
+                // Prefix every line so a multi-line description cannot escape the comment
+                String(table.description)
+                    .split(/\r\n|[\r\n]/)
+                    .forEach(line => statements.push(`-- ${line}`));
             }
             statements.push(createTable);
         });
 
         // Add foreign key constraints
-        if (foreignKeys.length > 0) {
+        if (foreignKeys.length > 0 && dialect !== 'sqlite') {
             statements.push('\n-- Foreign Key Constraints\n');
 
-            foreignKeys.forEach((fk, index) => {
-                let alterTable = `ALTER TABLE ${this.quoteIdentifier(fk.table, dialect)}
-  ADD CONSTRAINT fk_${fk.table}_${fk.column}
-  FOREIGN KEY (${this.quoteIdentifier(fk.column, dialect)})
-  REFERENCES ${this.quoteIdentifier(fk.refTable, dialect)} (${this.quoteIdentifier(fk.refColumn, dialect)})`;
-                if (fk.onDelete) alterTable += `\n  ON DELETE ${fk.onDelete}`;
-                if (fk.onUpdate) alterTable += `\n  ON UPDATE ${fk.onUpdate}`;
-                alterTable += ';';
-
-                statements.push(alterTable + '\n');
+            foreignKeys.forEach(fk => {
+                statements.push(
+                    `ALTER TABLE ${this.quoteIdentifier(fk.table, dialect)}\n  ADD ${this.foreignKeyClause(fk, dialect)};\n`
+                );
             });
         }
 
         // Add indexes
         statements.push('\n-- Indexes for Foreign Keys\n');
         foreignKeys.forEach(fk => {
-            const createIndex = `CREATE INDEX idx_${fk.table}_${fk.column} ON ${this.quoteIdentifier(fk.table, dialect)} (${this.quoteIdentifier(fk.column, dialect)});`;
+            const createIndex = `CREATE INDEX ${this.quoteIdentifier(this.generateName('idx', fk.table, fk.column), dialect)} ON ${this.quoteIdentifier(fk.table, dialect)} (${this.quoteIdentifier(fk.column, dialect)});`;
             statements.push(createIndex);
         });
 
         return statements.join('\n');
+    }
+
+    /**
+     * Build a named FOREIGN KEY constraint clause
+     * @param {Object} fk - Foreign key entry
+     * @param {string} dialect - SQL dialect
+     * @returns {string} Constraint clause
+     */
+    foreignKeyClause(fk, dialect) {
+        const q = id => this.quoteIdentifier(id, dialect);
+        let clause = `CONSTRAINT ${q(this.generateName('fk', fk.table, fk.column))}
+  FOREIGN KEY (${q(fk.column)})
+  REFERENCES ${q(fk.refTable)} (${q(fk.refColumn)})`;
+        if (fk.onDelete) clause += `\n  ON DELETE ${fk.onDelete}`;
+        if (fk.onUpdate) clause += `\n  ON UPDATE ${fk.onUpdate}`;
+        return clause;
+    }
+
+    /**
+     * Map a (possibly MySQL-flavoured) column type to the target dialect
+     * @param {string} type - Source column type
+     * @param {string} dialect - SQL dialect
+     * @returns {string} Dialect-appropriate type
+     */
+    mapType(type, dialect) {
+        if (dialect === 'mysql' || typeof type !== 'string') return type;
+        const m = type
+            .trim()
+            .match(/^([A-Za-z_ ]+?)\s*(\(([^)]*)\))?\s*((?:UNSIGNED|ZEROFILL|\s)*)$/i);
+        if (!m) return type;
+        const base = m[1].trim().toUpperCase();
+        const params = m[3];
+        const pg = dialect === 'postgresql';
+        switch (base) {
+            case 'TINYINT':
+                return params === '1' ? 'BOOLEAN' : pg ? 'SMALLINT' : 'INTEGER';
+            case 'MEDIUMINT':
+            case 'INT':
+            case 'INTEGER':
+                return 'INTEGER';
+            case 'SMALLINT':
+            case 'BIGINT':
+                return base;
+            case 'DATETIME':
+                return pg ? 'TIMESTAMP' : 'DATETIME';
+            case 'TINYTEXT':
+            case 'MEDIUMTEXT':
+            case 'LONGTEXT':
+            case 'ENUM':
+            case 'SET':
+                return 'TEXT';
+            case 'TINYBLOB':
+            case 'MEDIUMBLOB':
+            case 'LONGBLOB':
+            case 'BLOB':
+            case 'BINARY':
+            case 'VARBINARY':
+                return pg ? 'BYTEA' : 'BLOB';
+            case 'DOUBLE':
+                return pg ? 'DOUBLE PRECISION' : 'REAL';
+            case 'FLOAT':
+                return 'REAL';
+            default:
+                // Keep length/precision for types such as VARCHAR(255), DECIMAL(10,2)
+                return type.replace(/\s+(UNSIGNED|ZEROFILL)\b/gi, '').trim();
+        }
     }
 
     /**
@@ -531,14 +652,33 @@ export class ExportManager {
     quoteIdentifier(identifier, dialect) {
         switch (dialect) {
             case 'mysql':
-                return `\`${identifier}\``;
+                return `\`${String(identifier).replace(/`/g, '``')}\``;
             case 'postgresql':
-                return `"${identifier}"`;
             case 'sqlite':
-                return `"${identifier}"`;
+                return `"${String(identifier).replace(/"/g, '""')}"`;
             default:
                 return identifier;
         }
+    }
+
+    /**
+     * Build a safe constraint/index name: [A-Za-z0-9_] only, capped at 63 chars
+     * (PostgreSQL limit), with a short hash of the raw parts so distinct inputs
+     * stay distinct after sanitising/truncating.
+     * @param {string} prefix - Name prefix (fk, idx)
+     * @param {string} table - Table name
+     * @param {string} column - Column name
+     * @returns {string} Safe identifier
+     */
+    generateName(prefix, table, column) {
+        const raw = `${prefix}_${table}_${column}`;
+        const clean = raw.replace(/[^A-Za-z0-9_]/g, '_');
+        if (clean === raw && raw.length <= 63) return raw;
+        let hash = 5381;
+        for (let i = 0; i < raw.length; i++) {
+            hash = ((hash * 33) ^ raw.charCodeAt(i)) >>> 0;
+        }
+        return `${clean.slice(0, 54)}_${hash.toString(16).padStart(8, '0')}`;
     }
 
     /**
@@ -597,15 +737,23 @@ export class ExportManager {
     }
 
     /**
-     * Export shareable URL with embedded data
+     * Export shareable URL with embedded data. The data is deflate-compressed,
+     * base64url-encoded and placed in the URL fragment so it is never sent to servers.
      * @param {string} yamlText - YAML text
-     * @returns {string} Shareable URL
+     * @returns {Promise<string|null>} Shareable URL
      */
-    generateShareableURL(yamlText) {
+    async generateShareableURL(yamlText) {
         try {
-            const compressed = btoa(encodeURIComponent(yamlText));
+            const bytes = await pipeThrough(
+                new TextEncoder().encode(yamlText),
+                new CompressionStream('deflate-raw')
+            );
+            let binary = '';
+            bytes.forEach(b => (binary += String.fromCharCode(b)));
+            const encoded = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
             const url = new URL(window.location.href);
-            url.searchParams.set('data', compressed);
+            url.search = '';
+            url.hash = 'data=' + encoded;
             return url.toString();
         } catch (error) {
             console.error('Error generating shareable URL:', error);
@@ -615,14 +763,21 @@ export class ExportManager {
 
     /**
      * Load data from shareable URL
-     * @returns {string|null} YAML text or null
+     * Reads the #data= fragment, falling back to the legacy ?data= query parameter.
+     * @returns {Promise<string|null>} YAML text or null
      */
-    loadFromShareableURL() {
+    async loadFromShareableURL() {
         try {
-            const params = new URLSearchParams(window.location.search);
-            const compressed = params.get('data');
-            if (compressed) {
-                return decodeURIComponent(atob(compressed));
+            const fragment = new URLSearchParams(window.location.hash.slice(1)).get('data');
+            if (fragment) {
+                const binary = atob(fragment.replace(/-/g, '+').replace(/_/g, '/'));
+                const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+                const inflated = await pipeThrough(bytes, new DecompressionStream('deflate-raw'));
+                return new TextDecoder().decode(inflated);
+            }
+            const legacy = new URLSearchParams(window.location.search).get('data');
+            if (legacy) {
+                return decodeURIComponent(atob(legacy));
             }
             return null;
         } catch (error) {

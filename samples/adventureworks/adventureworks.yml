@@ -1,0 +1,2161 @@
+# format: erd-schema
+# dialect: postgresql
+# imported: 2026-10-02T17:41:14.375Z
+
+settings:
+  detail_mode: detailed
+  column_mode: all
+  max_visible_columns: 10
+
+groups:
+  Person:
+    name: "Person"
+    color: "#3a6a8a"
+    tables:
+      - BusinessEntity
+      - Person
+      - StateProvince
+      - Address
+      - AddressType
+      - BusinessEntityAddress
+      - ContactType
+      - BusinessEntityContact
+      - EmailAddress
+      - Password
+      - PhoneNumberType
+      - PersonPhone
+      - CountryRegion
+
+  HumanResources:
+    name: "Human Resources"
+    color: "#4a7c59"
+    tables:
+      - Department
+      - Employee
+      - EmployeeDepartmentHistory
+      - EmployeePayHistory
+      - JobCandidate
+      - Shift
+
+  Production:
+    name: "Production"
+    color: "#8a6a3a"
+    tables:
+      - BillOfMaterials
+      - Culture
+      - Document
+      - ProductCategory
+      - ProductSubcategory
+      - ProductModel
+      - Product
+      - ProductCostHistory
+      - ProductDescription
+      - ProductDocument
+      - Location
+      - ProductInventory
+      - ProductListPriceHistory
+      - Illustration
+      - ProductModelIllustration
+      - ProductModelProductDescriptionCulture
+      - ProductPhoto
+      - ProductProductPhoto
+      - ProductReview
+      - ScrapReason
+      - TransactionHistory
+      - TransactionHistoryArchive
+      - UnitMeasure
+      - WorkOrder
+      - WorkOrderRouting
+
+  Purchasing:
+    name: "Purchasing"
+    color: "#7a4a7a"
+    tables:
+      - ProductVendor
+      - PurchaseOrderDetail
+      - PurchaseOrderHeader
+      - ShipMethod
+      - Vendor
+
+  Sales:
+    name: "Sales"
+    color: "#8a3a3a"
+    tables:
+      - CountryRegionCurrency
+      - CreditCard
+      - Currency
+      - CurrencyRate
+      - Customer
+      - PersonCreditCard
+      - SalesOrderDetail
+      - SalesOrderHeader
+      - SalesOrderHeaderSalesReason
+      - SalesPerson
+      - SalesPersonQuotaHistory
+      - SalesReason
+      - SalesTaxRate
+      - SalesTerritory
+      - SalesTerritoryHistory
+      - ShoppingCartItem
+      - SpecialOffer
+      - SpecialOfferProduct
+      - Store
+
+tables:
+  BusinessEntity:
+    columns:
+      - name: BusinessEntityID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Person:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: BusinessEntity
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: PersonType
+        type: "char(2)"
+        not_null: true
+      - name: NameStyle
+        type: "\"NameStyle\""
+        not_null: true
+        default: "(false)"
+      - name: Title
+        type: "varchar(8)"
+      - name: FirstName
+        type: "\"Name\""
+        not_null: true
+      - name: MiddleName
+        type: "\"Name\""
+      - name: LastName
+        type: "\"Name\""
+        not_null: true
+      - name: Suffix
+        type: "varchar(10)"
+      - name: EmailPromotion
+        type: INT
+        not_null: true
+        default: "(0)"
+      - name: AdditionalContactInfo
+        type: XML
+      - name: Demographics
+        type: XML
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  StateProvince:
+    columns:
+      - name: StateProvinceID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: StateProvinceCode
+        type: "char(3)"
+        not_null: true
+      - name: CountryRegionCode
+        type: "varchar(3)"
+        not_null: true
+        foreign_key:
+          table: CountryRegion
+          column: CountryRegionCode
+          cardinality: "many-to-one"
+      - name: IsOnlyStateProvinceFlag
+        type: "\"Flag\""
+        not_null: true
+        default: "(true)"
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: TerritoryID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: SalesTerritory
+          column: TerritoryID
+          cardinality: "many-to-one"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Address:
+    columns:
+      - name: AddressID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: AddressLine1
+        type: "varchar(60)"
+        not_null: true
+      - name: AddressLine2
+        type: "varchar(60)"
+      - name: City
+        type: "varchar(30)"
+        not_null: true
+      - name: StateProvinceID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: StateProvince
+          column: StateProvinceID
+          cardinality: "many-to-one"
+      - name: PostalCode
+        type: "varchar(15)"
+        not_null: true
+      - name: SpatialLocation
+        type: bytea
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  AddressType:
+    columns:
+      - name: AddressTypeID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  BusinessEntityAddress:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: BusinessEntity
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: AddressID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Address
+          column: AddressID
+          cardinality: "many-to-one"
+      - name: AddressTypeID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: AddressType
+          column: AddressTypeID
+          cardinality: "many-to-one"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ContactType:
+    columns:
+      - name: ContactTypeID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  BusinessEntityContact:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: BusinessEntity
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: PersonID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Person
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: ContactTypeID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: ContactType
+          column: ContactTypeID
+          cardinality: "many-to-one"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  EmailAddress:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Person
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: EmailAddressID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: EmailAddress
+        type: "varchar(50)"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Password:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Person
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: PasswordHash
+        type: "VARCHAR(128)"
+        not_null: true
+      - name: PasswordSalt
+        type: "VARCHAR(10)"
+        not_null: true
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  PhoneNumberType:
+    columns:
+      - name: PhoneNumberTypeID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  PersonPhone:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Person
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: PhoneNumber
+        type: "\"Phone\""
+        primary_key: true
+      - name: PhoneNumberTypeID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: PhoneNumberType
+          column: PhoneNumberTypeID
+          cardinality: "many-to-one"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  CountryRegion:
+    columns:
+      - name: CountryRegionCode
+        type: "varchar(3)"
+        primary_key: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Department:
+    columns:
+      - name: DepartmentID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: GroupName
+        type: "\"Name\""
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Employee:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Person
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: NationalIDNumber
+        type: "varchar(15)"
+        not_null: true
+      - name: LoginID
+        type: "varchar(256)"
+        not_null: true
+      - name: JobTitle
+        type: "varchar(50)"
+        not_null: true
+      - name: BirthDate
+        type: DATE
+        not_null: true
+      - name: MaritalStatus
+        type: "char(1)"
+        not_null: true
+      - name: Gender
+        type: "char(1)"
+        not_null: true
+      - name: HireDate
+        type: DATE
+        not_null: true
+      - name: SalariedFlag
+        type: "\"Flag\""
+        not_null: true
+        default: "(true)"
+      - name: VacationHours
+        type: smallint
+        not_null: true
+        default: "(0)"
+      - name: SickLeaveHours
+        type: smallint
+        not_null: true
+        default: "(0)"
+      - name: CurrentFlag
+        type: "\"Flag\""
+        not_null: true
+        default: "(true)"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+      - name: organizationnode
+        type: VARCHAR
+        default: "/"
+
+  EmployeeDepartmentHistory:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Employee
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: DepartmentID
+        type: smallint
+        primary_key: true
+        foreign_key:
+          table: Department
+          column: DepartmentID
+          cardinality: "many-to-one"
+      - name: ShiftID
+        type: smallint
+        primary_key: true
+        foreign_key:
+          table: Shift
+          column: ShiftID
+          cardinality: "many-to-one"
+      - name: StartDate
+        type: DATE
+        primary_key: true
+      - name: EndDate
+        type: DATE
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  EmployeePayHistory:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Employee
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: RateChangeDate
+        type: TIMESTAMP
+        primary_key: true
+      - name: Rate
+        type: numeric
+        not_null: true
+      - name: PayFrequency
+        type: smallint
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  JobCandidate:
+    columns:
+      - name: JobCandidateID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: BusinessEntityID
+        type: INT
+        foreign_key:
+          table: Employee
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: Resume
+        type: XML
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Shift:
+    columns:
+      - name: ShiftID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: StartTime
+        type: time
+        not_null: true
+      - name: EndTime
+        type: time
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  BillOfMaterials:
+    columns:
+      - name: BillOfMaterialsID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: ProductAssemblyID
+        type: INT
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: ComponentID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: StartDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+      - name: EndDate
+        type: TIMESTAMP
+      - name: UnitMeasureCode
+        type: "char(3)"
+        not_null: true
+        foreign_key:
+          table: UnitMeasure
+          column: UnitMeasureCode
+          cardinality: "many-to-one"
+      - name: BOMLevel
+        type: smallint
+        not_null: true
+      - name: PerAssemblyQty
+        type: "decimal(8, 2)"
+        not_null: true
+        default: "(1.00)"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Culture:
+    columns:
+      - name: CultureID
+        type: "char(6)"
+        primary_key: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Document:
+    columns:
+      - name: Title
+        type: "varchar(50)"
+        not_null: true
+      - name: Owner
+        type: INT
+        not_null: true
+        foreign_key:
+          table: Employee
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: FolderFlag
+        type: "\"Flag\""
+        not_null: true
+        default: "(false)"
+      - name: FileName
+        type: "varchar(400)"
+        not_null: true
+      - name: FileExtension
+        type: "varchar(8)"
+      - name: Revision
+        type: "char(5)"
+        not_null: true
+      - name: ChangeNumber
+        type: INT
+        not_null: true
+        default: "(0)"
+      - name: Status
+        type: smallint
+        not_null: true
+      - name: DocumentSummary
+        type: text
+      - name: Document
+        type: bytea
+      - name: rowguid
+        type: uuid
+        not_null: true
+        unique: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+      - name: DocumentNode
+        type: VARCHAR
+        primary_key: true
+        default: "/"
+
+  ProductCategory:
+    columns:
+      - name: ProductCategoryID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductSubcategory:
+    columns:
+      - name: ProductSubcategoryID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: ProductCategoryID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: ProductCategory
+          column: ProductCategoryID
+          cardinality: "many-to-one"
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductModel:
+    columns:
+      - name: ProductModelID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: CatalogDescription
+        type: XML
+      - name: Instructions
+        type: XML
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Product:
+    columns:
+      - name: ProductID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: ProductNumber
+        type: "varchar(25)"
+        not_null: true
+      - name: MakeFlag
+        type: "\"Flag\""
+        not_null: true
+        default: "(true)"
+      - name: FinishedGoodsFlag
+        type: "\"Flag\""
+        not_null: true
+        default: "(true)"
+      - name: Color
+        type: "varchar(15)"
+      - name: SafetyStockLevel
+        type: smallint
+        not_null: true
+      - name: ReorderPoint
+        type: smallint
+        not_null: true
+      - name: StandardCost
+        type: numeric
+        not_null: true
+      - name: ListPrice
+        type: numeric
+        not_null: true
+      - name: Size
+        type: "varchar(5)"
+      - name: SizeUnitMeasureCode
+        type: "char(3)"
+        foreign_key:
+          table: UnitMeasure
+          column: UnitMeasureCode
+          cardinality: "many-to-one"
+      - name: WeightUnitMeasureCode
+        type: "char(3)"
+        foreign_key:
+          table: UnitMeasure
+          column: UnitMeasureCode
+          cardinality: "many-to-one"
+      - name: Weight
+        type: "decimal(8, 2)"
+      - name: DaysToManufacture
+        type: INT
+        not_null: true
+      - name: ProductLine
+        type: "char(2)"
+      - name: Class
+        type: "char(2)"
+      - name: Style
+        type: "char(2)"
+      - name: ProductSubcategoryID
+        type: INT
+        foreign_key:
+          table: ProductSubcategory
+          column: ProductSubcategoryID
+          cardinality: "many-to-one"
+      - name: ProductModelID
+        type: INT
+        foreign_key:
+          table: ProductModel
+          column: ProductModelID
+          cardinality: "many-to-one"
+      - name: SellStartDate
+        type: TIMESTAMP
+        not_null: true
+      - name: SellEndDate
+        type: TIMESTAMP
+      - name: DiscontinuedDate
+        type: TIMESTAMP
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductCostHistory:
+    columns:
+      - name: ProductID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: StartDate
+        type: TIMESTAMP
+        primary_key: true
+      - name: EndDate
+        type: TIMESTAMP
+      - name: StandardCost
+        type: numeric
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductDescription:
+    columns:
+      - name: ProductDescriptionID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Description
+        type: "varchar(400)"
+        not_null: true
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductDocument:
+    columns:
+      - name: ProductID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+      - name: DocumentNode
+        type: VARCHAR
+        primary_key: true
+        default: "/"
+        foreign_key:
+          table: Document
+          column: DocumentNode
+          cardinality: "many-to-one"
+
+  Location:
+    columns:
+      - name: LocationID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: CostRate
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: Availability
+        type: "decimal(8, 2)"
+        not_null: true
+        default: "(0.00)"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductInventory:
+    columns:
+      - name: ProductID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: LocationID
+        type: smallint
+        primary_key: true
+        foreign_key:
+          table: Location
+          column: LocationID
+          cardinality: "many-to-one"
+      - name: Shelf
+        type: "varchar(10)"
+        not_null: true
+      - name: Bin
+        type: smallint
+        not_null: true
+      - name: Quantity
+        type: smallint
+        not_null: true
+        default: "(0)"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductListPriceHistory:
+    columns:
+      - name: ProductID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: StartDate
+        type: TIMESTAMP
+        primary_key: true
+      - name: EndDate
+        type: TIMESTAMP
+      - name: ListPrice
+        type: numeric
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Illustration:
+    columns:
+      - name: IllustrationID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Diagram
+        type: XML
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductModelIllustration:
+    columns:
+      - name: ProductModelID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: ProductModel
+          column: ProductModelID
+          cardinality: "many-to-one"
+      - name: IllustrationID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Illustration
+          column: IllustrationID
+          cardinality: "many-to-one"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductModelProductDescriptionCulture:
+    columns:
+      - name: ProductModelID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: ProductModel
+          column: ProductModelID
+          cardinality: "many-to-one"
+      - name: ProductDescriptionID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: ProductDescription
+          column: ProductDescriptionID
+          cardinality: "many-to-one"
+      - name: CultureID
+        type: "char(6)"
+        primary_key: true
+        foreign_key:
+          table: Culture
+          column: CultureID
+          cardinality: "many-to-one"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductPhoto:
+    columns:
+      - name: ProductPhotoID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: ThumbNailPhoto
+        type: bytea
+      - name: ThumbnailPhotoFileName
+        type: "varchar(50)"
+      - name: LargePhoto
+        type: bytea
+      - name: LargePhotoFileName
+        type: "varchar(50)"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductProductPhoto:
+    columns:
+      - name: ProductID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: ProductPhotoID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: ProductPhoto
+          column: ProductPhotoID
+          cardinality: "many-to-one"
+      - name: primary
+        type: "\"Flag\""
+        not_null: true
+        default: "(false)"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductReview:
+    columns:
+      - name: ProductReviewID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: ProductID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: ReviewerName
+        type: "\"Name\""
+        not_null: true
+      - name: ReviewDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+      - name: EmailAddress
+        type: "varchar(50)"
+        not_null: true
+      - name: Rating
+        type: INT
+        not_null: true
+      - name: Comments
+        type: "varchar(3850)"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ScrapReason:
+    columns:
+      - name: ScrapReasonID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  TransactionHistory:
+    columns:
+      - name: TransactionID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: ProductID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: ReferenceOrderID
+        type: INT
+        not_null: true
+      - name: ReferenceOrderLineID
+        type: INT
+        not_null: true
+        default: "(0)"
+      - name: TransactionDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+      - name: TransactionType
+        type: "char(1)"
+        not_null: true
+      - name: Quantity
+        type: INT
+        not_null: true
+      - name: ActualCost
+        type: numeric
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  TransactionHistoryArchive:
+    columns:
+      - name: TransactionID
+        type: INT
+        primary_key: true
+      - name: ProductID
+        type: INT
+        not_null: true
+      - name: ReferenceOrderID
+        type: INT
+        not_null: true
+      - name: ReferenceOrderLineID
+        type: INT
+        not_null: true
+        default: "(0)"
+      - name: TransactionDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+      - name: TransactionType
+        type: "char(1)"
+        not_null: true
+      - name: Quantity
+        type: INT
+        not_null: true
+      - name: ActualCost
+        type: numeric
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  UnitMeasure:
+    columns:
+      - name: UnitMeasureCode
+        type: "char(3)"
+        primary_key: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  WorkOrder:
+    columns:
+      - name: WorkOrderID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: ProductID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: OrderQty
+        type: INT
+        not_null: true
+      - name: ScrappedQty
+        type: smallint
+        not_null: true
+      - name: StartDate
+        type: TIMESTAMP
+        not_null: true
+      - name: EndDate
+        type: TIMESTAMP
+      - name: DueDate
+        type: TIMESTAMP
+        not_null: true
+      - name: ScrapReasonID
+        type: smallint
+        foreign_key:
+          table: ScrapReason
+          column: ScrapReasonID
+          cardinality: "many-to-one"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  WorkOrderRouting:
+    columns:
+      - name: WorkOrderID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: WorkOrder
+          column: WorkOrderID
+          cardinality: "many-to-one"
+      - name: ProductID
+        type: INT
+        primary_key: true
+      - name: OperationSequence
+        type: smallint
+        primary_key: true
+      - name: LocationID
+        type: smallint
+        not_null: true
+        foreign_key:
+          table: Location
+          column: LocationID
+          cardinality: "many-to-one"
+      - name: ScheduledStartDate
+        type: TIMESTAMP
+        not_null: true
+      - name: ScheduledEndDate
+        type: TIMESTAMP
+        not_null: true
+      - name: ActualStartDate
+        type: TIMESTAMP
+      - name: ActualEndDate
+        type: TIMESTAMP
+      - name: ActualResourceHrs
+        type: "decimal(9, 4)"
+      - name: PlannedCost
+        type: numeric
+        not_null: true
+      - name: ActualCost
+        type: numeric
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ProductVendor:
+    columns:
+      - name: ProductID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Vendor
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: AverageLeadTime
+        type: INT
+        not_null: true
+      - name: StandardPrice
+        type: numeric
+        not_null: true
+      - name: LastReceiptCost
+        type: numeric
+      - name: LastReceiptDate
+        type: TIMESTAMP
+      - name: MinOrderQty
+        type: INT
+        not_null: true
+      - name: MaxOrderQty
+        type: INT
+        not_null: true
+      - name: OnOrderQty
+        type: INT
+      - name: UnitMeasureCode
+        type: "char(3)"
+        not_null: true
+        foreign_key:
+          table: UnitMeasure
+          column: UnitMeasureCode
+          cardinality: "many-to-one"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  PurchaseOrderDetail:
+    columns:
+      - name: PurchaseOrderID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: PurchaseOrderHeader
+          column: PurchaseOrderID
+          cardinality: "many-to-one"
+      - name: PurchaseOrderDetailID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: DueDate
+        type: TIMESTAMP
+        not_null: true
+      - name: OrderQty
+        type: smallint
+        not_null: true
+      - name: ProductID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: UnitPrice
+        type: numeric
+        not_null: true
+      - name: ReceivedQty
+        type: "decimal(8, 2)"
+        not_null: true
+      - name: RejectedQty
+        type: "decimal(8, 2)"
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  PurchaseOrderHeader:
+    columns:
+      - name: PurchaseOrderID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: RevisionNumber
+        type: smallint
+        not_null: true
+        default: "(0)"
+      - name: Status
+        type: smallint
+        not_null: true
+        default: "(1)"
+      - name: EmployeeID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: Employee
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: VendorID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: Vendor
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: ShipMethodID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: ShipMethod
+          column: ShipMethodID
+          cardinality: "many-to-one"
+      - name: OrderDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+      - name: ShipDate
+        type: TIMESTAMP
+      - name: SubTotal
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: TaxAmt
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: Freight
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ShipMethod:
+    columns:
+      - name: ShipMethodID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: ShipBase
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: ShipRate
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Vendor:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: BusinessEntity
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: AccountNumber
+        type: "\"AccountNumber\""
+        not_null: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: CreditRating
+        type: smallint
+        not_null: true
+      - name: PreferredVendorStatus
+        type: "\"Flag\""
+        not_null: true
+        default: "(true)"
+      - name: ActiveFlag
+        type: "\"Flag\""
+        not_null: true
+        default: "(true)"
+      - name: PurchasingWebServiceURL
+        type: "varchar(1024)"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  CountryRegionCurrency:
+    columns:
+      - name: CountryRegionCode
+        type: "varchar(3)"
+        primary_key: true
+        foreign_key:
+          table: CountryRegion
+          column: CountryRegionCode
+          cardinality: "many-to-one"
+      - name: CurrencyCode
+        type: "char(3)"
+        primary_key: true
+        foreign_key:
+          table: Currency
+          column: CurrencyCode
+          cardinality: "many-to-one"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  CreditCard:
+    columns:
+      - name: CreditCardID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: CardType
+        type: "varchar(50)"
+        not_null: true
+      - name: CardNumber
+        type: "varchar(25)"
+        not_null: true
+      - name: ExpMonth
+        type: smallint
+        not_null: true
+      - name: ExpYear
+        type: smallint
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Currency:
+    columns:
+      - name: CurrencyCode
+        type: "char(3)"
+        primary_key: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  CurrencyRate:
+    columns:
+      - name: CurrencyRateID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: CurrencyRateDate
+        type: TIMESTAMP
+        not_null: true
+      - name: FromCurrencyCode
+        type: "char(3)"
+        not_null: true
+        foreign_key:
+          table: Currency
+          column: CurrencyCode
+          cardinality: "many-to-one"
+      - name: ToCurrencyCode
+        type: "char(3)"
+        not_null: true
+        foreign_key:
+          table: Currency
+          column: CurrencyCode
+          cardinality: "many-to-one"
+      - name: AverageRate
+        type: numeric
+        not_null: true
+      - name: EndOfDayRate
+        type: numeric
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Customer:
+    columns:
+      - name: CustomerID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: PersonID
+        type: INT
+        foreign_key:
+          table: Person
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: StoreID
+        type: INT
+        foreign_key:
+          table: Store
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: TerritoryID
+        type: INT
+        foreign_key:
+          table: SalesTerritory
+          column: TerritoryID
+          cardinality: "many-to-one"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  PersonCreditCard:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Person
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: CreditCardID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: CreditCard
+          column: CreditCardID
+          cardinality: "many-to-one"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  SalesOrderDetail:
+    columns:
+      - name: SalesOrderID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: SalesOrderHeader
+          column: SalesOrderID
+          cardinality: "many-to-one"
+          on_delete: CASCADE
+      - name: SalesOrderDetailID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: CarrierTrackingNumber
+        type: "varchar(25)"
+      - name: OrderQty
+        type: smallint
+        not_null: true
+      - name: ProductID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: SpecialOfferProduct
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: SpecialOfferID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: SpecialOfferProduct
+          column: SpecialOfferID
+          cardinality: "many-to-one"
+      - name: UnitPrice
+        type: numeric
+        not_null: true
+      - name: UnitPriceDiscount
+        type: numeric
+        not_null: true
+        default: "(0.0)"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  SalesOrderHeader:
+    columns:
+      - name: SalesOrderID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: RevisionNumber
+        type: smallint
+        not_null: true
+        default: "(0)"
+      - name: OrderDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+      - name: DueDate
+        type: TIMESTAMP
+        not_null: true
+      - name: ShipDate
+        type: TIMESTAMP
+      - name: Status
+        type: smallint
+        not_null: true
+        default: "(1)"
+      - name: OnlineOrderFlag
+        type: "\"Flag\""
+        not_null: true
+        default: "(true)"
+      - name: PurchaseOrderNumber
+        type: "\"OrderNumber\""
+      - name: AccountNumber
+        type: "\"AccountNumber\""
+      - name: CustomerID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: Customer
+          column: CustomerID
+          cardinality: "many-to-one"
+      - name: SalesPersonID
+        type: INT
+        foreign_key:
+          table: SalesPerson
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: TerritoryID
+        type: INT
+        foreign_key:
+          table: SalesTerritory
+          column: TerritoryID
+          cardinality: "many-to-one"
+      - name: BillToAddressID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: Address
+          column: AddressID
+          cardinality: "many-to-one"
+      - name: ShipToAddressID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: Address
+          column: AddressID
+          cardinality: "many-to-one"
+      - name: ShipMethodID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: ShipMethod
+          column: ShipMethodID
+          cardinality: "many-to-one"
+      - name: CreditCardID
+        type: INT
+        foreign_key:
+          table: CreditCard
+          column: CreditCardID
+          cardinality: "many-to-one"
+      - name: CreditCardApprovalCode
+        type: "varchar(15)"
+      - name: CurrencyRateID
+        type: INT
+        foreign_key:
+          table: CurrencyRate
+          column: CurrencyRateID
+          cardinality: "many-to-one"
+      - name: SubTotal
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: TaxAmt
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: Freight
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: TotalDue
+        type: numeric
+      - name: Comment
+        type: "varchar(128)"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  SalesOrderHeaderSalesReason:
+    columns:
+      - name: SalesOrderID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: SalesOrderHeader
+          column: SalesOrderID
+          cardinality: "many-to-one"
+          on_delete: CASCADE
+      - name: SalesReasonID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: SalesReason
+          column: SalesReasonID
+          cardinality: "many-to-one"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  SalesPerson:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Employee
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: TerritoryID
+        type: INT
+        foreign_key:
+          table: SalesTerritory
+          column: TerritoryID
+          cardinality: "many-to-one"
+      - name: SalesQuota
+        type: numeric
+      - name: Bonus
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: CommissionPct
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: SalesYTD
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: SalesLastYear
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  SalesPersonQuotaHistory:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: SalesPerson
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: QuotaDate
+        type: TIMESTAMP
+        primary_key: true
+      - name: SalesQuota
+        type: numeric
+        not_null: true
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  SalesReason:
+    columns:
+      - name: SalesReasonID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: ReasonType
+        type: "\"Name\""
+        not_null: true
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  SalesTaxRate:
+    columns:
+      - name: SalesTaxRateID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: StateProvinceID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: StateProvince
+          column: StateProvinceID
+          cardinality: "many-to-one"
+      - name: TaxType
+        type: smallint
+        not_null: true
+      - name: TaxRate
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  SalesTerritory:
+    columns:
+      - name: TerritoryID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: CountryRegionCode
+        type: "varchar(3)"
+        not_null: true
+        foreign_key:
+          table: CountryRegion
+          column: CountryRegionCode
+          cardinality: "many-to-one"
+      - name: group
+        type: "varchar(50)"
+        not_null: true
+      - name: SalesYTD
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: SalesLastYear
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: CostYTD
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: CostLastYear
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  SalesTerritoryHistory:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: SalesPerson
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: TerritoryID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: SalesTerritory
+          column: TerritoryID
+          cardinality: "many-to-one"
+      - name: StartDate
+        type: TIMESTAMP
+        primary_key: true
+      - name: EndDate
+        type: TIMESTAMP
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  ShoppingCartItem:
+    columns:
+      - name: ShoppingCartItemID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: ShoppingCartID
+        type: "varchar(50)"
+        not_null: true
+      - name: Quantity
+        type: INT
+        not_null: true
+        default: "(1)"
+      - name: ProductID
+        type: INT
+        not_null: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: DateCreated
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  SpecialOffer:
+    columns:
+      - name: SpecialOfferID
+        type: INTEGER
+        primary_key: true
+        auto_increment: true
+      - name: Description
+        type: "varchar(255)"
+        not_null: true
+      - name: DiscountPct
+        type: numeric
+        not_null: true
+        default: "(0.00)"
+      - name: Type
+        type: "varchar(50)"
+        not_null: true
+      - name: Category
+        type: "varchar(50)"
+        not_null: true
+      - name: StartDate
+        type: TIMESTAMP
+        not_null: true
+      - name: EndDate
+        type: TIMESTAMP
+        not_null: true
+      - name: MinQty
+        type: INT
+        not_null: true
+        default: "(0)"
+      - name: MaxQty
+        type: INT
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  SpecialOfferProduct:
+    columns:
+      - name: SpecialOfferID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: SpecialOffer
+          column: SpecialOfferID
+          cardinality: "many-to-one"
+      - name: ProductID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: Product
+          column: ProductID
+          cardinality: "many-to-one"
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"
+
+  Store:
+    columns:
+      - name: BusinessEntityID
+        type: INT
+        primary_key: true
+        foreign_key:
+          table: BusinessEntity
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: Name
+        type: "\"Name\""
+        not_null: true
+      - name: SalesPersonID
+        type: INT
+        foreign_key:
+          table: SalesPerson
+          column: BusinessEntityID
+          cardinality: "many-to-one"
+      - name: Demographics
+        type: XML
+      - name: rowguid
+        type: uuid
+        not_null: true
+        default: "(uuid_generate_v1())"
+      - name: ModifiedDate
+        type: TIMESTAMP
+        not_null: true
+        default: "(NOW())"

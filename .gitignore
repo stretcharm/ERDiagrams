@@ -1,7 +1,5 @@
 node_modules/
 dist/
-dist-electron/
-release/
 .env
 .env.production
 .env.development
@@ -10,18 +8,7 @@ release/
 .DS_Store
 Thumbs.db
 tmp/
-# Auto-generated at build time
-electron/build-config.json
-
-# Node
-node_modules/
-dist/
-build/
-.vite/
-
-# Electron
-out/
-release/
+coverage/
 
 # Playwright test artifacts
 playwright-report/
@@ -30,43 +17,8 @@ test-results/
 e2e/screenshots/
 playwright-results.xml
 
-# Tauri / Rust build output
-src-tauri/target/
-
-# Rust incremental build cache
-**/*.rs.bk
-
-# OS junk
-.DS_Store
-Thumbs.db
-
-# Tauri Android generated files
-src-tauri/gen/android/.gradle/
-src-tauri/gen/android/build/
-src-tauri/gen/android/app/build/
-src-tauri/gen/android/local.properties
-
-coverage/
-
-storybook-static/
-node_modules/.cache
-.chromatic/
-
-keystore.properties
-keystore.jks
-
-# Android signing
-src-tauri/gen/android/keystore.properties
-src-tauri/gen/android/*.jks
-src-tauri/gen/android/*.keystore
-src-tauri/gen/android/*.p12
-
-src-tauri/gen/android/*.pkcs12
-
 *.bak.*
 *copy*.html
-
-tmp/
 
 # Claude Code tool artifacts
 .claude/**/.temp-*

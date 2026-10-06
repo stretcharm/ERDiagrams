@@ -1,8 +1,8 @@
 // Diagram Renderer for ER Diagram Viewer
 
-import { CONFIG } from './config.js?v=20260705-1';
-import { createSVGElement, escapeHtml, rectanglesOverlap } from './utils.js?v=20260705-1';
-import { layoutEngine } from './layout-engine.js?v=20260702-2';
+import { CONFIG } from './config.js?v=20261002-4';
+import { createSVGElement, rectanglesOverlap, pickTextColor } from './utils.js?v=20261002-4';
+import { layoutEngine } from './layout-engine.js?v=20261002-4';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -31,7 +31,9 @@ const STAIRCASE_MAX_SEGMENT_CELLS = 3;
 
 // Binary min-heap keyed on `f` (A* f-score). Used by shortestPath.
 export class MinHeap {
-    constructor() { this.h = []; }
+    constructor() {
+        this.h = [];
+    }
     push(item) {
         this.h.push(item);
         let i = this.h.length - 1;
@@ -50,7 +52,8 @@ export class MinHeap {
             let i = 0;
             for (;;) {
                 let s = i;
-                const l = 2 * i + 1, r = 2 * i + 2;
+                const l = 2 * i + 1,
+                    r = 2 * i + 2;
                 if (l < this.h.length && this.h[l].f < this.h[s].f) s = l;
                 if (r < this.h.length && this.h[r].f < this.h[s].f) s = r;
                 if (s === i) break;
@@ -60,7 +63,9 @@ export class MinHeap {
         }
         return top;
     }
-    get size() { return this.h.length; }
+    get size() {
+        return this.h.length;
+    }
 }
 
 /**
@@ -72,14 +77,18 @@ export class DiagramRenderer {
         this.svgLayer = null;
         this.tables = new Map();
         this.relationships = [];
+        // Active search filters, re-applied after every renderRelationships
+        this._highlightedTable = null;
+        this._neighbourSet = null;
         this.tableGroups = new Map();
         this.isDetailedView = true;
         this.renderSettings = {
             isDetailedView: true,
             columnDisplayMode: 'all',
-            maxVisibleColumns: 10
+            maxVisibleColumns: 10,
         };
         this.connectorEgressGap = 20;
+        this.selfLoopOffset = 40;
         this._collapsedTableToGroup = {};
         // Routing caches built once per renderRelationships call
         this._routingObstacles = null;
@@ -108,7 +117,7 @@ export class DiagramRenderer {
     createSVGLayer() {
         const svg = createSVGElement('svg', {
             id: 'connections',
-            style: 'position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none;'
+            style: 'position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: visible; z-index: 1; pointer-events: none;',
         });
 
         // Create defs for markers
@@ -121,55 +130,14 @@ export class DiagramRenderer {
             markerHeight: '5',
             refX: '6.5',
             refY: '2.5',
-            orient: 'auto'
+            orient: 'auto',
         });
         const arrowPolygon = createSVGElement('polygon', {
             points: '0 0, 7 2.5, 0 5',
-            fill: 'var(--connection-color)'
+            fill: 'var(--connection-color)',
         });
         arrowMarker.appendChild(arrowPolygon);
         defs.appendChild(arrowMarker);
-
-        // One-to-one marker
-        const oneMarker = createSVGElement('marker', {
-            id: 'one',
-            markerWidth: '15',
-            markerHeight: '10',
-            refX: '12',
-            refY: '5',
-            orient: 'auto'
-        });
-        const line1 = createSVGElement('line', {
-            x1: '0', y1: '0', x2: '0', y2: '10',
-            stroke: 'var(--connection-color)',
-            'stroke-width': '2'
-        });
-        const line2 = createSVGElement('line', {
-            x1: '5', y1: '0', x2: '5', y2: '10',
-            stroke: 'var(--connection-color)',
-            'stroke-width': '2'
-        });
-        oneMarker.appendChild(line1);
-        oneMarker.appendChild(line2);
-        defs.appendChild(oneMarker);
-
-        // Many marker
-        const manyMarker = createSVGElement('marker', {
-            id: 'many',
-            markerWidth: '15',
-            markerHeight: '15',
-            refX: '12',
-            refY: '7.5',
-            orient: 'auto'
-        });
-        const manyPolygon = createSVGElement('polygon', {
-            points: '0 0, 10 7.5, 0 15',
-            fill: 'none',
-            stroke: 'var(--connection-color)',
-            'stroke-width': '2'
-        });
-        manyMarker.appendChild(manyPolygon);
-        defs.appendChild(manyMarker);
 
         svg.appendChild(defs);
         this.svgLayer = svg;
@@ -216,17 +184,21 @@ export class DiagramRenderer {
         }
 
         const tableCount = Object.keys(data.tables).length;
-        this.virtualizationActive = CONFIG.PERFORMANCE.VIRTUAL_RENDERING ||
+        this.virtualizationActive =
+            CONFIG.PERFORMANCE.VIRTUAL_RENDERING ||
             tableCount > CONFIG.PERFORMANCE.VIRTUAL_RENDERING_THRESHOLD;
         const viewportRect = this.virtualizationActive ? settings.viewportRect : null;
+        if (viewportRect) this._lastViewportRect = viewportRect;
 
         const collapsedGroups = settings.collapsedGroups || {};
 
+        const groups = data.groups ? this.claimGroupTables(data.groups) : data.groups;
+
         // Build collapsed-table lookup for renderRelationships to filter intra-group edges
-        if (data.groups) {
-            Object.keys(data.groups).forEach(gKey => {
+        if (groups) {
+            Object.keys(groups).forEach(gKey => {
                 if (collapsedGroups[gKey]) {
-                    (data.groups[gKey].tables || []).forEach(t => {
+                    (groups[gKey].tables || []).forEach(t => {
                         this._collapsedTableToGroup[t] = gKey;
                     });
                 }
@@ -234,8 +206,8 @@ export class DiagramRenderer {
         }
 
         // Render groups (collapsed → compact node; expanded → full box)
-        if (data.groups) {
-            this.renderGroups(data.groups, positions, data.tables, collapsedGroups);
+        if (groups) {
+            this.renderGroups(groups, positions, data.tables, collapsedGroups);
         }
 
         // Render tables, skipping those inside collapsed groups
@@ -246,10 +218,20 @@ export class DiagramRenderer {
 
             if (viewportRect) {
                 const dimensions = layoutEngine.getTableDimensions(tableName, tableData);
-                const tableRect = { x: position.x, y: position.y, width: dimensions.width, height: dimensions.height };
+                const tableRect = {
+                    x: position.x,
+                    y: position.y,
+                    width: dimensions.width,
+                    height: dimensions.height,
+                };
                 if (!rectanglesOverlap(tableRect, this._expandRect(viewportRect))) {
                     // Off-screen: register metadata only, defer DOM mount until it pans into view
-                    this.tables.set(tableName, { element: null, data: tableData, position, dimensions });
+                    this.tables.set(tableName, {
+                        element: null,
+                        data: tableData,
+                        position,
+                        dimensions,
+                    });
                     return;
                 }
             }
@@ -258,18 +240,21 @@ export class DiagramRenderer {
         });
 
         // Refit only expanded group boxes
-        if (data.groups) {
+        if (groups) {
             const expandedGroups = {};
-            Object.keys(data.groups).forEach(gKey => {
-                if (!collapsedGroups[gKey]) expandedGroups[gKey] = data.groups[gKey];
+            Object.keys(groups).forEach(gKey => {
+                if (!collapsedGroups[gKey]) expandedGroups[gKey] = groups[gKey];
             });
             if (Object.keys(expandedGroups).length > 0) {
-                afterLayout(() => this.refitGroups(expandedGroups, positions));
+                afterLayout(() => this.refitGroups(expandedGroups));
             }
         }
 
         afterLayout(() => {
-            this.renderRelationships(this.renderSettings.lineStyle, this.renderSettings.showCardinality);
+            this.renderRelationships(
+                this.renderSettings.lineStyle,
+                this.renderSettings.showCardinality
+            );
         });
     }
 
@@ -294,10 +279,14 @@ export class DiagramRenderer {
         // Render focused group's tables
         groupTables.forEach(tableName => {
             if (!data.tables[tableName]) return;
-            this.renderTable(tableName, data.tables[tableName], positions[tableName] || { x: 0, y: 0 });
+            this.renderTable(
+                tableName,
+                data.tables[tableName],
+                positions[tableName] || { x: 0, y: 0 }
+            );
         });
 
-        afterLayout(() => this.refitGroups(singleGroup, positions));
+        afterLayout(() => this.refitGroups(singleGroup));
 
         // Collect outside tables referenced by cross-group relationships
         const stubsNeeded = new Set();
@@ -309,7 +298,8 @@ export class DiagramRenderer {
         });
 
         // Place stub nodes to the right of focused tables
-        let maxX = 0, minY = Infinity;
+        let maxX = 0,
+            minY = Infinity;
         groupTables.forEach(t => {
             const p = positions[t] || { x: 0, y: 0 };
             maxX = Math.max(maxX, p.x + 280);
@@ -326,7 +316,10 @@ export class DiagramRenderer {
         });
 
         afterLayout(() => {
-            this.renderRelationships(this.renderSettings.lineStyle, this.renderSettings.showCardinality);
+            this.renderRelationships(
+                this.renderSettings.lineStyle,
+                this.renderSettings.showCardinality
+            );
         });
     }
 
@@ -369,7 +362,8 @@ export class DiagramRenderer {
             isDetailedView: settings.isDetailedView !== false,
             lineStyle: settings.lineStyle || 'curved',
             showCardinality: settings.showCardinality !== false,
-            columnDisplayMode: settings.columnDisplayMode === 'key-ref-only' ? 'key-ref-only' : 'all',
+            columnDisplayMode:
+                settings.columnDisplayMode === 'key-ref-only' ? 'key-ref-only' : 'all',
             maxVisibleColumns: Number.isFinite(maxVisible) && maxVisible > 0 ? maxVisible : 10,
         };
     }
@@ -384,14 +378,16 @@ export class DiagramRenderer {
         const mode = tableView.column_mode || this.renderSettings.columnDisplayMode;
         const parsedLimit = Number.parseInt(tableView.max_visible_columns, 10);
         const detailMode = tableView.detail_mode || 'auto';
-        const maxVisibleColumns = Number.isFinite(parsedLimit) && parsedLimit > 0
-            ? parsedLimit
-            : this.renderSettings.maxVisibleColumns;
-        const effectiveDetailed = detailMode === 'simple'
-            ? false
-            : detailMode === 'detailed'
-                ? true
-                : this.renderSettings.isDetailedView;
+        const maxVisibleColumns =
+            Number.isFinite(parsedLimit) && parsedLimit > 0
+                ? parsedLimit
+                : this.renderSettings.maxVisibleColumns;
+        const effectiveDetailed =
+            detailMode === 'simple'
+                ? false
+                : detailMode === 'detailed'
+                  ? true
+                  : this.renderSettings.isDetailedView;
 
         return {
             columnMode: mode === 'key-ref-only' ? 'key-ref-only' : 'all',
@@ -399,7 +395,8 @@ export class DiagramRenderer {
             isDetailedView: effectiveDetailed,
             detailMode,
             modeOverride: tableView.column_mode || null,
-            maxVisibleOverride: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : null
+            maxVisibleOverride:
+                Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : null,
         };
     }
 
@@ -413,14 +410,14 @@ export class DiagramRenderer {
         if (columnMode !== 'key-ref-only') {
             return {
                 visibleColumns: columns,
-                hiddenByModeCount: 0
+                hiddenByModeCount: 0,
             };
         }
 
         const visibleColumns = columns.filter(column => column.primary_key || column.foreign_key);
         return {
             visibleColumns,
-            hiddenByModeCount: Math.max(0, columns.length - visibleColumns.length)
+            hiddenByModeCount: Math.max(0, columns.length - visibleColumns.length),
         };
     }
 
@@ -441,7 +438,7 @@ export class DiagramRenderer {
                             to: column.foreign_key.table,
                             fromField: column.name,
                             toField: column.foreign_key.column,
-                            cardinality: column.foreign_key.cardinality || 'many-to-one'
+                            cardinality: column.foreign_key.cardinality || 'many-to-one',
                         });
                     }
                 });
@@ -474,7 +471,7 @@ export class DiagramRenderer {
                 this.tableGroups.set(groupKey, {
                     element: groupElement,
                     data: groupData,
-                    bounds
+                    bounds,
                 });
             }
         });
@@ -484,12 +481,19 @@ export class DiagramRenderer {
         const memberTables = groupData.tables || [];
 
         // Position at the top-left corner of where member tables sit
-        let minX = Infinity, minY = Infinity;
+        let minX = Infinity,
+            minY = Infinity;
         memberTables.forEach(t => {
             const p = positions[t];
-            if (p) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); }
+            if (p) {
+                minX = Math.min(minX, p.x);
+                minY = Math.min(minY, p.y);
+            }
         });
-        const pos = { x: Number.isFinite(minX) ? minX : 100, y: Number.isFinite(minY) ? minY : 100 };
+        const pos = {
+            x: Number.isFinite(minX) ? minX : 100,
+            y: Number.isFinite(minY) ? minY : 100,
+        };
 
         const node = document.createElement('div');
         node.className = 'table-group table-group-collapsed';
@@ -533,21 +537,46 @@ export class DiagramRenderer {
             element: node,
             data: groupData,
             bounds: { x: pos.x, y: pos.y, width: 240, height: 48 },
-            collapsed: true
+            collapsed: true,
         });
 
         // Register member tables → collapsed node so renderRelationships routes correctly
         memberTables.forEach(tableName => {
-            this.tables.set(tableName, { element: node, data: {}, position: pos });
+            this.tables.set(tableName, {
+                element: node,
+                data: {},
+                position: pos,
+                collapsedGroup: groupKey,
+            });
         });
+    }
+
+    /**
+     * A table listed in several groups belongs only to the first one listed (same rule
+     * as the layout), so it counts toward just that group's box.
+     * @param {Object} groups - YAML groups
+     * @returns {Object} Groups with each table kept only in its first group
+     */
+    claimGroupTables(groups) {
+        const claimed = new Set();
+        const result = {};
+        Object.keys(groups).forEach(gKey => {
+            const tables = (groups[gKey].tables || []).filter(t => !claimed.has(t));
+            tables.forEach(t => claimed.add(t));
+            result[gKey] = { ...groups[gKey], tables };
+        });
+        return result;
     }
 
     /**
      * Refit group boxes to actual rendered table sizes
      * @param {Object} groups - Groups data
-     * @param {Object} positions - Table positions
      */
-    refitGroups(groups, positions) {
+    refitGroups(groups) {
+        // Claim among the groups actually drawn (focus mode draws only one), as render() does
+        groups = this.claimGroupTables(
+            Object.fromEntries(Object.entries(groups).filter(([k]) => this.tableGroups.has(k)))
+        );
         // Use canvas-local coordinates (offsetLeft/Top) rather than screen-space
         // getBoundingClientRect, which is incorrect when canvas zoom/pan is non-identity.
         Object.keys(groups).forEach(groupKey => {
@@ -555,7 +584,10 @@ export class DiagramRenderer {
             const groupInfo = this.tableGroups.get(groupKey);
             if (!groupInfo || !groupData.tables || groupData.tables.length === 0) return;
 
-            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            let minX = Infinity,
+                minY = Infinity,
+                maxX = -Infinity,
+                maxY = -Infinity;
             groupData.tables.forEach(tableName => {
                 const rect = this.getTableRect(tableName);
                 if (!rect) return;
@@ -601,9 +633,9 @@ export class DiagramRenderer {
         const title = document.createElement('div');
         title.className = 'group-title';
         title.textContent = groupData.name;
-    const titleColor = groupData.color || 'var(--group-border)';
-    title.style.backgroundColor = titleColor;
-    title.style.color = this.getContrastingTextColor(titleColor);
+        const titleColor = groupData.color || 'var(--group-border)';
+        title.style.backgroundColor = titleColor;
+        title.style.color = this.getContrastingTextColor(titleColor);
 
         const dragHandle = document.createElement('div');
         dragHandle.className = 'group-drag-handle';
@@ -631,8 +663,10 @@ export class DiagramRenderer {
 
         const fitBtn = document.createElement('button');
         fitBtn.className = 'group-fit-btn';
+        fitBtn.type = 'button';
         fitBtn.textContent = '⊡';
         fitBtn.title = 'Fit view to group';
+        fitBtn.setAttribute('aria-label', `Fit "${groupData.name}" to screen`);
         fitBtn.style.color = title.style.color;
         title.appendChild(fitBtn);
 
@@ -650,7 +684,10 @@ export class DiagramRenderer {
     renderTable(tableName, tableData, position) {
         const viewSettings = this.resolveTableViewSettings(tableData);
         const sourceColumns = tableData.columns || [];
-        const { visibleColumns, hiddenByModeCount } = this.filterColumns(sourceColumns, viewSettings.columnMode);
+        const { visibleColumns, hiddenByModeCount } = this.filterColumns(
+            sourceColumns,
+            viewSettings.columnMode
+        );
 
         const table = document.createElement('div');
         table.className = 'table';
@@ -687,9 +724,17 @@ export class DiagramRenderer {
         toggleBtn.textContent = '◧';
         toggleBtn.title = 'Toggle detailed/simple view (rows with/without type and description)';
         toggleBtn.setAttribute('aria-label', 'Toggle detailed view');
-        toggleBtn.onclick = (e) => {
+        toggleBtn.onclick = e => {
             e.stopPropagation();
-            table.classList.toggle('simple-view');
+            table.dispatchEvent(
+                new CustomEvent('er:table-view-change', {
+                    bubbles: true,
+                    detail: {
+                        tableName,
+                        setting: 'detail_mode',
+                    },
+                })
+            );
         };
         controls.appendChild(toggleBtn);
 
@@ -697,20 +742,24 @@ export class DiagramRenderer {
         modeBtn.className = 'table-control-btn table-column-mode-btn';
         modeBtn.type = 'button';
         modeBtn.textContent = viewSettings.modeOverride
-            ? (viewSettings.columnMode === 'key-ref-only' ? '🔑' : '◉')
+            ? viewSettings.columnMode === 'key-ref-only'
+                ? '🔑'
+                : '◉'
             : '⊚';
         modeBtn.title = 'Cycle column visibility: auto → all → key/ref only';
         modeBtn.setAttribute('aria-label', `Cycle column mode for ${tableName}`);
-        modeBtn.onclick = (e) => {
+        modeBtn.onclick = e => {
             e.stopPropagation();
-            table.dispatchEvent(new CustomEvent('er:table-view-change', {
-                bubbles: true,
-                detail: {
-                    tableName,
-                    setting: 'column_mode',
-                    action: 'cycle'
-                }
-            }));
+            table.dispatchEvent(
+                new CustomEvent('er:table-view-change', {
+                    bubbles: true,
+                    detail: {
+                        tableName,
+                        setting: 'column_mode',
+                        action: 'cycle',
+                    },
+                })
+            );
         };
         controls.appendChild(modeBtn);
 
@@ -720,24 +769,30 @@ export class DiagramRenderer {
         limitBtn.textContent = viewSettings.maxVisibleOverride
             ? `${viewSettings.maxVisibleColumns}`
             : '#';
-        limitBtn.title = 'Set per-table max visible rows (#). Click to enter a number or clear for global default.';
+        limitBtn.title =
+            'Set per-table max visible rows (#). Click to enter a number or clear for global default.';
         limitBtn.setAttribute('aria-label', `Set max visible columns for ${tableName}`);
-        limitBtn.onclick = (e) => {
+        limitBtn.onclick = e => {
             e.stopPropagation();
             const current = viewSettings.maxVisibleOverride || '';
-            const input = window.prompt('Max visible rows for this table (blank = global default):', current);
+            const input = window.prompt(
+                'Max visible rows for this table (blank = global default):',
+                current
+            );
             if (input === null) return;
 
             const normalized = input.trim();
             if (!normalized) {
-                table.dispatchEvent(new CustomEvent('er:table-view-change', {
-                    bubbles: true,
-                    detail: {
-                        tableName,
-                        setting: 'max_visible_columns',
-                        value: null
-                    }
-                }));
+                table.dispatchEvent(
+                    new CustomEvent('er:table-view-change', {
+                        bubbles: true,
+                        detail: {
+                            tableName,
+                            setting: 'max_visible_columns',
+                            value: null,
+                        },
+                    })
+                );
                 return;
             }
 
@@ -746,14 +801,16 @@ export class DiagramRenderer {
                 return;
             }
 
-            table.dispatchEvent(new CustomEvent('er:table-view-change', {
-                bubbles: true,
-                detail: {
-                    tableName,
-                    setting: 'max_visible_columns',
-                    value: parsed
-                }
-            }));
+            table.dispatchEvent(
+                new CustomEvent('er:table-view-change', {
+                    bubbles: true,
+                    detail: {
+                        tableName,
+                        setting: 'max_visible_columns',
+                        value: parsed,
+                    },
+                })
+            );
         };
         controls.appendChild(limitBtn);
 
@@ -791,7 +848,7 @@ export class DiagramRenderer {
             mode: viewSettings.columnMode,
             hiddenByModeCount,
             maxVisibleColumns: viewSettings.maxVisibleColumns,
-            visibleCount: visibleColumns.length
+            visibleCount: visibleColumns.length,
         });
 
         // Store reference
@@ -799,7 +856,7 @@ export class DiagramRenderer {
             element: table,
             data: tableData,
             position,
-            dimensions: layoutEngine.getTableDimensions(tableName, tableData)
+            dimensions: layoutEngine.getTableDimensions(tableName, tableData),
         });
 
         return table;
@@ -816,7 +873,7 @@ export class DiagramRenderer {
             x: rect.x - margin,
             y: rect.y - margin,
             width: rect.width + margin * 2,
-            height: rect.height + margin * 2
+            height: rect.height + margin * 2,
         };
     }
 
@@ -832,13 +889,17 @@ export class DiagramRenderer {
     measureAndCacheTableDimensions(tablesData) {
         let changed = false;
         this.tables.forEach((entry, tableName) => {
-            if (!entry.element) return;
+            // Members of a collapsed group share the pill element; its size is not theirs
+            if (!entry.element || entry.collapsedGroup) return;
             const measured = {
                 width: entry.element.offsetWidth,
-                height: entry.element.offsetHeight
+                height: entry.element.offsetHeight,
             };
             const estimated = layoutEngine.getTableDimensions(tableName, tablesData[tableName]);
-            if (Math.abs(measured.height - estimated.height) > 1 || Math.abs(measured.width - estimated.width) > 1) {
+            if (
+                Math.abs(measured.height - estimated.height) > 1 ||
+                Math.abs(measured.width - estimated.width) > 1
+            ) {
                 layoutEngine.cacheTableDimensions(tableName, measured);
                 entry.dimensions = measured;
                 changed = true;
@@ -855,7 +916,8 @@ export class DiagramRenderer {
     applyTablePositions(positions) {
         Object.keys(positions).forEach(tableName => {
             const entry = this.tables.get(tableName);
-            if (!entry) return;
+            // The shared pill must not be dragged to each member's position in turn
+            if (!entry || entry.collapsedGroup) return;
             entry.position = positions[tableName];
             if (entry.element) {
                 entry.element.style.left = `${positions[tableName].x}px`;
@@ -877,14 +939,14 @@ export class DiagramRenderer {
                 x: entry.element.offsetLeft,
                 y: entry.element.offsetTop,
                 width: entry.element.offsetWidth || entry.dimensions.width,
-                height: entry.element.offsetHeight || entry.dimensions.height
+                height: entry.element.offsetHeight || entry.dimensions.height,
             };
         }
         return {
             x: entry.position.x,
             y: entry.position.y,
             width: entry.dimensions.width,
-            height: entry.dimensions.height
+            height: entry.dimensions.height,
         };
     }
 
@@ -898,7 +960,7 @@ export class DiagramRenderer {
 
         this._lastViewportRect = viewportRect;
         const expanded = this._expandRect(viewportRect);
-        let changed = false;
+        const changedTables = new Set();
 
         this.tables.forEach((entry, tableName) => {
             if (this._collapsedTableToGroup[tableName]) return;
@@ -911,20 +973,25 @@ export class DiagramRenderer {
 
             if (shouldBeMounted && !isMounted) {
                 this.renderTable(tableName, entry.data, entry.position);
-                changed = true;
+                changedTables.add(tableName);
             } else if (!shouldBeMounted && isMounted) {
                 entry.position = { x: entry.element.offsetLeft, y: entry.element.offsetTop };
                 entry.element.remove();
                 entry.element = null;
-                changed = true;
+                changedTables.add(tableName);
             }
         });
 
-        if (changed) {
-            this.renderRelationships(this.renderSettings.lineStyle, this.renderSettings.showCardinality);
+        if (changedTables.size > 0) {
+            // Only edges incident to a table whose mounted state changed need re-routing
+            this.renderRelationships(
+                this.renderSettings.lineStyle,
+                this.renderSettings.showCardinality,
+                { onlyTable: changedTables }
+            );
         }
 
-        return changed;
+        return changedTables.size > 0;
     }
 
     /**
@@ -934,7 +1001,10 @@ export class DiagramRenderer {
      * @returns {Object|null} Rectangle {x, y, width, height}, or null if no tables
      */
     getFullContentRect() {
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let minX = Infinity,
+            minY = Infinity,
+            maxX = -Infinity,
+            maxY = -Infinity;
 
         this.tables.forEach((entry, tableName) => {
             const rect = this.getTableRect(tableName);
@@ -966,7 +1036,11 @@ export class DiagramRenderer {
         body.classList.remove('scroll-limited');
         body.style.maxHeight = '400px';
 
-        if (!Number.isFinite(maxVisibleColumns) || maxVisibleColumns <= 0 || visibleCount <= maxVisibleColumns) {
+        if (
+            !Number.isFinite(maxVisibleColumns) ||
+            maxVisibleColumns <= 0 ||
+            visibleCount <= maxVisibleColumns
+        ) {
             return;
         }
 
@@ -1059,8 +1133,8 @@ export class DiagramRenderer {
      * Render all relationships
      * @param {string} lineStyle - Line style (curved, orthogonal, straight)
      * @param {boolean} showCardinality - Show cardinality labels
-     * @param {Object} options - { onlyTable } - when set, only the connections
-     *   touching this table are removed/recreated; every other connection's DOM
+     * @param {Object} options - { onlyTable } - a table name (or Set of names); when set, only the connections
+     *   touching those tables are removed/recreated; every other connection's DOM
      *   is left untouched. Used during table drag so each mousemove only pays
      *   for the edges that actually moved, instead of a full re-render.
      */
@@ -1068,22 +1142,31 @@ export class DiagramRenderer {
         // Build obstacle caches once for all connections this render pass
         this._buildRoutingCache();
 
-        const relationshipsToRender = onlyTable
-            ? this.relationships.filter(rel => rel.from === onlyTable || rel.to === onlyTable)
+        const onlyTables = onlyTable
+            ? onlyTable instanceof Set
+                ? onlyTable
+                : new Set([onlyTable])
+            : null;
+        const touchesOnly = (from, to) => onlyTables.has(from) || onlyTables.has(to);
+
+        const relationshipsToRender = onlyTables
+            ? this.relationships.filter(rel => touchesOnly(rel.from, rel.to))
             : this.relationships;
 
-        if (onlyTable) {
+        if (onlyTables) {
             // Bridges depend on every currently-rendered path, so always clear
             // them; only the affected paths/labels are removed and rebuilt.
             // Scoped to .bridge-line, not every <line> — svgLayer also holds
             // the cardinality marker defs' <line> glyphs, which a bare 'line'
             // selector would strip on every drag frame.
             this.svgLayer.querySelectorAll('line.bridge-line').forEach(el => el.remove());
-            this.svgLayer.querySelectorAll('path.connection-line, text.cardinality-text').forEach(el => {
-                if (el.getAttribute('data-from') === onlyTable || el.getAttribute('data-to') === onlyTable) {
-                    el.remove();
-                }
-            });
+            this.svgLayer
+                .querySelectorAll('path.connection-line, text.cardinality-text')
+                .forEach(el => {
+                    if (touchesOnly(el.getAttribute('data-from'), el.getAttribute('data-to'))) {
+                        el.remove();
+                    }
+                });
         } else {
             // Clear existing connections and bridge overlays
             this.svgLayer.querySelectorAll('path, text, line').forEach(el => el.remove());
@@ -1093,30 +1176,56 @@ export class DiagramRenderer {
             const fromTable = this.tables.get(rel.from);
             const toTable = this.tables.get(rel.to);
 
-            // Both endpoints must be mounted — an unmounted (virtualized off-screen) table has no rect to anchor to
-            if (!fromTable?.element || !toTable?.element) return;
+            // Skip only when both endpoints are off-screen (virtualized); a single unmounted
+            // end is anchored from its stored position and dimensions instead
+            if (!fromTable || !toTable) return;
+            if (!fromTable.element && !toTable.element) return;
 
             // Skip edges between tables in the same collapsed group
             const fromGroup = this._collapsedTableToGroup[rel.from];
             const toGroup = this._collapsedTableToGroup[rel.to];
             if (fromGroup && fromGroup === toGroup) return;
 
-            const path = this.createConnectionPath(
-                fromTable.element,
-                toTable.element,
-                rel,
-                lineStyle
-            );
+            try {
+                const path = this.createConnectionPath(
+                    fromTable.element,
+                    toTable.element,
+                    rel,
+                    lineStyle,
+                    fromTable.element ? null : this.getTableRect(rel.from),
+                    toTable.element ? null : this.getTableRect(rel.to)
+                );
 
-            this.svgLayer.appendChild(path);
+                this.svgLayer.appendChild(path);
 
-            if (showCardinality) {
-                this.addCardinalityLabels(path, rel);
+                if (showCardinality) {
+                    this.addCardinalityLabels(path, rel);
+                }
+            } catch (error) {
+                console.warn(`Failed to render relationship ${rel.from} -> ${rel.to}:`, error);
             }
         });
 
         // Render bridge overlays at crossing points
         this.renderBridges();
+
+        // Freshly built paths, labels and bridges start undimmed; re-apply the active filters
+        if (this._highlightedTable) this.highlightTable(this._highlightedTable);
+        if (this._neighbourSet) this.setNeighbourFilter(this._neighbourSet);
+    }
+
+    /**
+     * Find a field element by column name. Compares attribute values directly
+     * rather than building a selector, so names containing quotes/backslashes are safe.
+     * @param {HTMLElement} tableEl - Table element
+     * @param {string} name - Column name
+     * @returns {HTMLElement|null} Field element
+     */
+    findFieldElement(tableEl, name) {
+        for (const field of tableEl.querySelectorAll('.field')) {
+            if (field.getAttribute('data-field') === name) return field;
+        }
+        return null;
     }
 
     /**
@@ -1125,53 +1234,82 @@ export class DiagramRenderer {
      * @param {HTMLElement} toEl - Target table element
      * @param {Object} relationship - Relationship data
      * @param {string} lineStyle - Line style
+     * @param {Object|null} [fromRectOverride] - Rect to use when fromEl is unmounted (null)
+     * @param {Object|null} [toRectOverride] - Rect to use when toEl is unmounted (null)
      * @returns {SVGElement} Path element
      */
-    createConnectionPath(fromEl, toEl, relationship, lineStyle) {
-        // Find the specific field elements
-        const fromField = fromEl.querySelector(`.field[data-field="${relationship.fromField}"]`);
-        const toField = toEl.querySelector(`.field[data-field="${relationship.toField}"]`);
+    createConnectionPath(
+        fromEl,
+        toEl,
+        relationship,
+        lineStyle,
+        fromRectOverride = null,
+        toRectOverride = null
+    ) {
+        // Find the specific field elements (an unmounted end anchors at table centre-height)
+        const fromField = fromEl ? this.findFieldElement(fromEl, relationship.fromField) : null;
+        const toField = toEl ? this.findFieldElement(toEl, relationship.toField) : null;
 
-        const fromRect = this.getElementCanvasRect(fromEl);
-        const toRect = this.getElementCanvasRect(toEl);
+        const fromRect = fromEl ? this.getElementCanvasRect(fromEl) : fromRectOverride;
+        const toRect = toEl ? this.getElementCanvasRect(toEl) : toRectOverride;
 
         // Calculate connection points at field level
-        const points = this.calculateFieldConnectionPoints(
-            fromRect, toRect, fromField, toField
-        );
+        const points =
+            fromEl === toEl
+                ? this.calculateSelfLoopPoints(fromRect, fromField, toField)
+                : this.calculateFieldConnectionPoints(fromRect, toRect, fromField, toField);
 
-        const direction = points.from.x <= points.to.x ? 1 : -1;
+        // Egress leaves outward from the edge each end actually docks on
         const fromOuter = {
-            x: points.from.x + direction * this.connectorEgressGap,
-            y: points.from.y
+            x: points.from.x + (points.fromSide === 'right' ? 1 : -1) * this.connectorEgressGap,
+            y: points.from.y,
         };
         const toOuter = {
-            x: points.to.x - direction * this.connectorEgressGap,
-            y: points.to.y
+            x: points.to.x + (points.toSide === 'right' ? 1 : -1) * this.connectorEgressGap,
+            y: points.to.y,
         };
 
         // Create path based on style
         let pathData;
-        switch (lineStyle) {
-            case 'straight':
-                pathData = this.createPolylinePath([points.from, fromOuter, toOuter, points.to]);
-                break;
-            case 'orthogonal':
-            case 'orthogonal-sharp':
-                pathData = this.createOrthogonalPath(
-                    fromOuter,
-                    toOuter,
-                    lineStyle === 'orthogonal',
-                    fromEl,
-                    toEl,
-                    [points.from, points.to]
-                );
-                break;
-            case 'curved':
-            default:
-                pathData = this.createCurvedPath(points.from, points.to, fromOuter, toOuter, fromEl, toEl);
-                break;
-        }
+        if (fromEl === toEl) {
+            // Self-referencing FK: loop out of the right edge and back in
+            const bulge = points.from.x + this.selfLoopOffset;
+            pathData =
+                `M ${points.from.x} ${points.from.y} ` +
+                `C ${bulge} ${points.from.y} ${bulge} ${points.to.y} ${points.to.x} ${points.to.y}`;
+        } else
+            switch (lineStyle) {
+                case 'straight':
+                    pathData = this.createPolylinePath([
+                        points.from,
+                        fromOuter,
+                        toOuter,
+                        points.to,
+                    ]);
+                    break;
+                case 'orthogonal':
+                case 'orthogonal-sharp':
+                    pathData = this.createOrthogonalPath(
+                        fromOuter,
+                        toOuter,
+                        lineStyle === 'orthogonal',
+                        fromEl,
+                        toEl,
+                        [points.from, points.to]
+                    );
+                    break;
+                case 'curved':
+                default:
+                    pathData = this.createCurvedPath(
+                        points.from,
+                        points.to,
+                        fromOuter,
+                        toOuter,
+                        fromEl,
+                        toEl
+                    );
+                    break;
+            }
 
         const path = createSVGElement('path', {
             d: pathData,
@@ -1184,7 +1322,7 @@ export class DiagramRenderer {
             'data-to': relationship.to,
             'data-from-field': relationship.fromField,
             'data-to-field': relationship.toField,
-            style: 'pointer-events: stroke; cursor: pointer;'
+            style: 'pointer-events: stroke; cursor: pointer;',
         });
 
         // Add hover effect — highlight both the line and the related fields
@@ -1210,8 +1348,8 @@ export class DiagramRenderer {
      * @param {DOMRect} fromTableRect - Source table bounding rect
      * @param {DOMRect} toTableRect - Target table bounding rect
      * @param {HTMLElement|null} fromField - Source field element
-    * @param {HTMLElement|null} toField - Target field element
-     * @returns {Object} Connection points {from, to}
+     * @param {HTMLElement|null} toField - Target field element
+     * @returns {Object} Connection points {from, to, fromSide, toSide}
      */
     /**
      * Return an element rectangle in canvas-local coordinates.
@@ -1223,7 +1361,7 @@ export class DiagramRenderer {
             x: element.offsetLeft,
             y: element.offsetTop,
             width: element.offsetWidth,
-            height: element.offsetHeight
+            height: element.offsetHeight,
         };
     }
 
@@ -1242,12 +1380,29 @@ export class DiagramRenderer {
     }
 
     /**
+     * Connection points for a self-referencing FK: both ends on the table's
+     * right edge, at the FK row and the referenced row.
+     * @param {Object} tableRect - Table rect
+     * @param {HTMLElement|null} fromField - FK field element
+     * @param {HTMLElement|null} toField - Referenced field element
+     * @returns {Object} Connection points {from, to, fromSide, toSide}
+     */
+    calculateSelfLoopPoints(tableRect, fromField, toField) {
+        const x = tableRect.x + tableRect.width;
+        const fromY = this.getFieldCenterY(fromField, tableRect);
+        let toY = this.getFieldCenterY(toField, tableRect);
+        // Keep the loop visible when both ends land on the same row
+        if (Math.abs(toY - fromY) < 16) toY = fromY + 16;
+        return { from: { x, y: fromY }, to: { x, y: toY }, fromSide: 'right', toSide: 'right' };
+    }
+
+    /**
      * Calculate connection points anchored to specific field rows
      * @param {Object} fromTableRect - Source table rect
      * @param {Object} toTableRect - Target table rect
      * @param {HTMLElement|null} fromField - Source field element
      * @param {HTMLElement|null} toField - Target field element
-     * @returns {Object} Connection points {from, to}
+     * @returns {Object} Connection points {from, to, fromSide, toSide}
      */
     calculateFieldConnectionPoints(fromTableRect, toTableRect, fromField, toField) {
         const fromFieldY = this.getFieldCenterY(fromField, fromTableRect);
@@ -1264,13 +1419,17 @@ export class DiagramRenderer {
         if (fromCenterX < toCenterX) {
             return {
                 from: { x: fromRight, y: fromFieldY },
-                to: { x: toLeft, y: toFieldY }
+                to: { x: toLeft, y: toFieldY },
+                fromSide: 'right',
+                toSide: 'left',
             };
         }
 
         return {
             from: { x: fromLeft, y: fromFieldY },
-            to: { x: toRight, y: toFieldY }
+            to: { x: toRight, y: toFieldY },
+            fromSide: 'left',
+            toSide: 'right',
         };
     }
 
@@ -1296,7 +1455,12 @@ export class DiagramRenderer {
         if (fromEl && toEl) {
             const obstacles = this.getRoutingObstacles(fromEl, toEl);
             const softObstacles = this.getRoutingSoftObstacles(fromEl, toEl);
-            const waypoints = this.findObstacleAwareOrthogonalRoute(start, end, obstacles, softObstacles);
+            const waypoints = this.findObstacleAwareOrthogonalRoute(
+                start,
+                end,
+                obstacles,
+                softObstacles
+            );
             if (waypoints.length > 2) {
                 const smoothPoints = this.normalizeOrthogonalPoints([from, ...waypoints, to]);
                 return this.createSmoothPathThroughPoints(smoothPoints);
@@ -1308,8 +1472,11 @@ export class DiagramRenderer {
         const direction = dx >= 0 ? 1 : -1;
         const curve = Math.max(30, Math.min(180, absDx * 0.45));
 
-        const c1x = start.x + direction * curve;
-        const c2x = end.x - direction * curve;
+        // Control points follow each end's egress direction; fall back to dx when there is no egress gap
+        const fromDir = Math.sign(start.x - from.x) || direction;
+        const toDir = Math.sign(end.x - to.x) || -direction;
+        const c1x = start.x + fromDir * curve;
+        const c2x = end.x + toDir * curve;
 
         return `M ${from.x} ${from.y} L ${start.x} ${start.y} C ${c1x} ${start.y}, ${c2x} ${end.y}, ${end.x} ${end.y} L ${to.x} ${to.y}`;
     }
@@ -1367,13 +1534,21 @@ export class DiagramRenderer {
      * @param {boolean} rounded - Use rounded corners
      * @returns {string} SVG path data
      */
-    createOrthogonalPath(from, to, rounded = true, fromEl = null, toEl = null, endpointAnchors = null) {
+    createOrthogonalPath(
+        from,
+        to,
+        rounded = true,
+        fromEl = null,
+        toEl = null,
+        endpointAnchors = null
+    ) {
         const obstacles = this.getRoutingObstacles(fromEl, toEl);
         const softObstacles = this.getRoutingSoftObstacles(fromEl, toEl);
         const points = this.findObstacleAwareOrthogonalRoute(from, to, obstacles, softObstacles);
-        const withAnchors = endpointAnchors && endpointAnchors.length === 2
-            ? [endpointAnchors[0], ...points, endpointAnchors[1]]
-            : points;
+        const withAnchors =
+            endpointAnchors && endpointAnchors.length === 2
+                ? [endpointAnchors[0], ...points, endpointAnchors[1]]
+                : points;
         const normalizedPoints = this.normalizeOrthogonalPoints(withAnchors);
 
         if (rounded) {
@@ -1417,7 +1592,7 @@ export class DiagramRenderer {
                 y2: el.offsetTop + el.offsetHeight + groupPadding,
                 boundaryBand: 26,
                 borderWeightBase: 520,
-                interiorWeightBase: 220
+                interiorWeightBase: 220,
             });
         });
 
@@ -1455,12 +1630,18 @@ export class DiagramRenderer {
         const fromName = fromEl?.getAttribute('data-table-name') ?? null;
         const toName = toEl?.getAttribute('data-table-name') ?? null;
         return (this._routingSoftObstacles || []).map(o => {
-            const containsEndpoint = o.groupTables.includes(fromName) || o.groupTables.includes(toName);
+            const containsEndpoint =
+                o.groupTables.includes(fromName) || o.groupTables.includes(toName);
             return {
-                x1: o.x1, y1: o.y1, x2: o.x2, y2: o.y2,
+                x1: o.x1,
+                y1: o.y1,
+                x2: o.x2,
+                y2: o.y2,
                 boundaryBand: o.boundaryBand,
                 borderWeight: containsEndpoint ? o.borderWeightBase * 0.58 : o.borderWeightBase,
-                interiorWeight: containsEndpoint ? o.interiorWeightBase * 0.5 : o.interiorWeightBase
+                interiorWeight: containsEndpoint
+                    ? o.interiorWeightBase * 0.5
+                    : o.interiorWeightBase,
             };
         });
     }
@@ -1476,7 +1657,7 @@ export class DiagramRenderer {
     findObstacleAwareOrthogonalRoute(from, to, obstacles, softObstacles = []) {
         const directCandidates = [
             [from, { x: to.x, y: from.y }, to],
-            [from, { x: from.x, y: to.y }, to]
+            [from, { x: from.x, y: to.y }, to],
         ];
 
         let bestDirect = null;
@@ -1542,10 +1723,21 @@ export class DiagramRenderer {
      */
     _buildRoutingGrid(obstacles) {
         if (!obstacles.length) {
-            return { cellSize: ROUTING_GRID_CELL, minX: 0, minY: 0, cols: 0, rows: 0, nodes: () => undefined, edges: () => [] };
+            return {
+                cellSize: ROUTING_GRID_CELL,
+                minX: 0,
+                minY: 0,
+                cols: 0,
+                rows: 0,
+                nodes: () => undefined,
+                edges: () => [],
+            };
         }
 
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let minX = Infinity,
+            minY = Infinity,
+            maxX = -Infinity,
+            maxY = -Infinity;
         obstacles.forEach(o => {
             minX = Math.min(minX, o.x1);
             minY = Math.min(minY, o.y1);
@@ -1598,8 +1790,12 @@ export class DiagramRenderer {
                     // and stays correct as cellSize scales up adaptively for
                     // large diagrams (see ROUTING_GRID_TARGET_SPAN_CELLS).
                     // Border-permissive, matching isSegmentClear's interior test.
-                    if (cx + halfCell > o.x1 + epsilon && cx - halfCell < o.x2 - epsilon &&
-                        cy + halfCell > o.y1 + epsilon && cy - halfCell < o.y2 - epsilon) {
+                    if (
+                        cx + halfCell > o.x1 + epsilon &&
+                        cx - halfCell < o.x2 - epsilon &&
+                        cy + halfCell > o.y1 + epsilon &&
+                        cy - halfCell < o.y2 - epsilon
+                    ) {
                         blocked.add(gy * cols + gx);
                     }
                 }
@@ -1615,16 +1811,22 @@ export class DiagramRenderer {
         // neighbors on demand from its "gx,gy" id (shortestPath supports both
         // function and plain-object graphs). Cost becomes proportional to the
         // cells A* actually touches, not the grid's bounding-box area.
-        const isOpen = (gx, gy) => gx >= 0 && gx < cols && gy >= 0 && gy < rows && !blocked.has(gy * cols + gx);
+        const isOpen = (gx, gy) =>
+            gx >= 0 && gx < cols && gy >= 0 && gy < rows && !blocked.has(gy * cols + gx);
         const pointFor = (gx, gy) => ({ x: minX + gx * cellSize, y: minY + gy * cellSize });
-        const NEIGHBOR_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+        const NEIGHBOR_DIRS = [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+        ];
 
-        const nodes = (id) => {
+        const nodes = id => {
             const [gx, gy] = id.split(',').map(Number);
             return isOpen(gx, gy) ? pointFor(gx, gy) : undefined;
         };
 
-        const edges = (id) => {
+        const edges = id => {
             const [gx, gy] = id.split(',').map(Number);
             if (!isOpen(gx, gy)) return [];
             const neighbors = [];
@@ -1725,9 +1927,12 @@ export class DiagramRenderer {
                 const b = points[k];
                 // _connectorBend treats aligned points as trivially connected
                 // without a clearance check, so check that case explicitly.
-                const bend = (a.x === b.x || a.y === b.y)
-                    ? (this.isSegmentClear(a, b, obstacles) ? [] : null)
-                    : this._connectorBend(a, b, obstacles);
+                const bend =
+                    a.x === b.x || a.y === b.y
+                        ? this.isSegmentClear(a, b, obstacles)
+                            ? []
+                            : null
+                        : this._connectorBend(a, b, obstacles);
                 if (bend === null) continue;
 
                 const shortcut = [a, ...bend, b];
@@ -1737,12 +1942,18 @@ export class DiagramRenderer {
                 // a stair-step artifact: flatten it whenever it is hard-clear,
                 // even at a small soft-penalty cost. Longer deliberate detours
                 // (e.g. skirting a group box) must still win on cost.
-                const isStaircase = replaced.every((p, idx) => idx === 0 ||
-                    (Math.abs(p.x - replaced[idx - 1].x) + Math.abs(p.y - replaced[idx - 1].y)) <= maxStairSegment);
+                const isStaircase = replaced.every(
+                    (p, idx) =>
+                        idx === 0 ||
+                        Math.abs(p.x - replaced[idx - 1].x) + Math.abs(p.y - replaced[idx - 1].y) <=
+                            maxStairSegment
+                );
 
-                if (isStaircase ||
+                if (
+                    isStaircase ||
                     this.calculatePathCost(shortcut, softObstacles) <=
-                    this.calculatePathCost(replaced, softObstacles)) {
+                        this.calculatePathCost(replaced, softObstacles)
+                ) {
                     shortcut.slice(1).forEach(p => result.push(p));
                     i = k;
                     advanced = true;
@@ -1810,11 +2021,14 @@ export class DiagramRenderer {
         const maxX = Math.max(point.x, gridNode.x) + reach;
         const minY = Math.min(point.y, gridNode.y) - reach;
         const maxY = Math.max(point.y, gridNode.y) + reach;
-        const nearby = obstacles.filter(o => o.x2 > minX && o.x1 < maxX && o.y2 > minY && o.y1 < maxY);
+        const nearby = obstacles.filter(
+            o => o.x2 > minX && o.x1 < maxX && o.y2 > minY && o.y1 < maxY
+        );
         if (!nearby.length) return null;
 
         const points = [];
-        const addPoint = (x, y, id = null) => points.push({ x: Math.round(x), y: Math.round(y), id });
+        const addPoint = (x, y, id = null) =>
+            points.push({ x: Math.round(x), y: Math.round(y), id });
         addPoint(point.x, point.y, 'start');
         addPoint(gridNode.x, gridNode.y, 'end');
         nearby.forEach(o => {
@@ -1923,14 +2137,15 @@ export class DiagramRenderer {
         // (the routing grid — see _buildRoutingGrid; a Proxy was tried here
         // first but its per-access trap overhead roughly doubled total A*
         // time on a 150-table schema, so plain functions are used instead).
-        const getNode = typeof graph.nodes === 'function' ? graph.nodes : (id => graph.nodes[id]);
-        const getEdges = typeof graph.edges === 'function' ? graph.edges : (id => graph.edges[id] || []);
+        const getNode = typeof graph.nodes === 'function' ? graph.nodes : id => graph.nodes[id];
+        const getEdges =
+            typeof graph.edges === 'function' ? graph.edges : id => graph.edges[id] || [];
 
         const endNode = getNode(endId);
         if (!endNode) return null;
 
         // Manhattan distance heuristic (admissible for axis-aligned moves)
-        const h = (id) => {
+        const h = id => {
             const n = getNode(id);
             return Math.abs(n.x - endNode.x) + Math.abs(n.y - endNode.y);
         };
@@ -2224,11 +2439,11 @@ export class DiagramRenderer {
 
             const cornerStart = {
                 x: current.x - inDirX * corner,
-                y: current.y - inDirY * corner
+                y: current.y - inDirY * corner,
             };
             const cornerEnd = {
                 x: current.x + outDirX * corner,
-                y: current.y + outDirY * corner
+                y: current.y + outDirY * corner,
             };
 
             d += ` L ${cornerStart.x} ${cornerStart.y}`;
@@ -2290,31 +2505,44 @@ export class DiagramRenderer {
                     const yMax = Math.max(vSeg.y1, vSeg.y2);
 
                     // Only count as a crossing if well inside both segments (not at endpoints)
-                    if (cx <= xMin + 5 || cx >= xMax - 5 || cy <= yMin + 5 || cy >= yMax - 5) return;
+                    if (cx <= xMin + 5 || cx >= xMax - 5 || cy <= yMin + 5 || cy >= yMax - 5)
+                        return;
 
                     const key = `${Math.round(cx)},${Math.round(cy)}`;
                     if (seen.has(key)) return;
                     seen.add(key);
 
                     // White gap erases the horizontal line at the crossing
-                    this.svgLayer.appendChild(createSVGElement('line', {
-                        class: 'bridge-line',
-                        x1: cx - gapR, y1: cy,
-                        x2: cx + gapR, y2: cy,
-                        stroke: 'var(--bg-primary)',
-                        'stroke-width': '5',
-                        'pointer-events': 'none'
-                    }));
+                    this.svgLayer.appendChild(
+                        createSVGElement('line', {
+                            class: 'bridge-line',
+                            x1: cx - gapR,
+                            y1: cy,
+                            x2: cx + gapR,
+                            y2: cy,
+                            stroke: 'var(--bg-primary)',
+                            'stroke-width': '5',
+                            'pointer-events': 'none',
+                        })
+                    );
 
-                    // Redraw the vertical segment on top so it appears to bridge over
-                    this.svgLayer.appendChild(createSVGElement('line', {
-                        class: 'bridge-line',
-                        x1: cx, y1: cy - gapR + 1,
-                        x2: cx, y2: cy + gapR - 1,
-                        stroke: 'var(--connection-color)',
-                        'stroke-width': '2',
-                        'pointer-events': 'none'
-                    }));
+                    // Redraw the vertical segment on top so it appears to bridge over.
+                    // Tagged with the vertical path's endpoints so filters dim it with its path.
+                    const vPath = paths[vSeg.pathIdx];
+                    this.svgLayer.appendChild(
+                        createSVGElement('line', {
+                            class: 'bridge-line',
+                            'data-from': vPath.getAttribute('data-from'),
+                            'data-to': vPath.getAttribute('data-to'),
+                            x1: cx,
+                            y1: cy - gapR + 1,
+                            x2: cx,
+                            y2: cy + gapR - 1,
+                            stroke: 'var(--connection-color)',
+                            'stroke-width': '2',
+                            'pointer-events': 'none',
+                        })
+                    );
                 });
             }
         });
@@ -2385,7 +2613,7 @@ export class DiagramRenderer {
             'data-from': relationship.from,
             'data-to': relationship.to,
             'data-from-field': relationship.fromField,
-            'data-to-field': relationship.toField
+            'data-to-field': relationship.toField,
         };
 
         // Start label
@@ -2397,7 +2625,7 @@ export class DiagramRenderer {
                 fill: 'var(--connection-color)',
                 'font-size': '12',
                 'text-anchor': 'middle',
-                ...ownerAttrs
+                ...ownerAttrs,
             });
             startLabel.textContent = parts[0] === 'one' ? '1' : '*';
             this.svgLayer.appendChild(startLabel);
@@ -2412,7 +2640,7 @@ export class DiagramRenderer {
                 fill: 'var(--connection-color)',
                 ...ownerAttrs,
                 'font-size': '12',
-                'text-anchor': 'middle'
+                'text-anchor': 'middle',
             });
             endLabel.textContent = parts[2] === 'one' ? '1' : '*';
             this.svgLayer.appendChild(endLabel);
@@ -2440,6 +2668,7 @@ export class DiagramRenderer {
      * @param {string} tableName - Table to highlight
      */
     highlightTable(tableName) {
+        this._highlightedTable = tableName;
         // Reset all highlights
         this.tables.forEach(table => {
             if (table.element) table.element.style.opacity = '0.3';
@@ -2448,6 +2677,12 @@ export class DiagramRenderer {
         const paths = this.svgLayer.querySelectorAll('path');
         paths.forEach(path => {
             path.style.opacity = '0.2';
+        });
+        const overlays = this.svgLayer.querySelectorAll(
+            'text.cardinality-text, line.bridge-line[data-from]'
+        );
+        overlays.forEach(el => {
+            el.style.opacity = '0.2';
         });
 
         // Highlight selected table
@@ -2466,10 +2701,15 @@ export class DiagramRenderer {
 
                     const relatedTable = from === tableName ? to : from;
                     const related = this.tables.get(relatedTable);
-                    if (related) {
+                    if (related?.element) {
                         related.element.style.opacity = '1';
                     }
                 }
+            });
+            overlays.forEach(el => {
+                const from = el.getAttribute('data-from');
+                const to = el.getAttribute('data-to');
+                if (from === tableName || to === tableName) el.style.opacity = '1';
             });
         }
     }
@@ -2478,6 +2718,7 @@ export class DiagramRenderer {
      * Clear highlights
      */
     clearHighlights() {
+        this._highlightedTable = null;
         this.tables.forEach(table => {
             if (table.element) table.element.style.opacity = '1';
         });
@@ -2487,6 +2728,33 @@ export class DiagramRenderer {
             path.style.opacity = '1';
             path.setAttribute('stroke-width', '2');
         });
+        this.svgLayer.querySelectorAll('text.cardinality-text, line.bridge-line').forEach(el => {
+            el.style.opacity = '';
+        });
+    }
+
+    /**
+     * Dim every table and connection element (path, cardinality label, bridge)
+     * that isn't entirely within the given set of table names. Remembered so
+     * it is re-applied after each re-render.
+     * @param {Set<string>|null} neighbourSet - Table names to keep bright, or null to clear
+     */
+    setNeighbourFilter(neighbourSet) {
+        this._neighbourSet = neighbourSet;
+        this.tables.forEach((table, name) => {
+            if (table.element)
+                table.element.classList.toggle(
+                    'search-dimmed',
+                    !!neighbourSet && !neighbourSet.has(name)
+                );
+        });
+        this.svgLayer.querySelectorAll('[data-from]').forEach(el => {
+            const dimmed =
+                !!neighbourSet &&
+                (!neighbourSet.has(el.getAttribute('data-from')) ||
+                    !neighbourSet.has(el.getAttribute('data-to')));
+            el.classList.toggle('search-dimmed', dimmed);
+        });
     }
 
     /**
@@ -2495,21 +2763,12 @@ export class DiagramRenderer {
      * @returns {string} Readable text color
      */
     getContrastingTextColor(color) {
-        if (!color) {
-            return '#ffffff';
+        let resolved = color;
+        const varMatch = /^var\(\s*(--[\w-]+)/.exec((color || '').trim());
+        if (varMatch && typeof document !== 'undefined') {
+            resolved = getComputedStyle(document.documentElement).getPropertyValue(varMatch[1]);
         }
-
-        const hex = color.trim().replace('#', '');
-        if (!/^[0-9a-fA-F]{6}$/.test(hex)) {
-            return '#ffffff';
-        }
-
-        const r = Number.parseInt(hex.slice(0, 2), 16);
-        const g = Number.parseInt(hex.slice(2, 4), 16);
-        const b = Number.parseInt(hex.slice(4, 6), 16);
-        const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-
-        return luminance > 0.58 ? '#0d1f2d' : '#f8fbff';
+        return pickTextColor(resolved);
     }
 }
 

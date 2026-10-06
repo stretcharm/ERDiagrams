@@ -2,153 +2,45 @@
 
 // Mock showToast since it depends on the DOM
 jest.mock('../js/utils.js', () => ({
-    showToast: jest.fn()
+    showToast: jest.fn(),
 }));
 
 import { SQLParser } from '../js/sql-parser.js';
 
-// We need to test the parser logic directly.
-// Since SQLParser uses ES modules, we'll test the parsing logic inline.
-
-// Minimal re-implementation for testing (avoids import issues with Jest + ES modules)
-class SQLParserTest {
-    constructor() {
-        this.tables = {};
-        this.pendingForeignKeys = [];
-        this.pendingIndexes = [];
-        this.dialect = null;
-    }
-
-    detectDialect(sql) {
-        const upper = sql.toUpperCase();
-        if (/\bSERIAL\b/.test(upper) || /\bGENERATED\s+(ALWAYS|BY\s+DEFAULT)\s+AS\s+IDENTITY\b/.test(upper)) return 'postgresql';
-        if (/\bAUTO_INCREMENT\b/.test(upper) || /\bENGINE\s*=/.test(upper)) return 'mysql';
-        if (/\bAUTOINCREMENT\b/.test(upper)) return 'sqlite';
-        return 'postgresql';
-    }
-
-    unquote(id) {
-        return id.replace(/^["`]/, '').replace(/["`]$/, '').trim();
-    }
-
-    splitStatements(sql) {
-        const statements = [];
-        let current = '';
-        let depth = 0;
-        let inSingleQuote = false;
-        let inDoubleQuote = false;
-        let inLineComment = false;
-
-        for (let i = 0; i < sql.length; i++) {
-            const ch = sql[i];
-            const next = sql[i + 1];
-
-            if (!inSingleQuote && !inDoubleQuote && ch === '-' && next === '-') {
-                inLineComment = true;
-                continue;
-            }
-            if (inLineComment) {
-                if (ch === '\n') { inLineComment = false; current += ' '; }
-                continue;
-            }
-            if (ch === "'" && !inDoubleQuote) inSingleQuote = !inSingleQuote;
-            else if (ch === '"' && !inSingleQuote) inDoubleQuote = !inDoubleQuote;
-
-            if (!inSingleQuote && !inDoubleQuote) {
-                if (ch === '(') depth++;
-                else if (ch === ')') depth--;
-                else if (ch === ';' && depth === 0) {
-                    statements.push(current.trim());
-                    current = '';
-                    continue;
-                }
-            }
-            current += ch;
-        }
-        if (current.trim()) statements.push(current.trim());
-        return statements;
-    }
-
-    splitTopLevel(text, delimiter) {
-        const parts = [];
-        let current = '';
-        let depth = 0;
-        let inSingleQuote = false;
-        let inDoubleQuote = false;
-
-        for (let i = 0; i < text.length; i++) {
-            const ch = text[i];
-            if (ch === "'" && !inDoubleQuote) inSingleQuote = !inSingleQuote;
-            else if (ch === '"' && !inSingleQuote) inDoubleQuote = !inDoubleQuote;
-
-            if (!inSingleQuote && !inDoubleQuote) {
-                if (ch === '(') depth++;
-                else if (ch === ')') depth--;
-                else if (ch === delimiter && depth === 0) {
-                    parts.push(current.trim());
-                    current = '';
-                    continue;
-                }
-            }
-            current += ch;
-        }
-        if (current.trim()) parts.push(current.trim());
-        return parts;
-    }
-
-    extractColumnList(text) {
-        const match = text.match(/\(([^)]+)\)/);
-        if (!match) return [];
-        return match[1].split(',').map(c => this.unquote(c.trim()));
-    }
-
-    tokenise(text) {
-        const tokens = [];
-        let current = '';
-        let depth = 0;
-        let inQuote = false;
-        let quoteChar = '';
-
-        for (let i = 0; i < text.length; i++) {
-            const ch = text[i];
-            if ((ch === "'" || ch === '"') && !inQuote) { inQuote = true; quoteChar = ch; current += ch; continue; }
-            if (inQuote && ch === quoteChar) { inQuote = false; current += ch; continue; }
-            if (!inQuote) {
-                if (ch === '(') { depth++; current += ch; continue; }
-                if (ch === ')') { depth--; current += ch; continue; }
-                if (/\s/.test(ch) && depth === 0) { if (current) tokens.push(current); current = ''; continue; }
-            }
-            current += ch;
-        }
-        if (current) tokens.push(current);
-        return tokens;
-    }
-}
-
-const parser = new SQLParserTest();
+const parser = new SQLParser();
 
 describe('SQLParser', () => {
     describe('detectDialect', () => {
         test('detects PostgreSQL from SERIAL keyword', () => {
-            expect(parser.detectDialect('CREATE TABLE users (id SERIAL PRIMARY KEY)')).toBe('postgresql');
+            expect(parser.detectDialect('CREATE TABLE users (id SERIAL PRIMARY KEY)')).toBe(
+                'postgresql'
+            );
         });
 
         test('detects MySQL from AUTO_INCREMENT keyword', () => {
-            expect(parser.detectDialect('CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY)')).toBe('mysql');
+            expect(
+                parser.detectDialect('CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY)')
+            ).toBe('mysql');
         });
 
         test('detects SQLite from AUTOINCREMENT keyword', () => {
-            expect(parser.detectDialect('CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT)')).toBe('sqlite');
+            expect(
+                parser.detectDialect('CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT)')
+            ).toBe('sqlite');
         });
 
         test('defaults to postgresql', () => {
-            expect(parser.detectDialect('CREATE TABLE users (id INT PRIMARY KEY)')).toBe('postgresql');
+            expect(parser.detectDialect('CREATE TABLE users (id INT PRIMARY KEY)')).toBe(
+                'postgresql'
+            );
         });
     });
 
     describe('splitStatements', () => {
         test('splits on semicolons', () => {
-            const result = parser.splitStatements('CREATE TABLE a (id INT); CREATE TABLE b (id INT);');
+            const result = parser.splitStatements(
+                'CREATE TABLE a (id INT); CREATE TABLE b (id INT);'
+            );
             expect(result).toHaveLength(2);
         });
 
@@ -254,6 +146,423 @@ describe('SQLParser', () => {
 
         test('leaves unquoted strings as-is', () => {
             expect(parser.unquote('users')).toBe('users');
+        });
+    });
+});
+
+describe('real SQLParser: ALTER TABLE PRIMARY KEY / UNIQUE (#56)', () => {
+    const parse = sql => new SQLParser().parse(sql);
+    const col = (r, t, c) => r.tables[t].columns.find(x => x.name === c);
+
+    test('pg_dump ALTER TABLE ONLY ... ADD CONSTRAINT PRIMARY KEY marks column', () => {
+        const r = parse(`
+            CREATE TABLE public.users (id integer NOT NULL, email text);
+            ALTER TABLE ONLY public.users ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+        `);
+        expect(r.errors).toEqual([]);
+        expect(col(r, 'users', 'id').primary_key).toBe(true);
+        expect(col(r, 'users', 'email').primary_key).toBeUndefined();
+    });
+
+    test('composite PRIMARY KEY marks both columns', () => {
+        const r = parse(`
+            CREATE TABLE t (a int, b int, c int);
+            ALTER TABLE t ADD PRIMARY KEY (a, b);
+        `);
+        expect(col(r, 't', 'a').primary_key).toBe(true);
+        expect(col(r, 't', 'b').primary_key).toBe(true);
+        expect(col(r, 't', 'c').primary_key).toBeUndefined();
+    });
+
+    test('ADD CONSTRAINT UNIQUE marks column unique', () => {
+        const r = parse(`
+            CREATE TABLE public.users (id integer, email text);
+            ALTER TABLE ONLY public.users ADD CONSTRAINT users_email_key UNIQUE (email);
+        `);
+        expect(col(r, 'users', 'email').unique).toBe(true);
+        expect(col(r, 'users', 'id').unique).toBeUndefined();
+    });
+
+    test('ALTER before CREATE still applies', () => {
+        const r = parse(`
+            ALTER TABLE t ADD CONSTRAINT t_pkey PRIMARY KEY (id);
+            CREATE TABLE t (id int);
+        `);
+        expect(col(r, 't', 'id').primary_key).toBe(true);
+    });
+});
+
+describe('real SQLParser: constraint detection and ON DELETE/UPDATE capture (#57)', () => {
+    const parse = sql => new SQLParser().parse(sql);
+    const names = (r, t) => r.tables[t].columns.map(c => c.name);
+
+    test('columns named key / checksum / unique_code are kept', () => {
+        const r = parse(`
+            CREATE TABLE settings (
+              id INT, key VARCHAR(100) NOT NULL, value TEXT,
+              checksum CHAR(64), checked_at TIMESTAMP, unique_code VARCHAR(20), index_order INT, keyword TEXT
+            );
+        `);
+        expect(names(r, 'settings')).toEqual([
+            'id',
+            'key',
+            'value',
+            'checksum',
+            'checked_at',
+            'unique_code',
+            'index_order',
+            'keyword',
+        ]);
+    });
+
+    test('real CHECK, UNIQUE and MySQL KEY lines are still not columns', () => {
+        const r = parse(`
+            CREATE TABLE t (
+              a INT, b INT,
+              CHECK (a > 0),
+              UNIQUE (a),
+              CONSTRAINT chk CHECK (b > 0),
+              KEY idx_b (b)
+            );
+        `);
+        expect(names(r, 't')).toEqual(['a', 'b']);
+        expect(r.tables.t.columns[0].unique).toBe(true);
+    });
+
+    test('unnamed UNIQUE KEY/INDEX lines are not columns; columns named unique* are kept', () => {
+        const r = parse(`
+            CREATE TABLE u (
+              email VARCHAR(50), unique VARCHAR(10), unique_code VARCHAR(50),
+              UNIQUE KEY (email),
+              UNIQUE INDEX (unique_code)
+            );
+        `);
+        expect(names(r, 'u')).toEqual(['email', 'unique', 'unique_code']);
+        expect(r.tables.u.columns[0].unique).toBe(true);
+    });
+
+    test('ON DELETE SET NULL ON UPDATE CASCADE captures only the actions', () => {
+        const r = parse(`
+            CREATE TABLE p (id INT PRIMARY KEY);
+            CREATE TABLE c (id INT, pid INT REFERENCES p(id) ON DELETE SET NULL ON UPDATE CASCADE NOT NULL);
+        `);
+        const fk = r.tables.c.columns.find(x => x.name === 'pid').foreign_key;
+        expect(fk.on_delete).toBe('SET NULL');
+        expect(fk.on_update).toBe('CASCADE');
+    });
+
+    test('ALTER TABLE FOREIGN KEY captures only the actions', () => {
+        const r = parse(`
+            CREATE TABLE p (id INT PRIMARY KEY);
+            CREATE TABLE c (id INT, pid INT);
+            ALTER TABLE c ADD CONSTRAINT fk FOREIGN KEY (pid) REFERENCES p (id) ON DELETE CASCADE ON UPDATE NO ACTION;
+        `);
+        const fk = r.tables.c.columns.find(x => x.name === 'pid').foreign_key;
+        expect(fk.on_delete).toBe('CASCADE');
+        expect(fk.on_update).toBe('NO ACTION');
+    });
+});
+
+describe('SQLParser - quoted, schema-qualified and bracketed identifiers (#58)', () => {
+    const parse = sql => new SQLParser().parse(sql);
+    const col = (r, t, c) => r.tables[t].columns.find(x => x.name === c);
+
+    test('quoted table and column names with spaces', () => {
+        const r = parse(`
+            CREATE TABLE "Order Items" ("Item Id" INT PRIMARY KEY, "weird: name" TEXT);
+            CREATE TABLE \`Order Notes\` (\`Note Id\` INT, item INT REFERENCES "Order Items" ("Item Id"));
+        `);
+        expect(Object.keys(r.tables)).toEqual(['Order Items', 'Order Notes']);
+        expect(r.tables['Order Items'].columns.map(c => c.name)).toEqual([
+            'Item Id',
+            'weird: name',
+        ]);
+        expect(col(r, 'Order Items', 'Item Id').primary_key).toBe(true);
+        expect(col(r, 'Order Notes', 'item').foreign_key.table).toBe('Order Items');
+        expect(col(r, 'Order Notes', 'item').foreign_key.column).toBe('Item Id');
+    });
+
+    test('schema-qualified names use the last part', () => {
+        const r = parse(`
+            CREATE TABLE public.users (id INT PRIMARY KEY);
+            CREATE TABLE public."Order Items" (id INT, uid INT REFERENCES public.users(id));
+            CREATE TABLE "public"."posts" (id INT, uid INT);
+            ALTER TABLE "public"."posts" ADD FOREIGN KEY (uid) REFERENCES \`shop\`.\`users\` (id);
+        `);
+        expect(Object.keys(r.tables)).toEqual(['users', 'Order Items', 'posts']);
+        expect(col(r, 'Order Items', 'uid').foreign_key.table).toBe('users');
+        expect(col(r, 'posts', 'uid').foreign_key.table).toBe('users');
+        expect(r.errors).toEqual([]);
+    });
+
+    test('SSMS-style script with GO separators and bracketed identifiers', () => {
+        const r = parse(`
+SET ANSI_NULLS ON
+GO
+SET QUOTED_IDENTIFIER ON
+GO
+CREATE TABLE [dbo].[Customers](
+    [Id] [int] IDENTITY(1,1) NOT NULL,
+    [Name] [nvarchar](100) NOT NULL,
+ CONSTRAINT [PK_Customers] PRIMARY KEY CLUSTERED
+(
+    [Id] ASC
+)WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF) ON [PRIMARY]
+) ON [PRIMARY]
+GO
+CREATE TABLE [dbo].[Orders](
+    [Id] [int] IDENTITY(1,1) NOT NULL,
+    [CustomerId] [int] NOT NULL,
+    [Order Date] [datetime] NULL,
+ CONSTRAINT [PK_Orders] PRIMARY KEY CLUSTERED ([Id] ASC) WITH (PAD_INDEX = OFF) ON [PRIMARY]
+) ON [PRIMARY]
+GO
+ALTER TABLE [dbo].[Orders]  WITH CHECK ADD  CONSTRAINT [FK_Orders_Customers] FOREIGN KEY([CustomerId])
+REFERENCES [dbo].[Customers] ([Id])
+GO
+ALTER TABLE [dbo].[Orders] CHECK CONSTRAINT [FK_Orders_Customers]
+GO
+`);
+        expect(r.errors).toEqual([]);
+        expect(Object.keys(r.tables)).toEqual(['Customers', 'Orders']);
+        expect(r.tables.Orders.columns.map(c => c.name)).toEqual([
+            'Id',
+            'CustomerId',
+            'Order Date',
+        ]);
+        expect(col(r, 'Orders', 'Id').primary_key).toBe(true);
+        expect(col(r, 'Orders', 'Id').auto_increment).toBe(true);
+        expect(col(r, 'Orders', 'Id').type).toBe('int');
+        expect(col(r, 'Orders', 'Order Date').primary_key).toBeUndefined();
+        expect(col(r, 'Customers', 'Id').primary_key).toBe(true);
+        expect(col(r, 'Orders', 'CustomerId').foreign_key).toEqual({
+            table: 'Customers',
+            column: 'Id',
+            cardinality: 'many-to-one',
+        });
+    });
+});
+
+describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause FKs (#59)', () => {
+    const parse = sql => new SQLParser().parse(sql);
+    const col = (r, t, c) => r.tables[t].columns.find(x => x.name === c);
+
+    test('DEFAULT at the end of a column definition is kept', () => {
+        const r = parse(`
+            CREATE TABLE t (
+                a int DEFAULT 5,
+                b text DEFAULT 'x',
+                c timestamp DEFAULT now(),
+                d int DEFAULT (0),
+                e varchar(10) DEFAULT 'a, b',
+                f text DEFAULT 'x'::text,
+                g int DEFAULT -1,
+                \`status\` enum('active','off') NOT NULL DEFAULT 'active'
+            );
+        `);
+        expect(col(r, 't', 'a').default).toBe('5');
+        expect(col(r, 't', 'b').default).toBe('x');
+        expect(col(r, 't', 'c').default).toBe('now()');
+        expect(col(r, 't', 'd').default).toBe('(0)');
+        expect(col(r, 't', 'e').default).toBe('a, b');
+        expect(col(r, 't', 'f').default).toBe("'x'::text");
+        expect(col(r, 't', 'g').default).toBe('-1');
+        expect(col(r, 't', 'status').default).toBe('active');
+        expect(col(r, 't', 'status').not_null).toBe(true);
+    });
+
+    test('DEFAULT followed by another keyword and ON DELETE SET DEFAULT', () => {
+        const r = parse(`
+            CREATE TABLE p (id int PRIMARY KEY);
+            CREATE TABLE t (
+                a int DEFAULT 5 NOT NULL,
+                b text DEFAULT 'x' UNIQUE,
+                p_id int REFERENCES p (id) ON DELETE SET DEFAULT
+            );
+        `);
+        expect(col(r, 't', 'a').default).toBe('5');
+        expect(col(r, 't', 'a').not_null).toBe(true);
+        expect(col(r, 't', 'b').default).toBe('x');
+        expect(col(r, 't', 'b').unique).toBe(true);
+        expect(col(r, 't', 'p_id').default).toBeUndefined();
+        expect(col(r, 't', 'p_id').foreign_key.on_delete).toBe('SET DEFAULT');
+    });
+
+    test('toYAML emits default', () => {
+        const parser = new SQLParser();
+        const yaml = parser.toYAML(parser.parse(`CREATE TABLE t (a int DEFAULT 5);`));
+        expect(yaml).toContain('default: "5"');
+    });
+
+    test('character varying and numeric keep their lengths', () => {
+        const r = parse(`
+            CREATE TABLE t (
+                a character varying(255) NOT NULL,
+                b character varying (50),
+                c numeric(10, 2),
+                d decimal(8,3) DEFAULT 0,
+                f double precision,
+                g character varying
+            );
+        `);
+        expect(col(r, 't', 'a').type).toBe('VARCHAR(255)');
+        expect(col(r, 't', 'b').type).toBe('VARCHAR(50)');
+        expect(col(r, 't', 'c').type).toBe('numeric(10, 2)');
+        expect(col(r, 't', 'd').type).toBe('decimal(8,3)');
+        expect(col(r, 't', 'f').type).toBe('DOUBLE PRECISION');
+        expect(col(r, 't', 'g').type).toBe('VARCHAR');
+    });
+
+    test('text after the table body does not leak into the last column', () => {
+        const r = parse(`CREATE TABLE child (id int, extra text) INHERITS (parent);`);
+        expect(r.errors).toEqual([]);
+        expect(col(r, 'child', 'extra').type).toBe('text');
+    });
+
+    test('composite table-level FOREIGN KEY links each column pair', () => {
+        const r = parse(`
+            CREATE TABLE orgs (id int, region_id int, PRIMARY KEY (id, region_id));
+            CREATE TABLE t (
+                org_id int, region_id int,
+                CONSTRAINT fk FOREIGN KEY (org_id, region_id) REFERENCES orgs (id, region_id) ON DELETE CASCADE
+            );
+        `);
+        expect(r.errors).toEqual([]);
+        expect(col(r, 't', 'org_id').foreign_key).toEqual({
+            table: 'orgs',
+            column: 'id',
+            cardinality: 'many-to-one',
+            on_delete: 'CASCADE',
+        });
+        expect(col(r, 't', 'region_id').foreign_key.column).toBe('region_id');
+    });
+
+    test('composite FK with mismatched column counts is reported, not dropped silently', () => {
+        const r = parse(`
+            CREATE TABLE o (id int, r int);
+            CREATE TABLE t (a int, b int, FOREIGN KEY (a, b) REFERENCES o (id));
+        `);
+        expect(r.errors).toHaveLength(1);
+        expect(r.errors[0]).toMatch(/2 column\(s\) but references 1/);
+        expect(col(r, 't', 'a').foreign_key).toBeUndefined();
+    });
+
+    test('REFERENCES without a column list defaults to the target primary key', () => {
+        const r = parse(`
+            CREATE TABLE settings (id int PRIMARY KEY);
+            CREATE TABLE t (
+                id int,
+                parent_id INT REFERENCES settings ON DELETE SET NULL,
+                FOREIGN KEY (id) REFERENCES settings
+            );
+        `);
+        expect(r.errors).toEqual([]);
+        expect(col(r, 't', 'parent_id').foreign_key).toEqual({
+            table: 'settings',
+            column: 'id',
+            cardinality: 'many-to-one',
+            on_delete: 'SET NULL',
+        });
+        expect(col(r, 't', 'id').foreign_key.column).toBe('id');
+    });
+
+    test('REFERENCES without a column list and no target primary key is reported', () => {
+        const r = parse(`
+            CREATE TABLE s (id int);
+            CREATE TABLE t (s_id int REFERENCES s);
+        `);
+        expect(r.errors).toHaveLength(1);
+        expect(r.errors[0]).toMatch(/no primary key/);
+    });
+
+    test('multi-clause ALTER TABLE keeps every foreign key with its own actions', () => {
+        const r = parse(`
+            CREATE TABLE a (id int PRIMARY KEY);
+            CREATE TABLE b (id int PRIMARY KEY);
+            CREATE TABLE t (a_id int, b_id int);
+            ALTER TABLE t
+                ADD CONSTRAINT fk1 FOREIGN KEY (a_id) REFERENCES a (id) ON DELETE CASCADE,
+                ADD CONSTRAINT fk2 FOREIGN KEY (b_id) REFERENCES b (id) ON DELETE SET NULL;
+        `);
+        expect(r.errors).toEqual([]);
+        expect(col(r, 't', 'a_id').foreign_key).toEqual({
+            table: 'a',
+            column: 'id',
+            cardinality: 'many-to-one',
+            on_delete: 'CASCADE',
+        });
+        expect(col(r, 't', 'b_id').foreign_key).toEqual({
+            table: 'b',
+            column: 'id',
+            cardinality: 'many-to-one',
+            on_delete: 'SET NULL',
+        });
+    });
+
+    test('composite UNIQUE does not mark each column unique', () => {
+        const r = parse(`
+            CREATE TABLE t (a int, b int, c int, UNIQUE (a, b), UNIQUE (c));
+            ALTER TABLE t ADD CONSTRAINT u UNIQUE (a, c);
+        `);
+        expect(col(r, 't', 'a').unique).toBeUndefined();
+        expect(col(r, 't', 'b').unique).toBeUndefined();
+        expect(col(r, 't', 'c').unique).toBe(true);
+    });
+
+    test('CREATE TEMPORARY / UNLOGGED TABLE are parsed', () => {
+        const r = parse(`
+            CREATE TEMPORARY TABLE a (id int);
+            CREATE UNLOGGED TABLE IF NOT EXISTS b (id int);
+            CREATE GLOBAL TEMP TABLE c (id int);
+        `);
+        expect(Object.keys(r.tables)).toEqual(['a', 'b', 'c']);
+    });
+});
+
+describe('SQLParser - YAML quoting and FK case resolution (#60)', () => {
+    const jsyaml = require('js-yaml');
+    const roundTrip = sql => {
+        const p = new SQLParser();
+        return jsyaml.load(p.toYAML(p.parse(sql)));
+    };
+
+    test('awkward table and column names round-trip exactly', () => {
+        const y = roundTrip(`
+            CREATE TABLE "order items" ("yes" int, "null" int, "123" int, "a:b" int, "#tag" int, "col # 1" int);
+            CREATE TABLE "no" (id int);
+        `);
+        expect(Object.keys(y.tables)).toEqual(['order items', 'no']);
+        expect(y.tables['order items'].columns.map(c => c.name)).toEqual([
+            'yes',
+            'null',
+            '123',
+            'a:b',
+            '#tag',
+            'col # 1',
+        ]);
+    });
+
+    test('defaults and FK targets are quoted', () => {
+        const y = roundTrip(`
+            CREATE TABLE "my tbl" ("my id" int PRIMARY KEY);
+            CREATE TABLE t (r int DEFAULT 5, s text DEFAULT 'a: b # c', f int REFERENCES "my tbl"("my id"));
+        `);
+        const cols = y.tables.t.columns;
+        expect(cols[0].default).toBe('5');
+        expect(cols[1].default).toBe('a: b # c');
+        expect(cols[2].foreign_key).toMatchObject({ table: 'my tbl', column: 'my id' });
+    });
+
+    test('FK references resolve case-insensitively to the declared spelling', () => {
+        const p = new SQLParser();
+        const r = p.parse(`
+            CREATE TABLE users (id int PRIMARY KEY);
+            CREATE TABLE posts (uid int REFERENCES Users(ID));
+        `);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.posts.columns[0].foreign_key).toMatchObject({
+            table: 'users',
+            column: 'id',
         });
     });
 });
