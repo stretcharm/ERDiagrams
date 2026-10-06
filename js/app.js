@@ -22,6 +22,7 @@ import { sqlParser } from './sql-parser.js?v=20261002-4';
 import { mermaidConverter } from './mermaid.js?v=20261006-1';
 import { dbmlConverter } from './dbml.js?v=20261006-2';
 import { plantUmlConverter } from './plantuml.js?v=20261006-7';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261006-10';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -2937,6 +2938,9 @@ class ERDiagramApp {
         } else if (format === 'mermaid') {
             label = 'Mermaid';
             ({ text, warnings } = mermaidConverter.toMermaid(this.yamlData));
+        } else if (format === 'dictionary') {
+            label = 'Dictionary';
+            ({ text, warnings } = dataDictionaryGenerator.toMarkdown(this.yamlData));
         } else if (format === 'plantuml') {
             label = 'PlantUML';
             ({ text, warnings } = plantUmlConverter.toPlantUml(this.yamlData));
