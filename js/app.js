@@ -11,12 +11,14 @@ import {
     clamp,
     zoomAnchoredPan,
     withAlpha,
+    downloadFile,
 } from './utils.js?v=20261002-4';
 import { stateManager } from './state.js?v=20261002-4';
 import { layoutEngine } from './layout-engine.js?v=20261002-4';
 import { diagramRenderer } from './diagram-renderer.js?v=20261002-4';
 import { exportManager } from './export.js?v=20261002-4';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
+import { mermaidConverter } from './mermaid.js?v=20261006-1';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -140,6 +142,10 @@ class ERDiagramApp {
             sqlInput: document.getElementById('sqlInput'),
             sqlDialectBadge: document.getElementById('sqlDialectDetected'),
             sqlParseErrors: document.getElementById('sqlParseErrors'),
+            // Mermaid
+            mermaidModal: document.getElementById('mermaidModal'),
+            mermaidInput: document.getElementById('mermaidInput'),
+            mermaidParseErrors: document.getElementById('mermaidParseErrors'),
             // Drop overlay
             dropOverlay: document.getElementById('dropOverlay'),
             // Settings modal/button
@@ -268,6 +274,9 @@ class ERDiagramApp {
         document.getElementById('exportSVGBtn').addEventListener('click', () => this.exportAsSVG());
         document.getElementById('exportSQLBtn').addEventListener('click', () => this.exportAsSQL());
         document
+            .getElementById('exportMermaidBtn')
+            .addEventListener('click', () => this.exportAsMermaid());
+        document
             .getElementById('copyShareLinkBtn')
             .addEventListener('click', () => this.copyShareLink());
         window.addEventListener('hashchange', () => {
@@ -301,6 +310,17 @@ class ERDiagramApp {
         document
             .getElementById('cancelSQLBtn')
             .addEventListener('click', () => this.hideSQLModal());
+
+        // Mermaid Import
+        document
+            .getElementById('importMermaidBtn')
+            .addEventListener('click', () => this.showMermaidModal());
+        document
+            .getElementById('loadMermaidBtn')
+            .addEventListener('click', () => this.importMermaid());
+        document
+            .getElementById('cancelMermaidBtn')
+            .addEventListener('click', () => this.hideMermaidModal());
 
         // SQL input dialect auto-detect
         this.elements.sqlInput.addEventListener(
@@ -468,6 +488,12 @@ class ERDiagramApp {
         this.elements.sqlModal.addEventListener('click', e => {
             if (e.target === this.elements.sqlModal) {
                 this.hideSQLModal();
+            }
+        });
+
+        this.elements.mermaidModal.addEventListener('click', e => {
+            if (e.target === this.elements.mermaidModal) {
+                this.hideMermaidModal();
             }
         });
 
@@ -952,6 +978,79 @@ class ERDiagramApp {
         return true;
     }
 
+    /**
+     * Show Mermaid import modal
+     */
+    showMermaidModal() {
+        this.openModal(this.elements.mermaidModal);
+        this.elements.mermaidInput.focus();
+        this.elements.mermaidParseErrors.style.display = 'none';
+    }
+
+    /**
+     * Hide Mermaid import modal
+     */
+    hideMermaidModal() {
+        this.closeModal(this.elements.mermaidModal);
+    }
+
+    /**
+     * Import Mermaid erDiagram → parse → convert to YAML → render diagram
+     * @returns {Promise<boolean>} Whether the diagram was loaded
+     */
+    async importMermaid() {
+        const text = this.elements.mermaidInput.value.trim();
+        if (!text) {
+            showToast('Please enter a Mermaid erDiagram', 'warning');
+            return false;
+        }
+
+        const result = mermaidConverter.parse(text);
+
+        if (result.errors.length > 0) {
+            this.showMermaidModal();
+            this.elements.mermaidParseErrors.textContent = result.errors.join('\n');
+            this.elements.mermaidParseErrors.style.display = 'block';
+        } else {
+            this.elements.mermaidParseErrors.style.display = 'none';
+        }
+
+        const tableCount = Object.keys(result.tables).length;
+        if (tableCount === 0) {
+            showToast('No entities found. Check that the text starts with "erDiagram".', 'error');
+            return false;
+        }
+
+        const yamlText = jsyaml.dump({ tables: result.tables }, { lineWidth: -1 });
+        this.elements.yamlInput.value = yamlText;
+        if (!(await this.loadYAMLText(yamlText))) return false;
+        if (result.errors.length === 0) {
+            this.hideMermaidModal();
+        }
+
+        if (!this.editorOpen) {
+            this.toggleEditor(true);
+        }
+
+        const relCount = Object.values(result.tables).reduce(
+            (sum, t) => sum + t.columns.filter(c => c.foreign_key).length,
+            0
+        );
+        showToast(
+            `Imported ${tableCount} tables and ${relCount} relationships from Mermaid`,
+            'success'
+        );
+        if (result.errors.length > 0) {
+            showToast(
+                `${result.errors.length} line(s) could not be parsed and were skipped`,
+                'warning',
+                8000
+            );
+        }
+        result.warnings.forEach(w => showToast(w, 'warning', 8000));
+        return true;
+    }
+
     // ──────────────────────────────────────────────
     // YAML Editor Panel (split view)
     // ──────────────────────────────────────────────
@@ -1160,7 +1259,10 @@ class ERDiagramApp {
                 const content = evt.target.result;
                 const ext = file.name.split('.').pop().toLowerCase();
 
-                if (ext === 'sql') {
+                if (ext === 'mmd' || ext === 'mermaid') {
+                    this.elements.mermaidInput.value = content;
+                    this.importMermaid();
+                } else if (ext === 'sql') {
                     // Import as SQL
                     this.elements.sqlInput.value = content;
                     if (await this.importSQL()) {
@@ -1175,7 +1277,10 @@ class ERDiagramApp {
                 } else {
                     // Try to detect content type
                     const trimmed = content.trim();
-                    if (
+                    if (/^\s*erDiagram\b/m.test(trimmed)) {
+                        this.elements.mermaidInput.value = content;
+                        this.importMermaid();
+                    } else if (
                         /^\s*CREATE\s+TABLE/im.test(trimmed) ||
                         /^\s*ALTER\s+TABLE/im.test(trimmed)
                     ) {
@@ -2520,6 +2625,20 @@ class ERDiagramApp {
             return;
         }
         exportManager.exportAsSQL(this.yamlData, 'postgresql', 'schema.sql');
+    }
+
+    /**
+     * Export as Mermaid erDiagram, warning about anything Mermaid can't represent
+     */
+    exportAsMermaid() {
+        if (!this.yamlData) {
+            showToast('No diagram to export', 'warning');
+            return;
+        }
+        const { text, warnings } = mermaidConverter.toMermaid(this.yamlData);
+        downloadFile(text, 'schema.mmd', 'text/plain');
+        showToast('Mermaid exported', 'success');
+        warnings.forEach(w => showToast(w, 'warning', 8000));
     }
 
     async copyShareLink() {
