@@ -2,7 +2,7 @@
 
 import { CONFIG } from './config.js?v=20261002-4';
 import { createSVGElement, rectanglesOverlap, pickTextColor } from './utils.js?v=20261002-4';
-import { layoutEngine } from './layout-engine.js?v=20261002-4';
+import { layoutEngine } from './layout-engine.js?v=20261006-2';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -180,6 +180,26 @@ export class DiagramRenderer {
         if (settings.focusedGroup && data.groups?.[settings.focusedGroup]) {
             this.virtualizationActive = false;
             this.renderFocusMode(data, positions, settings.focusedGroup);
+            return;
+        }
+
+        // Table focus mode: render only the focused table and its neighbours, no groups
+        if (settings.focusedTables) {
+            this.virtualizationActive = false;
+            settings.focusedTables.forEach(tableName => {
+                if (!data.tables[tableName]) return;
+                this.renderTable(
+                    tableName,
+                    data.tables[tableName],
+                    positions[tableName] || { x: 0, y: 0 }
+                );
+            });
+            afterLayout(() => {
+                this.renderRelationships(
+                    this.renderSettings.lineStyle,
+                    this.renderSettings.showCardinality
+                );
+            });
             return;
         }
 
@@ -813,6 +833,20 @@ export class DiagramRenderer {
             );
         };
         controls.appendChild(limitBtn);
+
+        const focusBtn = document.createElement('button');
+        focusBtn.className = 'table-control-btn table-focus-btn';
+        focusBtn.type = 'button';
+        focusBtn.textContent = '⊙';
+        focusBtn.title = 'Focus on this table and its directly linked tables';
+        focusBtn.setAttribute('aria-label', `Focus on table ${tableName}`);
+        focusBtn.onclick = e => {
+            e.stopPropagation();
+            table.dispatchEvent(
+                new CustomEvent('er:table-focus', { bubbles: true, detail: { tableName } })
+            );
+        };
+        controls.appendChild(focusBtn);
 
         headerRow.appendChild(controls);
         header.appendChild(headerRow);

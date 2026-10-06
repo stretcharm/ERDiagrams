@@ -1,7 +1,7 @@
 // Web Worker: offloads layout calculation from the main thread.
 // Runs as a module worker (new Worker(..., { type: 'module' })).
 
-import { LayoutEngine } from './layout-engine.js?v=20261002-4';
+import { LayoutEngine } from './layout-engine.js?v=20261006-2';
 
 const engine = new LayoutEngine();
 
