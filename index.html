@@ -250,6 +250,22 @@
                                 🌱 PlantUML
                             </button>
                             <button
+                                id="exportDictionaryMdBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Export data dictionary as Markdown"
+                            >
+                                📖 Dictionary (Markdown)
+                            </button>
+                            <button
+                                id="exportDictionaryHtmlBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Export data dictionary as HTML"
+                            >
+                                📖 Dictionary (HTML)
+                            </button>
+                            <button
                                 id="copySQLBtn"
                                 class="btn btn-secondary actions-menu-btn"
                                 data-menu-action="true"
@@ -280,6 +296,14 @@
                                 aria-label="Copy PlantUML to clipboard"
                             >
                                 📋 Copy PlantUML
+                            </button>
+                            <button
+                                id="copyDictionaryBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Copy data dictionary (Markdown) to clipboard"
+                            >
+                                📋 Copy Dictionary (Markdown)
                             </button>
                             <button
                                 id="copyShareLinkBtn"
@@ -1107,7 +1131,8 @@ tables:     # required — table definitions</code></pre>
         <script type="module" src="js/mermaid.js?v=20261006-1"></script>
         <script type="module" src="js/dbml.js?v=20261006-2"></script>
         <script type="module" src="js/plantuml.js?v=20261006-7"></script>
-        <script type="module" src="js/app.js?v=20261006-9"></script>
+        <script type="module" src="js/data-dictionary.js?v=20261006-10"></script>
+        <script type="module" src="js/app.js?v=20261006-10"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>

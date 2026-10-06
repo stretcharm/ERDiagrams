@@ -21,6 +21,7 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
     - SQL DDL (PostgreSQL, MySQL, SQLite, SQL Server)
     - DBML (dbdiagram.io)
     - PlantUML (entity notation)
+    - Data dictionary (Markdown or standalone HTML, grouped by `groups`)
     - YAML copied to the clipboard
     - Shareable links with the diagram compressed into the URL fragment
 - **SQL Import**: Paste `CREATE TABLE` / `ALTER TABLE` DDL (PostgreSQL, MySQL, SQLite or SQL Server, including `GO` batches and quoted/bracketed/schema-qualified names) to generate the YAML
@@ -154,6 +155,7 @@ ERDiagrams/
 │   ├── export.js           # Export functionality
 │   ├── dbml.js             # DBML import/export
 │   ├── plantuml.js         # PlantUML export
+│   ├── data-dictionary.js  # Markdown/HTML data dictionary export
 │   └── sql-parser.js       # SQL DDL → YAML import
 ├── tests/                  # Jest test suites
 ├── samples/                # Example schemas (adventureworks, chinook, Festive50, musicbrainz, northwind, omop, scott)
