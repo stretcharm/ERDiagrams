@@ -1,6 +1,6 @@
 // Test Suite for Diagram Renderer (routing/pathfinding internals)
 
-import { DiagramRenderer, MinHeap } from '../js/diagram-renderer.js';
+import { DiagramRenderer, MinHeap, edgeKey } from '../js/diagram-renderer.js';
 import { layoutEngine } from '../js/layout-engine.js';
 
 describe('MinHeap', () => {
@@ -801,6 +801,37 @@ describe('DiagramRenderer', () => {
 
             renderer.setNeighbourFilter(new Set(['a', 'b']));
             expect(dimmedPairs('line.bridge-line')).toEqual(['b>c']);
+        });
+
+        test('edge keys keep only the listed connections bright (join path)', () => {
+            renderer.relationships.push({
+                from: 'a',
+                to: 'b',
+                fromField: 'z',
+                toField: 'y',
+                cardinality: 'many-to-one',
+            });
+            renderer.renderRelationships('orthogonal', true);
+            const brightFields = () =>
+                Array.from(renderer.svgLayer.querySelectorAll('path.connection-line'))
+                    .filter(el => !el.classList.contains('search-dimmed'))
+                    .map(el => el.getAttribute('data-from-field'));
+
+            renderer.setNeighbourFilter(
+                new Set(['a', 'b']),
+                new Set([edgeKey('a', 'x', 'b', 'y')])
+            );
+            expect(brightFields()).toEqual(['x']);
+            expect(renderer.tables.get('a').element.classList.contains('search-dimmed')).toBe(
+                false
+            );
+            expect(renderer.tables.get('c').element.classList.contains('search-dimmed')).toBe(true);
+
+            renderer.renderRelationships('orthogonal', true);
+            expect(brightFields()).toEqual(['x']);
+
+            renderer.setNeighbourFilter(null);
+            expect(brightFields()).toEqual(['x', 'p', 'z']);
         });
 
         test('highlightTable dims labels of unrelated edges and is re-applied after render', () => {

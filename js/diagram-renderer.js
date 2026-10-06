@@ -7,6 +7,13 @@ import { layoutEngine } from './layout-engine.js?v=20261006-8';
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
 
+/**
+ * Identify one FK connection (FK table/column → referenced table/column) for setNeighbourFilter.
+ * @returns {string} Key
+ */
+export const edgeKey = (from, fromField, to, toField) =>
+    JSON.stringify([from, fromField, to, toField]);
+
 // Coarse routing-grid cell size, in px: fine enough to find gaps between
 // tables, coarse enough to keep the lattice small for 100+ table diagrams.
 const ROUTING_GRID_CELL = 14;
@@ -80,6 +87,7 @@ export class DiagramRenderer {
         // Active search filters, re-applied after every renderRelationships
         this._highlightedTable = null;
         this._neighbourSet = null;
+        this._neighbourEdgeKeys = null;
         this.tableGroups = new Map();
         this.isDetailedView = true;
         this.renderSettings = {
@@ -1245,7 +1253,8 @@ export class DiagramRenderer {
 
         // Freshly built paths, labels and bridges start undimmed; re-apply the active filters
         if (this._highlightedTable) this.highlightTable(this._highlightedTable);
-        if (this._neighbourSet) this.setNeighbourFilter(this._neighbourSet);
+        if (this._neighbourSet)
+            this.setNeighbourFilter(this._neighbourSet, this._neighbourEdgeKeys);
     }
 
     /**
@@ -2568,6 +2577,8 @@ export class DiagramRenderer {
                             class: 'bridge-line',
                             'data-from': vPath.getAttribute('data-from'),
                             'data-to': vPath.getAttribute('data-to'),
+                            'data-from-field': vPath.getAttribute('data-from-field'),
+                            'data-to-field': vPath.getAttribute('data-to-field'),
                             x1: cx,
                             y1: cy - gapR + 1,
                             x2: cx,
@@ -2772,9 +2783,12 @@ export class DiagramRenderer {
      * that isn't entirely within the given set of table names. Remembered so
      * it is re-applied after each re-render.
      * @param {Set<string>|null} neighbourSet - Table names to keep bright, or null to clear
+     * @param {Set<string>|null} [edgeKeys] - When given, only connections whose
+     *     edgeKey(from, fromField, to, toField) is in the set stay bright
      */
-    setNeighbourFilter(neighbourSet) {
+    setNeighbourFilter(neighbourSet, edgeKeys = null) {
         this._neighbourSet = neighbourSet;
+        this._neighbourEdgeKeys = edgeKeys;
         this.tables.forEach((table, name) => {
             if (table.element)
                 table.element.classList.toggle(
@@ -2783,10 +2797,19 @@ export class DiagramRenderer {
                 );
         });
         this.svgLayer.querySelectorAll('[data-from]').forEach(el => {
+            const [from, to] = [el.getAttribute('data-from'), el.getAttribute('data-to')];
             const dimmed =
                 !!neighbourSet &&
-                (!neighbourSet.has(el.getAttribute('data-from')) ||
-                    !neighbourSet.has(el.getAttribute('data-to')));
+                (edgeKeys
+                    ? !edgeKeys.has(
+                          edgeKey(
+                              from,
+                              el.getAttribute('data-from-field'),
+                              to,
+                              el.getAttribute('data-to-field')
+                          )
+                      )
+                    : !neighbourSet.has(from) || !neighbourSet.has(to));
             el.classList.toggle('search-dimmed', dimmed);
         });
     }
