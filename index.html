@@ -33,7 +33,7 @@
         ></script>
 
         <!-- Styles -->
-        <link rel="stylesheet" href="css/styles.css?v=20261006-11" />
+        <link rel="stylesheet" href="css/styles.css?v=20261007-2" />
     </head>
     <body data-theme="dark">
         <!-- Skip to main content link for accessibility -->
@@ -168,6 +168,14 @@
                                 aria-label="Find join path between two tables"
                             >
                                 🧭 Find join path
+                            </button>
+                            <button
+                                id="compareSchemaBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Compare with another schema version"
+                            >
+                                ⇄ Compare schema
                             </button>
                         </div>
 
@@ -472,6 +480,52 @@
                     <textarea id="pathSqlOutput" class="path-sql" rows="6" readonly></textarea>
                     <div class="path-panel-actions">
                         <button id="copyPathSqlBtn" class="btn btn-small btn-secondary">
+                            📋 Copy SQL
+                        </button>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- Schema Diff Panel -->
+            <aside id="diffPanel" class="diff-panel" aria-labelledby="diffPanelTitle" hidden>
+                <div class="issues-panel-header">
+                    <h4 id="diffPanelTitle">⇄ Schema Diff</h4>
+                    <button
+                        id="closeDiffBtn"
+                        class="btn btn-small btn-secondary"
+                        aria-label="Close schema diff"
+                    >
+                        ✕
+                    </button>
+                </div>
+                <div class="path-panel-body">
+                    <p class="path-status">
+                        The schema loaded here is the <strong>base (old)</strong> version; the
+                        current diagram is the <strong>new</strong> version.
+                    </p>
+                    <label for="diffInput">Base schema (YAML, SQL DDL, Mermaid or DBML)</label>
+                    <textarea id="diffInput" class="path-sql" rows="6"></textarea>
+                    <input
+                        type="file"
+                        id="diffFileInput"
+                        accept=".yml,.yaml,.sql,.mmd,.mermaid,.dbml,.txt"
+                        hidden
+                    />
+                    <div class="path-panel-actions">
+                        <button id="diffFileBtn" class="btn btn-small btn-secondary">
+                            📂 Choose file
+                        </button>
+                        <button id="runDiffBtn" class="btn btn-small">Compare</button>
+                        <button id="clearDiffBtn" class="btn btn-small btn-secondary">Clear</button>
+                    </div>
+                    <p id="diffStatus" class="path-status" aria-live="polite"></p>
+                    <div id="diffList" class="issues-list"></div>
+                    <label for="diffSqlOutput"
+                        >Migration SQL (<span id="diffDialect"></span>)</label
+                    >
+                    <textarea id="diffSqlOutput" class="path-sql" rows="8" readonly></textarea>
+                    <div class="path-panel-actions">
+                        <button id="copyDiffSqlBtn" class="btn btn-small btn-secondary">
                             📋 Copy SQL
                         </button>
                     </div>
@@ -1166,15 +1220,16 @@ tables:     # required — table definitions</code></pre>
         <script type="module" src="js/utils.js?v=20261006-8"></script>
         <script type="module" src="js/state.js?v=20261006-8"></script>
         <script type="module" src="js/layout-engine.js?v=20261006-8"></script>
-        <script type="module" src="js/diagram-renderer.js?v=20261006-11"></script>
-        <script type="module" src="js/export.js?v=20261006-11"></script>
+        <script type="module" src="js/diagram-renderer.js?v=20261007-2"></script>
+        <script type="module" src="js/export.js?v=20261007-2"></script>
         <script type="module" src="js/sql-parser.js?v=20261002-4"></script>
         <script type="module" src="js/mermaid.js?v=20261006-1"></script>
         <script type="module" src="js/dbml.js?v=20261006-2"></script>
         <script type="module" src="js/plantuml.js?v=20261006-7"></script>
         <script type="module" src="js/data-dictionary.js?v=20261006-10"></script>
         <script type="module" src="js/join-path.js?v=20261006-11"></script>
-        <script type="module" src="js/app.js?v=20261006-14"></script>
+        <script type="module" src="js/schema-diff.js?v=20261007-2"></script>
+        <script type="module" src="js/app.js?v=20261007-2"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>
