@@ -54,6 +54,7 @@
                         <div class="actions-menu-title">Data</div>
                         <button id="loadYamlBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Load YAML data" role="menuitem">📁 Load YAML</button>
                         <button id="importSQLBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Import SQL DDL" role="menuitem">🗄️ Import SQL</button>
+                        <button id="importMermaidBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Import Mermaid erDiagram" role="menuitem">🧜 Import Mermaid</button>
                         <button id="sampleBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Load sample data" role="menuitem">📋 Sample</button>
                         <button id="toggleEditorBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Toggle YAML editor panel" role="menuitem">📝 Toggle Editor</button>
                     </div>
@@ -85,6 +86,7 @@
                         <button id="exportPNGBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as PNG" role="menuitem">🖼️ PNG</button>
                         <button id="exportSVGBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as SVG" role="menuitem">📐 SVG</button>
                         <button id="exportSQLBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as SQL" role="menuitem">💾 SQL</button>
+                        <button id="exportMermaidBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Export as Mermaid erDiagram" role="menuitem">🧜 Mermaid</button>
                         <button id="copyShareLinkBtn" class="btn btn-secondary actions-menu-btn" data-menu-action="true" aria-label="Copy shareable link" role="menuitem">🔗 Copy Link</button>
                     </div>
                 </div>
@@ -283,6 +285,35 @@ CREATE TABLE posts (
         </div>
     </div>
 
+    <!-- Mermaid Import Modal -->
+    <div id="mermaidModal" class="modal" role="dialog" aria-labelledby="mermaidModalTitle" aria-modal="true">
+        <div class="modal-content modal-content-wide">
+            <span class="close-btn" onclick="document.getElementById('mermaidModal').style.display='none'" aria-label="Close modal">&times;</span>
+            <h3 id="mermaidModalTitle">🧜 Import Mermaid erDiagram</h3>
+            <p>Paste a Mermaid <code>erDiagram</code> below. Relationship labels are not kept, and missing FK columns are added automatically.</p>
+            <textarea
+                id="mermaidInput"
+                class="yaml-input sql-input"
+                placeholder="erDiagram
+    CUSTOMER ||--o{ ORDER : places
+    CUSTOMER {
+        int id PK
+        string name
+    }
+    ORDER {
+        int id PK
+        int customer_id FK
+    }"
+                aria-label="Mermaid erDiagram input"
+            ></textarea>
+            <div id="mermaidParseErrors" class="parse-errors" style="display:none;"></div>
+            <div style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end;">
+                <button id="cancelMermaidBtn" class="btn btn-secondary">Cancel</button>
+                <button id="loadMermaidBtn" class="btn">Import & Generate Diagram</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Settings Modal -->
     <div id="settingsModal" class="modal" role="dialog" aria-labelledby="settingsModalTitle" aria-modal="true">
         <div class="modal-content">
@@ -335,7 +366,7 @@ CREATE TABLE posts (
     <div id="dropOverlay" class="drop-overlay" style="display:none;">
         <div class="drop-overlay-content">
             <div class="drop-icon">📂</div>
-            <div class="drop-text">Drop .sql or .yml file here</div>
+            <div class="drop-text">Drop .sql, .yml or .mmd file here</div>
         </div>
     </div>
 
@@ -469,7 +500,8 @@ tables:     # required — table definitions</code></pre>
     <script type="module" src="js/diagram-renderer.js?v=20260705-1"></script>
     <script type="module" src="js/export.js?v=20260705-2"></script>
     <script type="module" src="js/sql-parser.js?v=20260705-1"></script>
-    <script type="module" src="js/app.js?v=20260705-3"></script>
+    <script type="module" src="js/mermaid.js?v=20261006-1"></script>
+    <script type="module" src="js/app.js?v=20261006-1"></script>
 
     <!-- Service Worker for PWA support (optional) -->
     <script>
