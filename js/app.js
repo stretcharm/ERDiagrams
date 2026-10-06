@@ -287,6 +287,15 @@ class ERDiagramApp {
             .getElementById('exportDBMLBtn')
             .addEventListener('click', () => this.exportAsDBML());
         document
+            .getElementById('copySQLBtn')
+            .addEventListener('click', () => this.copyExportText('sql'));
+        document
+            .getElementById('copyMermaidBtn')
+            .addEventListener('click', () => this.copyExportText('mermaid'));
+        document
+            .getElementById('copyDBMLBtn')
+            .addEventListener('click', () => this.copyExportText('dbml'));
+        document
             .getElementById('copyShareLinkBtn')
             .addEventListener('click', () => this.copyShareLink());
         window.addEventListener('hashchange', () => {
@@ -2783,6 +2792,13 @@ class ERDiagramApp {
     }
 
     /**
+     * SQL dialect used by the SQL export and copy actions
+     */
+    getSQLDialect() {
+        return 'postgresql';
+    }
+
+    /**
      * Export as SQL
      */
     exportAsSQL() {
@@ -2790,7 +2806,7 @@ class ERDiagramApp {
             showToast('No diagram to export', 'warning');
             return;
         }
-        exportManager.exportAsSQL(this.yamlData, 'postgresql', 'schema.sql');
+        exportManager.exportAsSQL(this.yamlData, this.getSQLDialect(), 'schema.sql');
     }
 
     /**
@@ -2819,6 +2835,38 @@ class ERDiagramApp {
         downloadFile(text, 'schema.dbml', 'text/plain');
         showToast('DBML exported', 'success');
         warnings.forEach(w => showToast(w, 'warning', 8000));
+    }
+
+    /**
+     * Copy a text export (sql | mermaid | dbml) to the clipboard. Generates the
+     * same text as the matching download, with the same warnings.
+     */
+    async copyExportText(format) {
+        if (!this.yamlData) {
+            showToast('No diagram to copy', 'warning');
+            return;
+        }
+        let label;
+        let text;
+        let warnings = [];
+        if (format === 'sql') {
+            label = 'SQL';
+            text = exportManager.generateSQL(this.yamlData.tables, this.getSQLDialect());
+        } else if (format === 'mermaid') {
+            label = 'Mermaid';
+            ({ text, warnings } = mermaidConverter.toMermaid(this.yamlData));
+        } else {
+            label = 'DBML';
+            ({ text, warnings } = dbmlConverter.toDbml(this.yamlData));
+        }
+        const ok = await copyToClipboard(text);
+        showToast(
+            ok ? `${label} copied to clipboard` : `Failed to copy ${label}`,
+            ok ? 'success' : 'error'
+        );
+        if (ok) {
+            warnings.forEach(w => showToast(w, 'warning', 8000));
+        }
     }
 
     async copyShareLink() {
