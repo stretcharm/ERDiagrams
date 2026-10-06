@@ -1,0 +1,1957 @@
+# format: erd-schema
+# dialect: postgresql
+# imported: 2026-10-02T17:41:14.353Z
+
+settings:
+  detail_mode: detailed
+  column_mode: all
+  max_visible_columns: 10
+
+groups:
+  clinical:
+    name: "Clinical Data"
+    color: "#3a6a8a"
+    tables:
+      - person
+      - observation_period
+      - visit_occurrence
+      - visit_detail
+      - condition_occurrence
+      - drug_exposure
+      - procedure_occurrence
+      - device_exposure
+      - measurement
+      - observation
+      - death
+      - note
+      - note_nlp
+      - specimen
+      - fact_relationship
+      - episode
+      - episode_event
+
+  health_system:
+    name: "Health System"
+    color: "#4a7c59"
+    tables:
+      - location
+      - care_site
+      - provider
+
+  economics:
+    name: "Health Economics"
+    color: "#8a6a3a"
+    tables:
+      - payer_plan_period
+      - cost
+
+  derived:
+    name: "Derived Elements"
+    color: "#7a4a7a"
+    tables:
+      - drug_era
+      - dose_era
+      - condition_era
+
+  metadata:
+    name: "Metadata"
+    color: "#8a3a3a"
+    tables:
+      - metadata
+      - cdm_source
+
+  vocabulary:
+    name: "Vocabulary"
+    color: "#3a7a7a"
+    tables:
+      - concept
+      - vocabulary
+      - domain
+      - concept_class
+      - concept_relationship
+      - relationship
+      - concept_synonym
+      - concept_ancestor
+      - source_to_concept_map
+      - drug_strength
+
+  results:
+    name: "Results"
+    color: "#6a6a3a"
+    tables:
+      - cohort
+      - cohort_definition
+
+tables:
+  person:
+    columns:
+      - name: person_id
+        type: integer
+        primary_key: true
+      - name: gender_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: year_of_birth
+        type: integer
+        not_null: true
+      - name: month_of_birth
+        type: integer
+      - name: day_of_birth
+        type: integer
+      - name: birth_datetime
+        type: TIMESTAMP
+      - name: race_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: ethnicity_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: location_id
+        type: integer
+        foreign_key:
+          table: location
+          column: location_id
+          cardinality: "many-to-one"
+      - name: provider_id
+        type: integer
+        foreign_key:
+          table: provider
+          column: provider_id
+          cardinality: "many-to-one"
+      - name: care_site_id
+        type: integer
+        foreign_key:
+          table: care_site
+          column: care_site_id
+          cardinality: "many-to-one"
+      - name: person_source_value
+        type: "varchar(50)"
+      - name: gender_source_value
+        type: "varchar(50)"
+      - name: gender_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: race_source_value
+        type: "varchar(50)"
+      - name: race_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: ethnicity_source_value
+        type: "varchar(50)"
+      - name: ethnicity_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  observation_period:
+    columns:
+      - name: observation_period_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: observation_period_start_date
+        type: date
+        not_null: true
+      - name: observation_period_end_date
+        type: date
+        not_null: true
+      - name: period_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  visit_occurrence:
+    columns:
+      - name: visit_occurrence_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: visit_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: visit_start_date
+        type: date
+        not_null: true
+      - name: visit_start_datetime
+        type: TIMESTAMP
+      - name: visit_end_date
+        type: date
+        not_null: true
+      - name: visit_end_datetime
+        type: TIMESTAMP
+      - name: visit_type_concept_id
+        type: Integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: provider_id
+        type: integer
+        foreign_key:
+          table: provider
+          column: provider_id
+          cardinality: "many-to-one"
+      - name: care_site_id
+        type: integer
+        foreign_key:
+          table: care_site
+          column: care_site_id
+          cardinality: "many-to-one"
+      - name: visit_source_value
+        type: "varchar(50)"
+      - name: visit_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: admitted_from_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: admitted_from_source_value
+        type: "varchar(50)"
+      - name: discharged_to_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: discharged_to_source_value
+        type: "varchar(50)"
+      - name: preceding_visit_occurrence_id
+        type: integer
+        foreign_key:
+          table: visit_occurrence
+          column: visit_occurrence_id
+          cardinality: "many-to-one"
+
+  visit_detail:
+    columns:
+      - name: visit_detail_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: visit_detail_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: visit_detail_start_date
+        type: date
+        not_null: true
+      - name: visit_detail_start_datetime
+        type: TIMESTAMP
+      - name: visit_detail_end_date
+        type: date
+        not_null: true
+      - name: visit_detail_end_datetime
+        type: TIMESTAMP
+      - name: visit_detail_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: provider_id
+        type: integer
+        foreign_key:
+          table: provider
+          column: provider_id
+          cardinality: "many-to-one"
+      - name: care_site_id
+        type: integer
+        foreign_key:
+          table: care_site
+          column: care_site_id
+          cardinality: "many-to-one"
+      - name: visit_detail_source_value
+        type: "varchar(50)"
+      - name: visit_detail_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: admitted_from_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: admitted_from_source_value
+        type: "varchar(50)"
+      - name: discharged_to_source_value
+        type: "varchar(50)"
+      - name: discharged_to_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: preceding_visit_detail_id
+        type: integer
+        foreign_key:
+          table: visit_detail
+          column: visit_detail_id
+          cardinality: "many-to-one"
+      - name: parent_visit_detail_id
+        type: integer
+        foreign_key:
+          table: visit_detail
+          column: visit_detail_id
+          cardinality: "many-to-one"
+      - name: visit_occurrence_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: visit_occurrence
+          column: visit_occurrence_id
+          cardinality: "many-to-one"
+
+  condition_occurrence:
+    columns:
+      - name: condition_occurrence_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: condition_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: condition_start_date
+        type: date
+        not_null: true
+      - name: condition_start_datetime
+        type: TIMESTAMP
+      - name: condition_end_date
+        type: date
+      - name: condition_end_datetime
+        type: TIMESTAMP
+      - name: condition_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: condition_status_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: stop_reason
+        type: "varchar(20)"
+      - name: provider_id
+        type: integer
+        foreign_key:
+          table: provider
+          column: provider_id
+          cardinality: "many-to-one"
+      - name: visit_occurrence_id
+        type: integer
+        foreign_key:
+          table: visit_occurrence
+          column: visit_occurrence_id
+          cardinality: "many-to-one"
+      - name: visit_detail_id
+        type: integer
+        foreign_key:
+          table: visit_detail
+          column: visit_detail_id
+          cardinality: "many-to-one"
+      - name: condition_source_value
+        type: "varchar(50)"
+      - name: condition_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: condition_status_source_value
+        type: "varchar(50)"
+
+  drug_exposure:
+    columns:
+      - name: drug_exposure_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: drug_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: drug_exposure_start_date
+        type: date
+        not_null: true
+      - name: drug_exposure_start_datetime
+        type: TIMESTAMP
+      - name: drug_exposure_end_date
+        type: date
+        not_null: true
+      - name: drug_exposure_end_datetime
+        type: TIMESTAMP
+      - name: verbatim_end_date
+        type: date
+      - name: drug_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: stop_reason
+        type: "varchar(20)"
+      - name: refills
+        type: integer
+      - name: quantity
+        type: NUMERIC
+      - name: days_supply
+        type: integer
+      - name: sig
+        type: TEXT
+      - name: route_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: lot_number
+        type: "varchar(50)"
+      - name: provider_id
+        type: integer
+        foreign_key:
+          table: provider
+          column: provider_id
+          cardinality: "many-to-one"
+      - name: visit_occurrence_id
+        type: integer
+        foreign_key:
+          table: visit_occurrence
+          column: visit_occurrence_id
+          cardinality: "many-to-one"
+      - name: visit_detail_id
+        type: integer
+        foreign_key:
+          table: visit_detail
+          column: visit_detail_id
+          cardinality: "many-to-one"
+      - name: drug_source_value
+        type: "varchar(50)"
+      - name: drug_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: route_source_value
+        type: "varchar(50)"
+      - name: dose_unit_source_value
+        type: "varchar(50)"
+
+  procedure_occurrence:
+    columns:
+      - name: procedure_occurrence_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: procedure_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: procedure_date
+        type: date
+        not_null: true
+      - name: procedure_datetime
+        type: TIMESTAMP
+      - name: procedure_end_date
+        type: date
+      - name: procedure_end_datetime
+        type: TIMESTAMP
+      - name: procedure_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: modifier_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: quantity
+        type: integer
+      - name: provider_id
+        type: integer
+        foreign_key:
+          table: provider
+          column: provider_id
+          cardinality: "many-to-one"
+      - name: visit_occurrence_id
+        type: integer
+        foreign_key:
+          table: visit_occurrence
+          column: visit_occurrence_id
+          cardinality: "many-to-one"
+      - name: visit_detail_id
+        type: integer
+        foreign_key:
+          table: visit_detail
+          column: visit_detail_id
+          cardinality: "many-to-one"
+      - name: procedure_source_value
+        type: "varchar(50)"
+      - name: procedure_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: modifier_source_value
+        type: "varchar(50)"
+
+  device_exposure:
+    columns:
+      - name: device_exposure_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: device_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: device_exposure_start_date
+        type: date
+        not_null: true
+      - name: device_exposure_start_datetime
+        type: TIMESTAMP
+      - name: device_exposure_end_date
+        type: date
+      - name: device_exposure_end_datetime
+        type: TIMESTAMP
+      - name: device_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: unique_device_id
+        type: "varchar(255)"
+      - name: production_id
+        type: "varchar(255)"
+      - name: quantity
+        type: integer
+      - name: provider_id
+        type: integer
+        foreign_key:
+          table: provider
+          column: provider_id
+          cardinality: "many-to-one"
+      - name: visit_occurrence_id
+        type: integer
+        foreign_key:
+          table: visit_occurrence
+          column: visit_occurrence_id
+          cardinality: "many-to-one"
+      - name: visit_detail_id
+        type: integer
+        foreign_key:
+          table: visit_detail
+          column: visit_detail_id
+          cardinality: "many-to-one"
+      - name: device_source_value
+        type: "varchar(50)"
+      - name: device_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: unit_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: unit_source_value
+        type: "varchar(50)"
+      - name: unit_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  measurement:
+    columns:
+      - name: measurement_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: measurement_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: measurement_date
+        type: date
+        not_null: true
+      - name: measurement_datetime
+        type: TIMESTAMP
+      - name: measurement_time
+        type: "varchar(10)"
+      - name: measurement_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: operator_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: value_as_number
+        type: NUMERIC
+      - name: value_as_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: unit_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: range_low
+        type: NUMERIC
+      - name: range_high
+        type: NUMERIC
+      - name: provider_id
+        type: integer
+        foreign_key:
+          table: provider
+          column: provider_id
+          cardinality: "many-to-one"
+      - name: visit_occurrence_id
+        type: integer
+        foreign_key:
+          table: visit_occurrence
+          column: visit_occurrence_id
+          cardinality: "many-to-one"
+      - name: visit_detail_id
+        type: integer
+        foreign_key:
+          table: visit_detail
+          column: visit_detail_id
+          cardinality: "many-to-one"
+      - name: measurement_source_value
+        type: "varchar(50)"
+      - name: measurement_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: unit_source_value
+        type: "varchar(50)"
+      - name: unit_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: value_source_value
+        type: "varchar(50)"
+      - name: measurement_event_id
+        type: integer
+      - name: meas_event_field_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  observation:
+    columns:
+      - name: observation_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: observation_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: observation_date
+        type: date
+        not_null: true
+      - name: observation_datetime
+        type: TIMESTAMP
+      - name: observation_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: value_as_number
+        type: NUMERIC
+      - name: value_as_string
+        type: "varchar(60)"
+      - name: value_as_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: qualifier_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: unit_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: provider_id
+        type: integer
+        foreign_key:
+          table: provider
+          column: provider_id
+          cardinality: "many-to-one"
+      - name: visit_occurrence_id
+        type: integer
+        foreign_key:
+          table: visit_occurrence
+          column: visit_occurrence_id
+          cardinality: "many-to-one"
+      - name: visit_detail_id
+        type: integer
+        foreign_key:
+          table: visit_detail
+          column: visit_detail_id
+          cardinality: "many-to-one"
+      - name: observation_source_value
+        type: "varchar(50)"
+      - name: observation_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: unit_source_value
+        type: "varchar(50)"
+      - name: qualifier_source_value
+        type: "varchar(50)"
+      - name: value_source_value
+        type: "varchar(50)"
+      - name: observation_event_id
+        type: integer
+      - name: obs_event_field_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  death:
+    columns:
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: death_date
+        type: date
+        not_null: true
+      - name: death_datetime
+        type: TIMESTAMP
+      - name: death_type_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: cause_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: cause_source_value
+        type: "varchar(50)"
+      - name: cause_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  note:
+    columns:
+      - name: note_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: note_date
+        type: date
+        not_null: true
+      - name: note_datetime
+        type: TIMESTAMP
+      - name: note_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: note_class_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: note_title
+        type: "varchar(250)"
+      - name: note_text
+        type: TEXT
+        not_null: true
+      - name: encoding_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: language_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: provider_id
+        type: integer
+        foreign_key:
+          table: provider
+          column: provider_id
+          cardinality: "many-to-one"
+      - name: visit_occurrence_id
+        type: integer
+        foreign_key:
+          table: visit_occurrence
+          column: visit_occurrence_id
+          cardinality: "many-to-one"
+      - name: visit_detail_id
+        type: integer
+        foreign_key:
+          table: visit_detail
+          column: visit_detail_id
+          cardinality: "many-to-one"
+      - name: note_source_value
+        type: "varchar(50)"
+      - name: note_event_id
+        type: integer
+      - name: note_event_field_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  note_nlp:
+    columns:
+      - name: note_nlp_id
+        type: integer
+        primary_key: true
+      - name: note_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: note
+          column: note_id
+          cardinality: "many-to-one"
+      - name: section_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: snippet
+        type: "varchar(250)"
+      - name: offset
+        type: "varchar(50)"
+      - name: lexical_variant
+        type: "varchar(250)"
+        not_null: true
+      - name: note_nlp_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: note_nlp_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: nlp_system
+        type: "varchar(250)"
+      - name: nlp_date
+        type: date
+        not_null: true
+      - name: nlp_datetime
+        type: TIMESTAMP
+      - name: term_exists
+        type: "varchar(1)"
+      - name: term_temporal
+        type: "varchar(50)"
+      - name: term_modifiers
+        type: "varchar(2000)"
+
+  specimen:
+    columns:
+      - name: specimen_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: specimen_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: specimen_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: specimen_date
+        type: date
+        not_null: true
+      - name: specimen_datetime
+        type: TIMESTAMP
+      - name: quantity
+        type: NUMERIC
+      - name: unit_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: anatomic_site_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: disease_status_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: specimen_source_id
+        type: "varchar(50)"
+      - name: specimen_source_value
+        type: "varchar(50)"
+      - name: unit_source_value
+        type: "varchar(50)"
+      - name: anatomic_site_source_value
+        type: "varchar(50)"
+      - name: disease_status_source_value
+        type: "varchar(50)"
+
+  fact_relationship:
+    columns:
+      - name: domain_concept_id_1
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: fact_id_1
+        type: integer
+        not_null: true
+      - name: domain_concept_id_2
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: fact_id_2
+        type: integer
+        not_null: true
+      - name: relationship_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  location:
+    columns:
+      - name: location_id
+        type: integer
+        primary_key: true
+      - name: address_1
+        type: "varchar(50)"
+      - name: address_2
+        type: "varchar(50)"
+      - name: city
+        type: "varchar(50)"
+      - name: state
+        type: "varchar(2)"
+      - name: zip
+        type: "varchar(9)"
+      - name: county
+        type: "varchar(20)"
+      - name: location_source_value
+        type: "varchar(50)"
+      - name: country_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: country_source_value
+        type: "varchar(80)"
+      - name: latitude
+        type: NUMERIC
+      - name: longitude
+        type: NUMERIC
+
+  care_site:
+    columns:
+      - name: care_site_id
+        type: integer
+        primary_key: true
+      - name: care_site_name
+        type: "varchar(255)"
+      - name: place_of_service_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: location_id
+        type: integer
+        foreign_key:
+          table: location
+          column: location_id
+          cardinality: "many-to-one"
+      - name: care_site_source_value
+        type: "varchar(50)"
+      - name: place_of_service_source_value
+        type: "varchar(50)"
+
+  provider:
+    columns:
+      - name: provider_id
+        type: integer
+        primary_key: true
+      - name: provider_name
+        type: "varchar(255)"
+      - name: npi
+        type: "varchar(20)"
+      - name: dea
+        type: "varchar(20)"
+      - name: specialty_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: care_site_id
+        type: integer
+        foreign_key:
+          table: care_site
+          column: care_site_id
+          cardinality: "many-to-one"
+      - name: year_of_birth
+        type: integer
+      - name: gender_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: provider_source_value
+        type: "varchar(50)"
+      - name: specialty_source_value
+        type: "varchar(50)"
+      - name: specialty_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: gender_source_value
+        type: "varchar(50)"
+      - name: gender_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  payer_plan_period:
+    columns:
+      - name: payer_plan_period_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: payer_plan_period_start_date
+        type: date
+        not_null: true
+      - name: payer_plan_period_end_date
+        type: date
+        not_null: true
+      - name: payer_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: payer_source_value
+        type: "varchar(50)"
+      - name: payer_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: plan_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: plan_source_value
+        type: "varchar(50)"
+      - name: plan_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: sponsor_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: sponsor_source_value
+        type: "varchar(50)"
+      - name: sponsor_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: family_source_value
+        type: "varchar(50)"
+      - name: stop_reason_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: stop_reason_source_value
+        type: "varchar(50)"
+      - name: stop_reason_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  cost:
+    columns:
+      - name: cost_id
+        type: integer
+        primary_key: true
+      - name: cost_event_id
+        type: integer
+        not_null: true
+      - name: cost_domain_id
+        type: "varchar(20)"
+        not_null: true
+        foreign_key:
+          table: domain
+          column: domain_id
+          cardinality: "many-to-one"
+      - name: cost_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: currency_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: total_charge
+        type: NUMERIC
+      - name: total_cost
+        type: NUMERIC
+      - name: total_paid
+        type: NUMERIC
+      - name: paid_by_payer
+        type: NUMERIC
+      - name: paid_by_patient
+        type: NUMERIC
+      - name: paid_patient_copay
+        type: NUMERIC
+      - name: paid_patient_coinsurance
+        type: NUMERIC
+      - name: paid_patient_deductible
+        type: NUMERIC
+      - name: paid_by_primary
+        type: NUMERIC
+      - name: paid_ingredient_cost
+        type: NUMERIC
+      - name: paid_dispensing_fee
+        type: NUMERIC
+      - name: payer_plan_period_id
+        type: integer
+      - name: amount_allowed
+        type: NUMERIC
+      - name: revenue_code_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: revenue_code_source_value
+        type: "varchar(50)"
+      - name: drg_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: drg_source_value
+        type: "varchar(3)"
+
+  drug_era:
+    columns:
+      - name: drug_era_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: drug_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: drug_era_start_date
+        type: date
+        not_null: true
+      - name: drug_era_end_date
+        type: date
+        not_null: true
+      - name: drug_exposure_count
+        type: integer
+      - name: gap_days
+        type: integer
+
+  dose_era:
+    columns:
+      - name: dose_era_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: drug_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: unit_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: dose_value
+        type: NUMERIC
+        not_null: true
+      - name: dose_era_start_date
+        type: date
+        not_null: true
+      - name: dose_era_end_date
+        type: date
+        not_null: true
+
+  condition_era:
+    columns:
+      - name: condition_era_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: condition_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: condition_era_start_date
+        type: date
+        not_null: true
+      - name: condition_era_end_date
+        type: date
+        not_null: true
+      - name: condition_occurrence_count
+        type: integer
+
+  episode:
+    columns:
+      - name: episode_id
+        type: integer
+        primary_key: true
+      - name: person_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: person
+          column: person_id
+          cardinality: "many-to-one"
+      - name: episode_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: episode_start_date
+        type: date
+        not_null: true
+      - name: episode_start_datetime
+        type: TIMESTAMP
+      - name: episode_end_date
+        type: date
+      - name: episode_end_datetime
+        type: TIMESTAMP
+      - name: episode_parent_id
+        type: integer
+        foreign_key:
+          table: episode
+          column: episode_id
+          cardinality: "many-to-one"
+      - name: episode_number
+        type: integer
+      - name: episode_object_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: episode_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: episode_source_value
+        type: "varchar(50)"
+      - name: episode_source_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  episode_event:
+    columns:
+      - name: episode_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: episode
+          column: episode_id
+          cardinality: "many-to-one"
+      - name: event_id
+        type: integer
+        not_null: true
+      - name: episode_event_field_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  metadata:
+    columns:
+      - name: metadata_id
+        type: integer
+        primary_key: true
+      - name: metadata_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: metadata_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: name
+        type: "varchar(250)"
+        not_null: true
+      - name: value_as_string
+        type: "varchar(250)"
+      - name: value_as_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: value_as_number
+        type: NUMERIC
+      - name: metadata_date
+        type: date
+      - name: metadata_datetime
+        type: TIMESTAMP
+
+  cdm_source:
+    columns:
+      - name: cdm_source_name
+        type: "varchar(255)"
+        not_null: true
+      - name: cdm_source_abbreviation
+        type: "varchar(25)"
+        not_null: true
+      - name: cdm_holder
+        type: "varchar(255)"
+        not_null: true
+      - name: source_description
+        type: TEXT
+      - name: source_documentation_reference
+        type: "varchar(255)"
+      - name: cdm_etl_reference
+        type: "varchar(255)"
+      - name: source_release_date
+        type: date
+        not_null: true
+      - name: cdm_release_date
+        type: date
+        not_null: true
+      - name: cdm_version
+        type: "varchar(10)"
+      - name: cdm_version_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: vocabulary_version
+        type: "varchar(20)"
+        not_null: true
+
+  concept:
+    columns:
+      - name: concept_id
+        type: integer
+        primary_key: true
+      - name: concept_name
+        type: "varchar(255)"
+        not_null: true
+      - name: domain_id
+        type: "varchar(20)"
+        not_null: true
+        foreign_key:
+          table: domain
+          column: domain_id
+          cardinality: "many-to-one"
+      - name: vocabulary_id
+        type: "varchar(20)"
+        not_null: true
+        foreign_key:
+          table: vocabulary
+          column: vocabulary_id
+          cardinality: "many-to-one"
+      - name: concept_class_id
+        type: "varchar(20)"
+        not_null: true
+        foreign_key:
+          table: concept_class
+          column: concept_class_id
+          cardinality: "many-to-one"
+      - name: standard_concept
+        type: "varchar(1)"
+      - name: concept_code
+        type: "varchar(50)"
+        not_null: true
+      - name: valid_start_date
+        type: date
+        not_null: true
+      - name: valid_end_date
+        type: date
+        not_null: true
+      - name: invalid_reason
+        type: "varchar(1)"
+
+  vocabulary:
+    columns:
+      - name: vocabulary_id
+        type: "varchar(20)"
+        not_null: true
+      - name: vocabulary_name
+        type: "varchar(255)"
+        not_null: true
+      - name: vocabulary_reference
+        type: "varchar(255)"
+      - name: vocabulary_version
+        type: "varchar(255)"
+      - name: vocabulary_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  domain:
+    columns:
+      - name: domain_id
+        type: "varchar(20)"
+        primary_key: true
+      - name: domain_name
+        type: "varchar(255)"
+        not_null: true
+      - name: domain_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  concept_class:
+    columns:
+      - name: concept_class_id
+        type: "varchar(20)"
+        primary_key: true
+      - name: concept_class_name
+        type: "varchar(255)"
+        not_null: true
+      - name: concept_class_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  concept_relationship:
+    columns:
+      - name: concept_id_1
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: concept_id_2
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: relationship_id
+        type: "varchar(20)"
+        not_null: true
+        foreign_key:
+          table: relationship
+          column: relationship_id
+          cardinality: "many-to-one"
+      - name: valid_start_date
+        type: date
+        not_null: true
+      - name: valid_end_date
+        type: date
+        not_null: true
+      - name: invalid_reason
+        type: "varchar(1)"
+
+  relationship:
+    columns:
+      - name: relationship_id
+        type: "varchar(20)"
+        primary_key: true
+      - name: relationship_name
+        type: "varchar(255)"
+        not_null: true
+      - name: is_hierarchical
+        type: "varchar(1)"
+        not_null: true
+      - name: defines_ancestry
+        type: "varchar(1)"
+        not_null: true
+      - name: reverse_relationship_id
+        type: "varchar(20)"
+        not_null: true
+      - name: relationship_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  concept_synonym:
+    columns:
+      - name: concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: concept_synonym_name
+        type: "varchar(1000)"
+        not_null: true
+      - name: language_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+
+  concept_ancestor:
+    columns:
+      - name: ancestor_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: descendant_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: min_levels_of_separation
+        type: integer
+        not_null: true
+      - name: max_levels_of_separation
+        type: integer
+        not_null: true
+
+  source_to_concept_map:
+    columns:
+      - name: source_code
+        type: "varchar(50)"
+        not_null: true
+      - name: source_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: source_vocabulary_id
+        type: "varchar(20)"
+        not_null: true
+      - name: source_code_description
+        type: "varchar(255)"
+      - name: target_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: target_vocabulary_id
+        type: "varchar(20)"
+        not_null: true
+        foreign_key:
+          table: vocabulary
+          column: vocabulary_id
+          cardinality: "many-to-one"
+      - name: valid_start_date
+        type: date
+        not_null: true
+      - name: valid_end_date
+        type: date
+        not_null: true
+      - name: invalid_reason
+        type: "varchar(1)"
+
+  drug_strength:
+    columns:
+      - name: drug_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: ingredient_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: amount_value
+        type: NUMERIC
+      - name: amount_unit_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: numerator_value
+        type: NUMERIC
+      - name: numerator_unit_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: denominator_value
+        type: NUMERIC
+      - name: denominator_unit_concept_id
+        type: integer
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: box_size
+        type: integer
+      - name: valid_start_date
+        type: date
+        not_null: true
+      - name: valid_end_date
+        type: date
+        not_null: true
+      - name: invalid_reason
+        type: "varchar(1)"
+
+  cohort:
+    columns:
+      - name: cohort_definition_id
+        type: integer
+        not_null: true
+      - name: subject_id
+        type: integer
+        not_null: true
+      - name: cohort_start_date
+        type: date
+        not_null: true
+      - name: cohort_end_date
+        type: date
+        not_null: true
+
+  cohort_definition:
+    columns:
+      - name: cohort_definition_id
+        type: integer
+        not_null: true
+      - name: cohort_definition_name
+        type: "varchar(255)"
+        not_null: true
+      - name: cohort_definition_description
+        type: TEXT
+      - name: definition_type_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: cohort_definition_syntax
+        type: TEXT
+      - name: subject_concept_id
+        type: integer
+        not_null: true
+        foreign_key:
+          table: concept
+          column: concept_id
+          cardinality: "many-to-one"
+      - name: cohort_initiation_date
+        type: date

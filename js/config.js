@@ -7,7 +7,7 @@ export const CONFIG = {
         MIN_ZOOM: 0.1,
         MAX_ZOOM: 3,
         ZOOM_STEP: 0.1,
-        PAN_SPEED: 1
+        PAN_SPEED: 1,
     },
 
     // Table dimensions
@@ -16,7 +16,7 @@ export const CONFIG = {
         DEFAULT_HEIGHT: 250,
         MIN_WIDTH: 200,
         MIN_HEIGHT: 150,
-        PADDING: 30
+        PADDING: 30,
     },
 
     // Performance settings
@@ -26,17 +26,13 @@ export const CONFIG = {
         CACHE_ENABLED: true,
         VIRTUAL_RENDERING: false, // Force virtualization on regardless of table count
         VIRTUAL_RENDERING_THRESHOLD: 60, // Auto-enable virtualization above this table count
-        VIRTUAL_RENDERING_MARGIN: 400 // World-space px mounted beyond the viewport edge
+        VIRTUAL_RENDERING_MARGIN: 400, // World-space px mounted beyond the viewport edge
     },
 
     // Storage keys
     STORAGE: {
-        THEME: 'er-diagram-theme',
-        LAYOUT: 'er-diagram-layout',
         SETTINGS: 'er-diagram-settings',
-        YAML_DATA: 'er-diagram-yaml',
-        POSITIONS: 'er-diagram-positions'
-    }
+    },
 };
 
 // Theme definitions
@@ -52,11 +48,12 @@ export const THEMES = {
             '--text-secondary': '#cccccc',
             '--border-color': '#555555',
             '--accent-color': '#4a9eff',
+            '--accent-contrast': '#0d1f2d',
             '--pk-color': '#ffd700',
             '--fk-color': '#ff6b6b',
             '--connection-color': '#4a9eff',
-            '--group-border': '#4a9eff'
-        }
+            '--group-border': '#4a9eff',
+        },
     },
     light: {
         name: 'Light',
@@ -69,11 +66,12 @@ export const THEMES = {
             '--text-secondary': '#666666',
             '--border-color': '#cccccc',
             '--accent-color': '#2196f3',
+            '--accent-contrast': '#0d1f2d',
             '--pk-color': '#ff9800',
             '--fk-color': '#e91e63',
             '--connection-color': '#2196f3',
-            '--group-border': '#2196f3'
-        }
+            '--group-border': '#2196f3',
+        },
     },
     forest: {
         name: 'Forest',
@@ -86,11 +84,12 @@ export const THEMES = {
             '--text-secondary': '#c8e6c9',
             '--border-color': '#558b55',
             '--accent-color': '#4caf50',
+            '--accent-contrast': '#0d1f2d',
             '--pk-color': '#ffeb3b',
             '--fk-color': '#ff7043',
             '--connection-color': '#66bb6a',
-            '--group-border': '#4caf50'
-        }
+            '--group-border': '#4caf50',
+        },
     },
     ocean: {
         name: 'Ocean',
@@ -103,11 +102,12 @@ export const THEMES = {
             '--text-secondary': '#b2ebf2',
             '--border-color': '#455a64',
             '--accent-color': '#00bcd4',
+            '--accent-contrast': '#0d1f2d',
             '--pk-color': '#ffc107',
             '--fk-color': '#ff5722',
             '--connection-color': '#26c6da',
-            '--group-border': '#00bcd4'
-        }
+            '--group-border': '#00bcd4',
+        },
     },
     sunset: {
         name: 'Sunset',
@@ -120,34 +120,20 @@ export const THEMES = {
             '--text-secondary': '#ffe0b2',
             '--border-color': '#8d6e63',
             '--accent-color': '#ff9800',
+            '--accent-contrast': '#0d1f2d',
             '--pk-color': '#ffeb3b',
             '--fk-color': '#f44336',
             '--connection-color': '#ffab40',
-            '--group-border': '#ff9800'
-        }
-    }
+            '--group-border': '#ff9800',
+        },
+    },
 };
 
 // Spacing multipliers
 export const SPACING_MULTIPLIERS = {
     compact: 0.8,
     normal: 1.0,
-    wide: 1.5
-};
-
-// Line styles
-export const LINE_STYLES = {
-    curved: 'Curved',
-    orthogonal: 'Orthogonal (Round)',
-    'orthogonal-sharp': 'Orthogonal (Sharp)',
-    straight: 'Straight'
-};
-
-// Layout types
-export const LAYOUTS = {
-    grid: 'Grid',
-    circular: 'Circular',
-    hierarchical: 'Hierarchical'
+    wide: 1.5,
 };
 
 // Sample YAML data
@@ -458,9 +444,9 @@ export const DEFAULT_SETTINGS = {
     spacing: 'normal',
     isDetailedView: true,
     showCardinality: true,
-  columnDisplayMode: 'all',
-  maxVisibleColumns: 10,
-    autoSave: true
+    columnDisplayMode: 'all',
+    maxVisibleColumns: 10,
+    autoSave: true,
 };
 
 // Validation schema for YAML
@@ -473,16 +459,16 @@ export const YAML_SCHEMA = {
             type: 'array',
             items: {
                 required: ['name', 'type'],
-                optional: ['primary_key', 'foreign_key', 'description', 'unique', 'auto_increment']
-            }
-        }
+                optional: ['primary_key', 'foreign_key', 'description', 'unique', 'auto_increment'],
+            },
+        },
     },
     groups: {
         type: 'object',
         optional: true,
         properties: {
             required: ['name', 'tables'],
-            optional: ['color']
-        }
-    }
+            optional: ['color'],
+        },
+    },
 };

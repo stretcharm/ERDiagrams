@@ -5,6 +5,7 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
 ## 🌟 Features
 
 ### Core Functionality
+
 - **Dynamic ER Diagram Rendering**: Visualize database schemas from YAML with tables, relationships, and groups
 - **Interactive Drag & Drop**: Reposition tables and groups with smooth animations
 - **Multiple Themes**: Dark, Light, Forest, Ocean, and Sunset themes with automatic detection
@@ -13,12 +14,17 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
 - **Relationship Visualization**: Multiple line styles (Curved, Orthogonal, Straight) with cardinality labels
 
 ### Advanced Features
+
 - **Export Capabilities**:
-  - PNG images (high resolution)
-  - SVG vector graphics
-  - SQL DDL (PostgreSQL, MySQL, SQLite)
-  - JSON/YAML data
-  - Shareable URLs with embedded data
+    - PNG images (high resolution)
+    - SVG vector graphics
+    - SQL DDL (PostgreSQL, MySQL, SQLite)
+    - YAML copied to the clipboard
+    - Shareable links with the diagram compressed into the URL fragment
+- **SQL Import**: Paste `CREATE TABLE` / `ALTER TABLE` DDL (PostgreSQL, MySQL, SQLite or SQL Server, including `GO` batches and quoted/bracketed/schema-qualified names) to generate the YAML
+- **Search & Filter**: Find tables by name and dim the rest, or narrow to a table's FK neighbours
+- **Minimap**: Overview of the whole diagram with the current viewport; click or drag to navigate
+- **Group Focus & Collapse**: Focus on a single group, or collapse groups to a compact pill
 - **State Management**: Undo/redo support with history tracking
 - **Auto-save**: Automatic saving of diagram state to localStorage
 - **Layout Optimization**: Force-directed algorithm to minimize connection lengths
@@ -27,6 +33,7 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
 - **Responsive Design**: Works on desktop, tablet, and mobile devices
 
 ### View Modes
+
 - **Detailed View**: Shows all field information including types and descriptions
 - **Simple View**: Compact view showing only field names and keys
 - **Group Visualization**: Visual grouping of related tables with collapsible regions
@@ -34,34 +41,36 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
 ## 🚀 Getting Started
 
 ### Prerequisites
+
 - A modern web browser (Chrome, Firefox, Safari, Edge)
-- A local web server (or open directly if CORS is disabled)
+- A local web server. The app uses ES modules, which browsers will not load from `file://`
 
 ### Installation
 
 1. **Clone or download the repository**:
+
 ```bash
 git clone <repository-url>
 cd ERDiagrams
 ```
 
 2. **Serve the application**:
+
 ```bash
 # Using Python 3
 python -m http.server 8000
 
 # Using Node.js
-npx http-server
-
-# Or simply open index.html in your browser
+npm install
+npm start
 ```
 
 3. **Open in browser**:
-Navigate to `http://localhost:8000` (or the appropriate port)
+   Navigate to `http://localhost:8000` (or the appropriate port)
 
 ### Quick Start
 
-1. Click **"Load YAML"** to paste your schema
+1. Click **"Load YAML"** to paste your schema, or **"Import SQL"** to paste DDL
 2. Or click **"Sample"** to load example data
 3. Drag tables to rearrange them
 4. Use zoom controls or mouse wheel to zoom in/out
@@ -76,46 +85,50 @@ Click the "Load YAML" button and paste your YAML schema. The schema should follo
 
 ```yaml
 groups:
-  group_name:
-    name: "Display Name"
-    tables: ["table1", "table2"]
-    color: "#4a9eff"
+    group_name:
+        name: 'Display Name'
+        tables: ['table1', 'table2']
+        color: '#4a9eff'
 
 tables:
-  table_name:
-    description: "Table description"
-    columns:
-      - name: column_name
-        type: VARCHAR(255)
-        primary_key: true
-        description: "Column description"
-      - name: foreign_key_column
-        type: INTEGER
-        foreign_key:
-          table: referenced_table
-          column: referenced_column
-          cardinality: "many-to-one"
+    table_name:
+        description: 'Table description'
+        columns:
+            - name: column_name
+              type: VARCHAR(255)
+              primary_key: true
+              description: 'Column description'
+            - name: foreign_key_column
+              type: INTEGER
+              foreign_key:
+                  table: referenced_table
+                  column: referenced_column
+                  cardinality: 'many-to-one'
 ```
 
 ### Keyboard Shortcuts
 
-| Key | Action |
-|-----|--------|
-| `+` or `=` | Zoom in |
-| `-` | Zoom out |
-| `0` | Reset zoom to 100% |
-| `F` | Fit diagram to screen |
-| `O` | Optimize layout |
-| `V` | Toggle detailed/simple view |
-| `?` | Show/hide keyboard shortcuts |
-| `Esc` | Close modals and dialogs |
+| Key                       | Action                       |
+| ------------------------- | ---------------------------- |
+| `+` or `=`                | Zoom in                      |
+| `-`                       | Zoom out                     |
+| `0`                       | Reset zoom to 100%           |
+| `F`                       | Fit diagram to screen        |
+| `O`                       | Optimize layout              |
+| `V`                       | Toggle detailed/simple view  |
+| `E`                       | Toggle the YAML editor       |
+| `Ctrl+Z`                  | Undo                         |
+| `Ctrl+Y` / `Ctrl+Shift+Z` | Redo                         |
+| `Ctrl+S`                  | Copy YAML to clipboard       |
+| `?`                       | Show/hide keyboard shortcuts |
+| `Esc`                     | Close modals and dialogs     |
 
 ### Mouse Controls
 
 - **Drag table**: Click and drag any table to reposition
 - **Pan canvas**: Click and drag on empty space
-- **Zoom**: Use zoom buttons or Ctrl+Mouse Wheel
-- **Toggle view**: Click the icon in the top-right of any table
+- **Zoom**: Use zoom buttons, the mouse wheel or a trackpad pinch (zoom follows the cursor)
+- **Table header icons**: Toggle detailed/simple view, column mode and row limit for that table
 
 ## 🏗️ Architecture
 
@@ -132,26 +145,34 @@ ERDiagrams/
 │   ├── state.js            # State management with history
 │   ├── utils.js            # Utility functions
 │   ├── layout-engine.js    # Layout algorithms
+│   ├── layout-worker.js    # Web Worker that runs layout off the main thread
 │   ├── diagram-renderer.js # SVG and DOM rendering
-│   └── export.js           # Export functionality
+│   ├── export.js           # Export functionality
+│   └── sql-parser.js       # SQL DDL → YAML import
+├── tests/                  # Jest test suites
+├── samples/                # Example schemas (adventureworks, chinook, Festive50, musicbrainz, northwind, omop, scott)
+├── documentation/          # YAML format reference and other docs
+├── sample_er.yml           # Reference YAML
 └── README.md               # Documentation
 ```
 
 ### Module Overview
 
 #### `config.js`
+
 - Application constants (zoom limits, table sizes, etc.)
-- Theme definitions
+- Theme palettes (a copy of the CSS values, used by the contrast tests)
 - Sample data
-- Keyboard shortcut mappings
 
 #### `state.js`
+
 - Centralized state management using observer pattern
 - Undo/redo functionality with history tracking
 - localStorage persistence
 - State validation
 
 #### `utils.js`
+
 - YAML validation
 - Helper functions (debounce, throttle, etc.)
 - DOM utilities
@@ -159,27 +180,39 @@ ERDiagrams/
 - Toast notifications
 
 #### `layout-engine.js`
+
 - Grid layout algorithm
 - Circular layout algorithm
-- Hierarchical layout (topological sort)
+- Hierarchical layout (Sugiyama-style layering with crossing reduction)
 - Collision detection and resolution
 - Force-directed optimization
 
 #### `diagram-renderer.js`
+
 - SVG path generation for connections
 - Table and group rendering
 - Connection point calculation
 - Relationship highlighting
 - View mode management
 
+#### `layout-worker.js`
+
+- Runs layout calculation in a Web Worker so large diagrams don't block the UI
+
 #### `export.js`
+
 - PNG export (requires html2canvas)
 - SVG export with embedded styles
 - SQL DDL generation for multiple dialects
 - Shareable URL generation
-- JSON/YAML export
+
+#### `sql-parser.js`
+
+- Parses SQL DDL (`CREATE TABLE`, `ALTER TABLE`) into the YAML schema
+- Detects PostgreSQL, MySQL or SQLite syntax and handles SQL Server scripts
 
 #### `app.js`
+
 - Main application initialization
 - Event handling
 - Module coordination
@@ -189,22 +222,17 @@ ERDiagrams/
 
 ### Adding New Themes
 
-Edit `js/config.js` and add your theme to the `THEMES` object:
+Themes are plain CSS. Add a `[data-theme="mytheme"]` block to `css/styles.css` that overrides the custom properties, for example:
 
-```javascript
-export const THEMES = {
-  mytheme: {
-    name: 'My Theme',
-    colors: {
-      '--bg-primary': '#your-color',
-      '--bg-secondary': '#your-color',
-      // ... other colors
-    }
-  }
-};
+```css
+[data-theme='mytheme'] {
+    --bg-primary: #your-color;
+    --bg-secondary: #your-color;
+    /* ... other colors */
+}
 ```
 
-Then add the option to the theme selector in `index.html`.
+Then add the option to the theme selector in `index.html`, and add the same colours to `THEMES` in `js/config.js` so the contrast tests cover the new theme.
 
 ### Custom Layout Algorithms
 
@@ -227,39 +255,47 @@ Key configuration options in `js/config.js`:
 
 ```javascript
 export const CONFIG = {
-  CANVAS: {
-    DEFAULT_ZOOM: 1,
-    MIN_ZOOM: 0.1,
-    MAX_ZOOM: 3,
-    ZOOM_STEP: 0.1
-  },
-  TABLE: {
-    DEFAULT_WIDTH: 280,
-    DEFAULT_HEIGHT: 250,
-    PADDING: 30
-  },
-  PERFORMANCE: {
-    DEBOUNCE_DELAY: 50,
-    CACHE_ENABLED: true
-  }
+    CANVAS: {
+        DEFAULT_ZOOM: 1,
+        MIN_ZOOM: 0.1,
+        MAX_ZOOM: 3,
+        ZOOM_STEP: 0.1,
+    },
+    TABLE: {
+        DEFAULT_WIDTH: 280,
+        DEFAULT_HEIGHT: 250,
+        PADDING: 30,
+    },
+    PERFORMANCE: {
+        DEBOUNCE_DELAY: 50,
+        CACHE_ENABLED: true,
+        VIRTUAL_RENDERING: false, // force virtualization on
+        VIRTUAL_RENDERING_THRESHOLD: 60, // auto-enable above this many tables
+    },
 };
 ```
 
 ## 📊 YAML Schema Specification
 
 ### Tables
+
 - **Required**: `columns` (array)
 - **Optional**: `description` (string)
 
 ### Columns
+
 - **Required**: `name`, `type`
-- **Optional**: `primary_key`, `foreign_key`, `description`, `unique`, `auto_increment`
+- **Optional**: `primary_key`, `foreign_key`, `description`, `unique`, `auto_increment`, `not_null`, `default`
 
 ### Foreign Keys
+
 - **Required**: `table`, `column`
-- **Optional**: `cardinality` (one-to-one, one-to-many, many-to-one, many-to-many)
+- **Optional**: `cardinality` (one-to-one, one-to-many, many-to-one, many-to-many), `on_delete`, `on_update`
+
+See [documentation/YAML_FORMAT.md](documentation/YAML_FORMAT.md) for the full specification.
 
 ### Groups
+
 - **Required**: `name`, `tables` (array)
 - **Optional**: `color` (hex color)
 
@@ -268,6 +304,7 @@ export const CONFIG = {
 ### State Persistence
 
 The application automatically saves your work to localStorage:
+
 - Current diagram data
 - Table positions
 - Zoom and pan state
@@ -276,16 +313,19 @@ The application automatically saves your work to localStorage:
 ### Export Options
 
 **PNG Export**:
+
 - High-resolution rendering
 - Transparent background option
 - Requires html2canvas library
 
 **SVG Export**:
+
 - Vector graphics for perfect scaling
 - Embedded styles
 - Supports all themes
 
 **SQL Export**:
+
 - PostgreSQL, MySQL, SQLite dialects
 - CREATE TABLE statements
 - Foreign key constraints
@@ -293,14 +333,15 @@ The application automatically saves your work to localStorage:
 
 ### Shareable URLs
 
-Generate a URL with embedded diagram data that can be shared with others. The data is compressed and encoded in the URL.
+**Copy Link** generates a URL with the diagram embedded. The YAML is compressed and stored in the `#data=` fragment, so it is never sent to a server. Very large diagrams may produce links too long for some apps; a warning is shown when that happens.
 
 ## 🎯 Performance Optimization
 
 - **Caching**: Table dimensions are cached to avoid recalculation
 - **Debouncing**: Relationship redrawing is debounced for smooth performance
-- **Collision Detection**: Optimized O(n²) algorithm with early termination
-- **Virtual Rendering**: Can be enabled for very large diagrams
+- **Collision Detection**: Spatial-grid broad phase, so each pass checks only nearby tables
+- **Virtual Rendering**: Turns on automatically above 60 tables; only tables near the viewport are mounted
+- **Web Worker Layout**: Layout runs off the main thread
 
 ## 🌐 Browser Compatibility
 
@@ -321,16 +362,19 @@ Generate a URL with embedded diagram data that can be shared with others. The da
 ## 🐛 Troubleshooting
 
 ### Diagram doesn't render
+
 - Check browser console for errors
 - Validate your YAML syntax
 - Ensure all referenced tables exist
 
 ### Export not working
+
 - PNG export requires the html2canvas library
 - Check browser console for errors
 - Some browsers may block downloads
 
 ### Performance issues
+
 - Reduce the number of tables
 - Use simple view mode
 - Disable auto-save temporarily
@@ -341,39 +385,37 @@ See the built-in sample data or use this minimal example:
 
 ```yaml
 tables:
-  users:
-    description: "User accounts"
-    columns:
-      - name: id
-        type: INTEGER
-        primary_key: true
-      - name: email
-        type: VARCHAR(255)
-        unique: true
-        
-  posts:
-    description: "User posts"
-    columns:
-      - name: id
-        type: INTEGER
-        primary_key: true
-      - name: user_id
-        type: INTEGER
-        foreign_key:
-          table: users
-          column: id
-          cardinality: "many-to-one"
-      - name: title
-        type: VARCHAR(255)
+    users:
+        description: 'User accounts'
+        columns:
+            - name: id
+              type: INTEGER
+              primary_key: true
+            - name: email
+              type: VARCHAR(255)
+              unique: true
+
+    posts:
+        description: 'User posts'
+        columns:
+            - name: id
+              type: INTEGER
+              primary_key: true
+            - name: user_id
+              type: INTEGER
+              foreign_key:
+                  table: users
+                  column: id
+                  cardinality: 'many-to-one'
+            - name: title
+              type: VARCHAR(255)
 ```
 
 ## 🔮 Future Enhancements
 
 - [ ] Real-time collaboration
-- [ ] Import from existing databases
+- [ ] Import from a live database connection
 - [ ] Export to various diagram formats (PlantUML, Mermaid)
-- [ ] Table search and filtering
-- [ ] Minimap for large diagrams
 - [ ] Custom field icons
 - [ ] Database migration generation
 - [ ] API integration

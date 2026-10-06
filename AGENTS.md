@@ -66,16 +66,16 @@ sample_er.yml           # Reference YAML — use as schema example
 
 All modules are singleton instances or pure exports.
 
-| Module | Export | Role |
-|--------|--------|------|
-| `config.js` | `CONFIG`, `THEMES`, `SAMPLE_DATA`, `DEFAULT_SETTINGS` | App-wide constants; never mutated at runtime |
-| `state.js` | `stateManager` | Single source of truth; observer pattern; undo/redo stack; localStorage auto-save |
-| `utils.js` | named functions | Pure helpers: `validateYAML()`, `parseYAML()`, `debounce()`, geometry utils |
-| `layout-engine.js` | `layoutEngine` | Calculates table positions; collision resolution; force-directed opt |
-| `diagram-renderer.js` | `diagramRenderer` | Renders SVG connections and DOM table elements; owns the canvas |
-| `export.js` | `exportManager` | Handles all export types |
-| `sql-parser.js` | `sqlParser` | Parses SQL DDL into the internal YAML schema format |
-| `app.js` | `ERDiagramApp` (instantiated) | Wires everything together; handles user input |
+| Module                | Export                                                | Role                                                                              |
+| --------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `config.js`           | `CONFIG`, `THEMES`, `SAMPLE_DATA`, `DEFAULT_SETTINGS` | App-wide constants; never mutated at runtime                                      |
+| `state.js`            | `stateManager`                                        | Single source of truth; observer pattern; undo/redo stack; localStorage auto-save |
+| `utils.js`            | named functions                                       | Pure helpers: `validateYAML()`, `parseYAML()`, `debounce()`, geometry utils       |
+| `layout-engine.js`    | `layoutEngine`                                        | Calculates table positions; collision resolution; force-directed opt              |
+| `diagram-renderer.js` | `diagramRenderer`                                     | Renders SVG connections and DOM table elements; owns the canvas                   |
+| `export.js`           | `exportManager`                                       | Handles all export types                                                          |
+| `sql-parser.js`       | `sqlParser`                                           | Parses SQL DDL into the internal YAML schema format                               |
+| `app.js`              | `ERDiagramApp` (instantiated)                         | Wires everything together; handles user input                                     |
 
 ### State Flow
 
@@ -148,38 +148,38 @@ The viewer accepts YAML with three top-level keys: `settings` (optional),
 for the full specification and `sample_er.yml` for a real-world example.
 
 ```yaml
-settings:                      # optional global display defaults
-  detail_mode: detailed        # detailed | simple
-  column_mode: all             # all | key-ref-only
-  max_visible_columns: 10
+settings: # optional global display defaults
+    detail_mode: detailed # detailed | simple
+    column_mode: all # all | key-ref-only
+    max_visible_columns: 10
 
-groups:                        # optional visual clusters
-  auth:
-    name: "Authentication"
-    color: "#2d6a4f"
-    tables: [users, roles]
+groups: # optional visual clusters
+    auth:
+        name: 'Authentication'
+        color: '#2d6a4f'
+        tables: [users, roles]
 
-tables:                        # required
-  users:
-    description: "Registered users"
-    view:                      # optional per-table overrides of settings
-      detail_mode: auto        # auto | detailed | simple
-      column_mode: auto        # auto | all | key-ref-only
-      max_visible_columns: 5
-    columns:
-      - name: id
-        type: INT
-        primary_key: true
-        auto_increment: true
-      - name: email
-        type: VARCHAR(255)
-        unique: true
-      - name: role_id
-        type: INT
-        foreign_key:
-          table: roles
-          column: id
-          cardinality: many-to-one   # one-to-one | one-to-many | many-to-one | many-to-many
+tables: # required
+    users:
+        description: 'Registered users'
+        view: # optional per-table overrides of settings
+            detail_mode: auto # auto | detailed | simple
+            column_mode: auto # auto | all | key-ref-only
+            max_visible_columns: 5
+        columns:
+            - name: id
+              type: INT
+              primary_key: true
+              auto_increment: true
+            - name: email
+              type: VARCHAR(255)
+              unique: true
+            - name: role_id
+              type: INT
+              foreign_key:
+                  table: roles
+                  column: id
+                  cardinality: many-to-one # one-to-one | one-to-many | many-to-one | many-to-many
 ```
 
 Per-table `view` overrides changed via the table header icons are persisted

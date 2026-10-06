@@ -10,6 +10,8 @@ jest.mock('../js/diagram-renderer.js', () => ({
 }));
 
 import { ExportManager } from '../js/export.js';
+import { diagramRenderer } from '../js/diagram-renderer.js';
+import { downloadFile } from '../js/utils.js';
 import { SQLParser } from '../js/sql-parser.js';
 
 describe('ExportManager.generateSQL', () => {
@@ -21,7 +23,11 @@ describe('ExportManager.generateSQL', () => {
             orders: {
                 columns: [
                     { name: 'id', type: 'INTEGER', primary_key: true },
-                    { name: 'user_id', type: 'INTEGER', foreign_key: { table: 'users', column: 'id' } },
+                    {
+                        name: 'user_id',
+                        type: 'INTEGER',
+                        foreign_key: { table: 'users', column: 'id' },
+                    },
                 ],
             },
         };
@@ -49,5 +55,269 @@ describe('ExportManager.generateSQL', () => {
         expect(sql).toContain('ON DELETE SET NULL');
         expect(sql).toContain('ON UPDATE RESTRICT');
         expect(sql).not.toContain('CASCADE');
+    });
+});
+
+describe('ExportManager.generateSQL escaping', () => {
+    const exportManager = new ExportManager();
+
+    test('multi-line description stays inside the SQL comment', () => {
+        const tables = {
+            users: {
+                description: 'Users table\nDROP TABLE x;\r\nDELETE FROM y;',
+                columns: [{ name: 'id', type: 'INTEGER' }],
+            },
+        };
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        const lines = sql.split(/\r?\n/);
+        ['DROP TABLE x;', 'DELETE FROM y;'].forEach(stmt => {
+            expect(lines).not.toContain(stmt);
+            expect(lines).toContain(`-- ${stmt}`);
+        });
+    });
+
+    test.each([
+        ['postgresql', '"we""ird"', 'we"ird'],
+        ['sqlite', '"we""ird"', 'we"ird'],
+        ['mysql', '`we``ird`', 'we`ird'],
+    ])('escapes quote characters in identifiers (%s)', (dialect, quoted, name) => {
+        const tables = { [name]: { columns: [{ name, type: 'INTEGER' }] } };
+        const sql = exportManager.generateSQL(tables, dialect);
+        expect(sql).toContain(`CREATE TABLE ${quoted} (`);
+        expect(sql).toContain(`  ${quoted} INTEGER`);
+    });
+
+    test('sanitises and quotes generated constraint and index names', () => {
+        const tables = {
+            users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+            'order items': {
+                columns: [
+                    {
+                        name: 'user-id',
+                        type: 'INTEGER',
+                        foreign_key: { table: 'users', column: 'id' },
+                    },
+                ],
+            },
+        };
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        expect(sql).toMatch(/ADD CONSTRAINT "fk_order_items_user_id_[0-9a-f]{8}"/);
+        expect(sql).toMatch(/CREATE INDEX "idx_order_items_user_id_[0-9a-f]{8}" ON/);
+    });
+
+    test('long generated names are capped and stay distinct', () => {
+        const a = exportManager.generateName('fk', 'a'.repeat(80), 'x');
+        const b = exportManager.generateName('fk', 'a'.repeat(80), 'y');
+        expect(a.length).toBeLessThanOrEqual(63);
+        expect(a).not.toBe(b);
+    });
+});
+
+describe('ExportManager.generateSQL dialect handling', () => {
+    const exportManager = new ExportManager();
+
+    const mysqlTables = {
+        users: {
+            columns: [
+                { name: 'id', type: 'INT(11) UNSIGNED', primary_key: true, auto_increment: true },
+                { name: 'active', type: 'TINYINT(1)' },
+                { name: 'created_at', type: 'DATETIME' },
+                { name: 'bio', type: 'LONGTEXT' },
+                { name: 'role', type: "ENUM('a','b')" },
+                { name: 'name', type: 'VARCHAR(255)' },
+            ],
+        },
+        profiles: {
+            columns: [
+                { name: 'id', type: 'INTEGER', primary_key: true },
+                {
+                    name: 'user_id',
+                    type: 'INTEGER',
+                    foreign_key: { table: 'users', column: 'id', cardinality: 'one-to-one' },
+                },
+            ],
+        },
+    };
+
+    test('PostgreSQL output has no MySQL-only types', () => {
+        const sql = exportManager.generateSQL(mysqlTables, 'postgresql');
+        expect(sql).not.toMatch(/DATETIME|TINYINT|UNSIGNED|LONGTEXT|ENUM|AUTO_INCREMENT|INT\(/i);
+        expect(sql).toContain('"active" BOOLEAN');
+        expect(sql).toContain('"created_at" TIMESTAMP');
+        expect(sql).toContain('"bio" TEXT');
+        expect(sql).toContain('"name" VARCHAR(255)');
+        expect(sql).toContain('"id" INTEGER GENERATED ALWAYS AS IDENTITY NOT NULL');
+    });
+
+    test('MySQL output keeps types unchanged', () => {
+        const sql = exportManager.generateSQL(mysqlTables, 'mysql');
+        expect(sql).toContain('`created_at` DATETIME');
+        expect(sql).toContain('INT(11) UNSIGNED');
+    });
+
+    test('one-to-one FK gets UNIQUE; many-to-one does not', () => {
+        const sql = exportManager.generateSQL(mysqlTables, 'postgresql');
+        expect(sql).toContain('"user_id" INTEGER UNIQUE');
+
+        const tables = {
+            users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+            orders: {
+                columns: [
+                    {
+                        name: 'user_id',
+                        type: 'INTEGER',
+                        foreign_key: { table: 'users', column: 'id', cardinality: 'many-to-one' },
+                    },
+                ],
+            },
+        };
+        expect(exportManager.generateSQL(tables, 'postgresql')).not.toContain('UNIQUE');
+    });
+
+    test('one-to-one FK that is the sole PK does not get UNIQUE', () => {
+        const tables = {
+            users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+            profiles: {
+                columns: [
+                    {
+                        name: 'user_id',
+                        type: 'INTEGER',
+                        primary_key: true,
+                        foreign_key: { table: 'users', column: 'id', cardinality: 'one-to-one' },
+                    },
+                ],
+            },
+        };
+        expect(exportManager.generateSQL(tables, 'postgresql')).not.toContain('UNIQUE');
+    });
+
+    test('many-to-many FK emits a warning comment', () => {
+        const tables = {
+            a: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+            b: {
+                columns: [
+                    {
+                        name: 'a_id',
+                        type: 'INTEGER',
+                        foreign_key: { table: 'a', column: 'id', cardinality: 'many-to-many' },
+                    },
+                ],
+            },
+        };
+        expect(exportManager.generateSQL(tables, 'postgresql')).toContain('-- WARNING: b.a_id');
+    });
+
+    test('SQLite output has inline FKs, inline AUTOINCREMENT PK and no ALTER TABLE', () => {
+        const sql = exportManager.generateSQL(mysqlTables, 'sqlite');
+        expect(sql).not.toContain('ALTER TABLE');
+        expect(sql).not.toContain('ADD CONSTRAINT');
+        expect(sql).toContain('"id" INTEGER PRIMARY KEY AUTOINCREMENT');
+        expect(sql.match(/PRIMARY KEY/g)).toHaveLength(2); // users inline + profiles table-level
+        expect(sql).toMatch(/CONSTRAINT "fk_profiles_user_id" *\n *FOREIGN KEY \("user_id"\)/);
+    });
+
+    test('SQLite DDL executes in node:sqlite', () => {
+        const sqlite =
+            globalThis.process.getBuiltinModule &&
+            globalThis.process.getBuiltinModule('node:sqlite');
+        if (!sqlite) return; // node:sqlite unavailable
+        const db = new sqlite.DatabaseSync(':memory:');
+        db.exec(exportManager.generateSQL(mysqlTables, 'sqlite'));
+        db.close();
+    });
+});
+
+describe('share links', () => {
+    const exportManager = new ExportManager();
+    const yaml =
+        'tables:\n  users:\n    columns:\n      - name: id\n        type: INTEGER\n        primary_key: true\n  café:\n    description: "ünïcode ✓"\n';
+
+    beforeAll(() => {
+        // jsdom does not expose the Node web-stream globals
+        const web = globalThis.process.getBuiltinModule('node:stream/web');
+        globalThis.CompressionStream = globalThis.CompressionStream || web.CompressionStream;
+        globalThis.DecompressionStream = globalThis.DecompressionStream || web.DecompressionStream;
+        globalThis.TextEncoder =
+            globalThis.TextEncoder || globalThis.process.getBuiltinModule('node:util').TextEncoder;
+        globalThis.TextDecoder =
+            globalThis.TextDecoder || globalThis.process.getBuiltinModule('node:util').TextDecoder;
+    });
+
+    afterEach(() => {
+        window.history.replaceState(null, '', '/');
+    });
+
+    test('puts data in the fragment, never the query string', async () => {
+        const url = new URL(await exportManager.generateShareableURL(yaml));
+        expect(url.hash.startsWith('#data=')).toBe(true);
+        expect(url.search).toBe('');
+        expect(url.hash).toMatch(/^#data=[A-Za-z0-9_-]+$/);
+    });
+
+    test('round-trips YAML through generate -> load', async () => {
+        const url = new URL(await exportManager.generateShareableURL(yaml));
+        window.history.replaceState(null, '', url.pathname + url.hash);
+        expect(await exportManager.loadFromShareableURL()).toBe(yaml);
+    });
+
+    test('still reads legacy ?data= links', async () => {
+        const legacy = btoa(encodeURIComponent('tables:\n  a: {}\n'));
+        window.history.replaceState(null, '', '/?data=' + legacy);
+        expect(await exportManager.loadFromShareableURL()).toBe('tables:\n  a: {}\n');
+    });
+
+    test('returns null when there is no data', async () => {
+        expect(await exportManager.loadFromShareableURL()).toBeNull();
+    });
+});
+
+describe('exportAsSVG', () => {
+    const ns = 'http://www.w3.org/2000/svg';
+    let exported;
+
+    beforeEach(() => {
+        document.documentElement.style.setProperty('--group-border', '#4a9eff');
+        document.body.innerHTML = `
+            <div id="canvas">
+                <div class="table-group" id="g1" style="border-color: var(--group-border)"></div>
+            </div>
+            <svg id="svg"></svg>`;
+        const svg = document.getElementById('svg');
+        svg.innerHTML = `
+            <defs>
+                <marker id="one"><line x1="0" y1="0" x2="0" y2="10"/><line x1="5" y1="0" x2="5" y2="10"/></marker>
+                <marker id="arrow"><path d="M0,0 L7,2.5 L0,5 z"/></marker>
+            </defs>
+            <path d="M10,10 L100,100" marker-start="url(#one)" marker-end="url(#arrow)"/>`;
+        diagramRenderer.getElementCanvasRect = () => ({ x: 10, y: 10, width: 100, height: 50 });
+        downloadFile.mockClear();
+        const em = new ExportManager();
+        em.init(document.getElementById('canvas'), svg);
+        console.warn(
+            em.exportAsSVG(),
+            downloadFile.mock.calls[0] && downloadFile.mock.calls[0][0],
+            require('../js/utils.js').showToast.mock.calls
+        );
+        // HTML parser: jsdom serialises a duplicate xmlns that the XML parser rejects
+        const holder = document.createElement('div');
+        holder.innerHTML = downloadFile.mock.calls[0][0].replace(/^<\?xml[^>]*>/, '');
+        exported = holder.querySelector('svg');
+    });
+
+    test('markers stay in <defs>; no marker glyphs at the top level', () => {
+        const root = exported;
+        expect(root.querySelectorAll('defs > marker')).toHaveLength(2);
+        const topLevel = Array.from(root.children).map(el => el.tagName.toLowerCase());
+        expect(topLevel).not.toContain('line');
+        const connector = root.querySelector(':scope > path');
+        expect(connector.getAttribute('marker-start')).toBe('url(#one)');
+        expect(connector.getAttribute('marker-end')).toBe('url(#arrow)');
+    });
+
+    test('group without explicit colour gets a concrete stroke', () => {
+        const rect = exported.querySelector('g rect');
+        const stroke = rect.getAttribute('stroke');
+        expect(stroke).toBeTruthy();
+        expect(stroke).not.toContain('var(');
     });
 });

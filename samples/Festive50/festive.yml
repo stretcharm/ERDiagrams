@@ -1,0 +1,324 @@
+# format: erd-schema
+# dialect: postgresql
+# imported: 2026-10-02T17:11:12.302Z
+
+groups:
+  catalog:
+    name: "Music Catalog"
+    color: "#4a7c59"
+    tables:
+      - artists
+      - tracks
+
+  rel:
+    name: "Relationships"
+    color: "#3a6a8a"
+    tables:
+      - appearances
+      - artist_links
+
+tables:
+  artists:
+    columns:
+      - name: artist_id
+        type: INTEGER
+        primary_key: true
+        default: "nextval('seq_artist_id')"
+      - name: name
+        type: TEXT
+        not_null: true
+      - name: mb_artist_id
+        type: TEXT
+      - name: wikidata_id
+        type: TEXT
+      - name: official_name
+        type: TEXT
+      - name: description
+        type: TEXT
+      - name: genres
+        type: JSON
+      - name: record_labels
+        type: JSON
+      - name: country_of_origin
+        type: TEXT
+      - name: location_of_formation
+        type: TEXT
+      - name: inception_date
+        type: TEXT
+      - name: dissolved_date
+        type: TEXT
+      - name: official_website
+        type: TEXT
+      - name: also_known_as
+        type: TEXT
+      - name: discography_url
+        type: TEXT
+      - name: image_url
+        type: TEXT
+      - name: band_members_json
+        type: JSON
+      - name: artist_type
+        type: TEXT
+      - name: wikipedia_url
+        type: TEXT
+      - name: discogs_url
+        type: TEXT
+      - name: peel_session_url
+        type: TEXT
+      - name: spotify_artist_id
+        type: TEXT
+      - name: spotify_artist_url
+        type: TEXT
+      - name: quality_score
+        type: INTEGER
+      - name: validation_score
+        type: INTEGER
+      - name: manually_approved
+        type: BOOLEAN
+        default: "FALSE"
+      - name: last_enrichment_at
+        type: TEXT
+      - name: last_manual_at
+        type: TIMESTAMP
+      - name: extra_fields
+        type: JSON
+    view:
+      max_visible_columns: 20
+
+  tracks:
+    columns:
+      - name: track_id
+        type: INTEGER
+        primary_key: true
+        default: "nextval('seq_track_id')"
+      - name: artist_id
+        type: INTEGER
+        not_null: true
+        foreign_key:
+          table: artists
+          column: artist_id
+          cardinality: "many-to-one"
+      - name: title
+        type: TEXT
+        not_null: true
+      - name: mb_track_id
+        type: TEXT
+      - name: musicbrainz_release_group_id
+        type: TEXT
+      - name: album_art_url
+        type: TEXT
+      - name: discogs_track_url
+        type: TEXT
+      - name: wikipedia_track_url
+        type: TEXT
+      - name: wikidata_track_url
+        type: TEXT
+      - name: spotify_track_id
+        type: TEXT
+      - name: spotify_url
+        type: TEXT
+      - name: youtube_video_url
+        type: TEXT
+      - name: uk_chart_peak
+        type: TEXT
+      - name: normalized_duration_seconds
+        type: DOUBLE
+      - name: quality_score
+        type: INTEGER
+      - name: validation_score
+        type: INTEGER
+      - name: manually_approved
+        type: BOOLEAN
+        default: "FALSE"
+      - name: last_enrichment_at
+        type: TEXT
+      - name: last_manual_at
+        type: TIMESTAMP
+      - name: extra_fields
+        type: JSON
+
+  appearances:
+    columns:
+      - name: appearance_id
+        type: INTEGER
+        primary_key: true
+        default: "nextval('seq_appearance_id')"
+      - name: track_id
+        type: INTEGER
+        not_null: true
+        foreign_key:
+          table: tracks
+          column: track_id
+          cardinality: "many-to-one"
+      - name: override_track_id
+        type: INTEGER
+        foreign_key:
+          table: tracks
+          column: track_id
+          cardinality: "many-to-one"
+      - name: year
+        type: INTEGER
+        not_null: true
+      - name: rank
+        type: INTEGER
+      - name: rating
+        type: DOUBLE
+      - name: rating_value
+        type: DOUBLE
+      - name: weighted_rank
+        type: INTEGER
+      - name: score
+        type: INTEGER
+      - name: genre_group
+        type: TEXT
+      - name: source_row_id
+        type: TEXT
+      - name: extra_fields
+        type: JSON
+
+  audit_log:
+    columns:
+      - name: audit_id
+        type: INTEGER
+        primary_key: true
+        default: "nextval('seq_audit_id')"
+      - name: table_name
+        type: TEXT
+        not_null: true
+      - name: record_id
+        type: INTEGER
+        not_null: true
+      - name: field_name
+        type: TEXT
+        not_null: true
+      - name: old_value
+        type: TEXT
+      - name: new_value
+        type: TEXT
+      - name: source
+        type: TEXT
+        not_null: true
+      - name: changed_at
+        type: TIMESTAMP
+        not_null: true
+        default: "current_timestamp"
+
+  match_candidates:
+    columns:
+      - name: candidate_id
+        type: INTEGER
+        primary_key: true
+        default: "nextval('seq_match_candidate_id')"
+      - name: table_name
+        type: TEXT
+        not_null: true
+      - name: record_id
+        type: INTEGER
+        not_null: true
+      - name: field
+        type: TEXT
+        not_null: true
+      - name: value
+        type: TEXT
+        not_null: true
+      - name: display_title
+        type: TEXT
+      - name: detail
+        type: TEXT
+      - name: source
+        type: TEXT
+        not_null: true
+      - name: score
+        type: DOUBLE
+      - name: fetched_at
+        type: TIMESTAMP
+      - name: status
+        type: TEXT
+        not_null: true
+        default: "pending"
+      - name: status_changed_at
+        type: TIMESTAMP
+
+  lastfm_candidates:
+    columns:
+      - name: candidate_id
+        type: INTEGER
+        primary_key: true
+        default: "nextval('seq_lastfm_candidate_id')"
+      - name: artist_name
+        type: TEXT
+        not_null: true
+      - name: artist_key
+        type: TEXT
+        not_null: true
+      - name: track_name
+        type: TEXT
+        not_null: true
+      - name: track_key
+        type: TEXT
+        not_null: true
+      - name: artist_mbid
+        type: TEXT
+      - name: track_mbid
+        type: TEXT
+      - name: album_name
+        type: TEXT
+      - name: track_url
+        type: TEXT
+      - name: duration_seconds
+        type: DOUBLE
+      - name: play_count
+        type: INTEGER
+      - name: first_seen_uts
+        type: BIGINT
+      - name: last_seen_uts
+        type: BIGINT
+      - name: fetched_at
+        type: TIMESTAMP
+      - name: matched_track_id
+        type: INTEGER
+      - name: match_score
+        type: DOUBLE
+      - name: status
+        type: TEXT
+        not_null: true
+        default: "pending"
+      - name: status_changed_at
+        type: TIMESTAMP
+
+  artist_links:
+    columns:
+      - name: artist_link_id
+        type: INTEGER
+        primary_key: true
+        default: "nextval('seq_artist_link_id')"
+      - name: artist_id
+        type: INTEGER
+        not_null: true
+        foreign_key:
+          table: artists
+          column: artist_id
+          cardinality: "many-to-one"
+      - name: related_artist_id
+        type: INTEGER
+        foreign_key:
+          table: artists
+          column: artist_id
+          cardinality: "many-to-one"
+      - name: related_artist_name
+        type: TEXT
+        not_null: true
+      - name: relationship_type
+        type: TEXT
+        not_null: true
+        default: "other"
+      - name: detail
+        type: TEXT
+      - name: source
+        type: TEXT
+        not_null: true
+        default: "manual"
+      - name: created_at
+        type: TIMESTAMP
+        not_null: true
+        default: "current_timestamp"

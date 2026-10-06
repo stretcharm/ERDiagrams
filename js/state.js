@@ -1,7 +1,7 @@
 // State Management for ER Diagram Viewer
 
-import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20260705-1';
-import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20260705-1';
+import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261002-4';
+import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20261002-4';
 
 /**
  * State Manager class with observer pattern and history tracking
@@ -35,9 +35,10 @@ export class StateManager {
             // Focus/solo mode
             focusedGroup: null,
             preFocusTransform: null,
+            preFocusPositions: null,
 
             // Dimensions cache
-            tableDimensions: new Map()
+            tableDimensions: new Map(),
         };
 
         // Observer pattern
@@ -53,6 +54,7 @@ export class StateManager {
         this.lastSaveTime = null;
 
         this.init();
+        this.clearHistory();
     }
 
     /**
@@ -102,11 +104,13 @@ export class StateManager {
      * Set state and notify observers
      * @param {Object|string} updates - State updates or path
      * @param {*} value - Value if path is provided
-     * @param {boolean} saveHistory - Whether to save to history
+     * @param {boolean} saveHistory - Whether to record an undo step (only changes to yamlData or
+     *                                tablePositions are recorded; view changes like zoom/pan never are)
      */
     setState(updates, value = undefined, saveHistory = true) {
         // Handle dot-notation path
-        if (typeof updates === 'string') {
+        const isPath = typeof updates === 'string';
+        if (isPath) {
             const path = updates;
             updates = {};
             const parts = path.split('.');
@@ -118,13 +122,21 @@ export class StateManager {
             current[parts[parts.length - 1]] = value;
         }
 
-        // Save current state to history before updating
-        if (saveHistory) {
-            this.saveToHistory();
-        }
-
         // Deep merge updates into state
         this.state = this.deepMerge(this.state, updates);
+
+        // Map-like keys passed as a whole object are replaced, not merged, so removed entries
+        // don't linger (dot-path updates still merge a single entry)
+        if (!isPath) {
+            for (const key of ['tablePositions', 'collapsedGroups']) {
+                if (updates[key] instanceof Object) this.state[key] = { ...updates[key] };
+            }
+        }
+
+        // Record an undo step for edits that matter (YAML text, table positions)
+        if (saveHistory && ('yamlData' in updates || 'tablePositions' in updates)) {
+            this.saveToHistory();
+        }
 
         // Notify all observers
         this.notifyObservers(updates);
@@ -180,21 +192,56 @@ export class StateManager {
     }
 
     /**
-     * Save current state to history
+     * Snapshot only the fields undo/redo restores
+     * @returns {{yamlData: (string|null), tablePositions: Object}} Snapshot
+     */
+    _historySnapshot() {
+        const tablePositions = {};
+        for (const [name, pos] of Object.entries(this.state.tablePositions || {})) {
+            tablePositions[name] = { ...pos };
+        }
+        return { yamlData: this.state.yamlData, tablePositions };
+    }
+
+    /**
+     * Restore a history snapshot into state
+     * @param {{yamlData: (string|null), tablePositions: Object}} snapshot - Snapshot to restore
+     */
+    _restoreSnapshot(snapshot) {
+        const tablePositions = {};
+        for (const [name, pos] of Object.entries(snapshot.tablePositions)) {
+            tablePositions[name] = { ...pos };
+        }
+        this.state.yamlData = snapshot.yamlData;
+        this.state.tablePositions = tablePositions;
+    }
+
+    /**
+     * Save current state (post-change) to history
      */
     saveToHistory() {
+        const snapshot = this._historySnapshot();
+
+        // Skip no-op changes (e.g. a click without movement) so they don't truncate the redo branch
+        const current = this.history[this.historyIndex];
+        if (
+            current &&
+            current.yamlData === snapshot.yamlData &&
+            JSON.stringify(current.tablePositions) === JSON.stringify(snapshot.tablePositions)
+        ) {
+            return;
+        }
+
         // Remove any history after current index
         this.history = this.history.slice(0, this.historyIndex + 1);
 
-        // Add current state to history
-        this.history.push(deepClone(this.state));
+        this.history.push(snapshot);
 
         // Limit history size
         if (this.history.length > this.maxHistorySize) {
             this.history.shift();
-        } else {
-            this.historyIndex++;
         }
+        this.historyIndex = this.history.length - 1;
     }
 
     /**
@@ -203,8 +250,12 @@ export class StateManager {
      */
     undo() {
         if (this.historyIndex > 0) {
+            // Never undo past the first YAML load to an empty diagram (it would autosave empty state)
+            if (this.state.yamlData && !this.history[this.historyIndex - 1].yamlData) {
+                return false;
+            }
             this.historyIndex--;
-            this.state = deepClone(this.history[this.historyIndex]);
+            this._restoreSnapshot(this.history[this.historyIndex]);
             this.notifyObservers({ action: 'undo' });
             return true;
         }
@@ -218,7 +269,7 @@ export class StateManager {
     redo() {
         if (this.historyIndex < this.history.length - 1) {
             this.historyIndex++;
-            this.state = deepClone(this.history[this.historyIndex]);
+            this._restoreSnapshot(this.history[this.historyIndex]);
             this.notifyObservers({ action: 'redo' });
             return true;
         }
@@ -245,7 +296,7 @@ export class StateManager {
      * Clear history
      */
     clearHistory() {
-        this.history = [deepClone(this.state)];
+        this.history = [this._historySnapshot()];
         this.historyIndex = 0;
     }
 
@@ -257,14 +308,18 @@ export class StateManager {
         try {
             const stateToSave = {
                 settings: this.state.settings,
-                tablePositions: this.state.tablePositions,
+                // While a group is focused, tablePositions holds its temporary layout
+                tablePositions: this.state.preFocusPositions || this.state.tablePositions,
                 yamlData: this.state.yamlData,
                 zoom: this.state.zoom,
                 pan: this.state.pan,
-                collapsedGroups: this.state.collapsedGroups
+                collapsedGroups: this.state.collapsedGroups,
             };
 
-            saveToStorage(CONFIG.STORAGE.SETTINGS, stateToSave);
+            if (!saveToStorage(CONFIG.STORAGE.SETTINGS, stateToSave)) {
+                this.notifyObservers({ action: 'saveFailed' });
+                return false;
+            }
             this.lastSaveTime = Date.now();
             return true;
         } catch (error) {
@@ -283,17 +338,21 @@ export class StateManager {
             if (savedState) {
                 const mergedSettings = {
                     ...DEFAULT_SETTINGS,
-                    ...(savedState.settings || {})
+                    ...(savedState.settings || {}),
                 };
 
-                this.setState({
-                    settings: mergedSettings,
-                    tablePositions: savedState.tablePositions || {},
-                    yamlData: savedState.yamlData || null,
-                    zoom: savedState.zoom || CONFIG.CANVAS.DEFAULT_ZOOM,
-                    pan: savedState.pan || { x: 0, y: 0 },
-                    collapsedGroups: savedState.collapsedGroups || {}
-                }, null, false); // Don't save to history when loading
+                this.setState(
+                    {
+                        settings: mergedSettings,
+                        tablePositions: savedState.tablePositions || {},
+                        yamlData: savedState.yamlData || null,
+                        zoom: savedState.zoom || CONFIG.CANVAS.DEFAULT_ZOOM,
+                        pan: savedState.pan || { x: 0, y: 0 },
+                        collapsedGroups: savedState.collapsedGroups || {},
+                    },
+                    null,
+                    false
+                ); // Don't save to history when loading
                 return true;
             }
             return false;
@@ -361,8 +420,9 @@ export class StateManager {
             tablePositions: {},
             focusedGroup: null,
             preFocusTransform: null,
+            preFocusPositions: null,
             collapsedGroups: {},
-            tableDimensions: new Map()
+            tableDimensions: new Map(),
         };
 
         this.clearHistory();
@@ -383,8 +443,8 @@ export class StateManager {
                 tableGroups: this.state.tableGroups,
                 tablePositions: this.state.tablePositions,
                 settings: this.state.settings,
-                yamlData: this.state.yamlData
-            }
+                yamlData: this.state.yamlData,
+            },
         };
         return JSON.stringify(exportData, null, 2);
     }
@@ -428,7 +488,7 @@ export class StateManager {
             historySize: this.history.length,
             canUndo: this.canUndo(),
             canRedo: this.canRedo(),
-            lastSaved: this.lastSaveTime ? new Date(this.lastSaveTime).toLocaleString() : 'Never'
+            lastSaved: this.lastSaveTime ? new Date(this.lastSaveTime).toLocaleString() : 'Never',
         };
     }
 }

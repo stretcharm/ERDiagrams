@@ -34,10 +34,14 @@ export function deepClone(obj) {
     }
     if (obj instanceof Object) {
         const clonedObj = {};
-        for (const key in obj) {
-            if (obj.hasOwnProperty(key)) {
-                clonedObj[key] = deepClone(obj[key]);
-            }
+        for (const key of Object.keys(obj)) {
+            // defineProperty keeps an own "__proto__" key as data instead of setting the prototype
+            Object.defineProperty(clonedObj, key, {
+                value: deepClone(obj[key]),
+                writable: true,
+                enumerable: true,
+                configurable: true,
+            });
         }
         return clonedObj;
     }
@@ -50,6 +54,8 @@ export function deepClone(obj) {
  */
 const VALID_CARDINALITIES = new Set(['one-to-one', 'one-to-many', 'many-to-one', 'many-to-many']);
 
+const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
 export function validateYAML(data) {
     const errors = [];
     const warnings = [];
@@ -59,7 +65,7 @@ export function validateYAML(data) {
         return { valid: false, errors, warnings };
     }
 
-    if (!data.tables || typeof data.tables !== 'object') {
+    if (!isPlainObject(data.tables)) {
         errors.push('Missing or invalid "tables" property');
         return { valid: false, errors, warnings };
     }
@@ -73,6 +79,11 @@ export function validateYAML(data) {
     // Validate each table
     tableNames.forEach(tableName => {
         const table = data.tables[tableName];
+
+        if (!isPlainObject(table)) {
+            errors.push(`Table "${tableName}" must be an object with a columns array`);
+            return;
+        }
 
         if (!table.columns || !Array.isArray(table.columns)) {
             errors.push(`Table "${tableName}" is missing columns array`);
@@ -89,11 +100,17 @@ export function validateYAML(data) {
         let pkCount = 0;
 
         table.columns.forEach((column, index) => {
+            if (!isPlainObject(column)) {
+                errors.push(`Column at index ${index} in table "${tableName}" must be an object`);
+                return;
+            }
             if (!column.name) {
                 errors.push(`Column at index ${index} in table "${tableName}" is missing a name`);
             }
             if (!column.type) {
-                errors.push(`Column "${column.name || index}" in table "${tableName}" is missing a type`);
+                errors.push(
+                    `Column "${column.name || index}" in table "${tableName}" is missing a type`
+                );
             }
 
             if (column.name) {
@@ -109,23 +126,39 @@ export function validateYAML(data) {
             // Validate foreign key references
             if (column.foreign_key) {
                 const fk = column.foreign_key;
+                if (!isPlainObject(fk)) {
+                    errors.push(
+                        `Foreign key in column "${column.name}" of table "${tableName}" must be an object`
+                    );
+                    return;
+                }
                 if (!fk.table) {
-                    errors.push(`Foreign key in column "${column.name}" of table "${tableName}" is missing table reference`);
+                    errors.push(
+                        `Foreign key in column "${column.name}" of table "${tableName}" is missing table reference`
+                    );
                 } else if (!tableNames.includes(fk.table)) {
-                    errors.push(`Foreign key in column "${column.name}" of table "${tableName}" references non-existent table "${fk.table}"`);
+                    errors.push(
+                        `Foreign key in column "${column.name}" of table "${tableName}" references non-existent table "${fk.table}"`
+                    );
                 } else if (fk.column) {
                     // Verify FK target column exists on the referenced table
                     const refTable = data.tables[fk.table];
                     const refCols = Array.isArray(refTable?.columns) ? refTable.columns : [];
-                    if (!refCols.some(c => c.name === fk.column)) {
-                        errors.push(`Foreign key in column "${column.name}" of table "${tableName}" references non-existent column "${fk.column}" on table "${fk.table}"`);
+                    if (!refCols.some(c => c?.name === fk.column)) {
+                        errors.push(
+                            `Foreign key in column "${column.name}" of table "${tableName}" references non-existent column "${fk.column}" on table "${fk.table}"`
+                        );
                     }
                 }
                 if (!fk.column) {
-                    errors.push(`Foreign key in column "${column.name}" of table "${tableName}" is missing column reference`);
+                    errors.push(
+                        `Foreign key in column "${column.name}" of table "${tableName}" is missing column reference`
+                    );
                 }
                 if (fk.cardinality && !VALID_CARDINALITIES.has(fk.cardinality)) {
-                    warnings.push(`Invalid cardinality "${fk.cardinality}" in column "${column.name}" of table "${tableName}" — expected one of: ${[...VALID_CARDINALITIES].join(', ')}`);
+                    warnings.push(
+                        `Invalid cardinality "${fk.cardinality}" in column "${column.name}" of table "${tableName}" — expected one of: ${[...VALID_CARDINALITIES].join(', ')}`
+                    );
                 }
             }
         });
@@ -138,10 +171,16 @@ export function validateYAML(data) {
     });
 
     // Validate groups if they exist
-    if (data.groups) {
+    if (data.groups && !isPlainObject(data.groups)) {
+        errors.push('"groups" must be an object');
+    } else if (data.groups) {
         const tableToGroups = {};
         Object.keys(data.groups).forEach(groupKey => {
             const group = data.groups[groupKey];
+            if (!isPlainObject(group)) {
+                errors.push(`Group "${groupKey}" must be an object with a name and tables array`);
+                return;
+            }
             if (!group.name) {
                 errors.push(`Group "${groupKey}" is missing a name`);
             }
@@ -150,7 +189,9 @@ export function validateYAML(data) {
             } else {
                 group.tables.forEach(tableName => {
                     if (!tableNames.includes(tableName)) {
-                        errors.push(`Group "${groupKey}" references non-existent table "${tableName}"`);
+                        errors.push(
+                            `Group "${groupKey}" references non-existent table "${tableName}"`
+                        );
                     } else {
                         if (!tableToGroups[tableName]) tableToGroups[tableName] = [];
                         tableToGroups[tableName].push(groupKey);
@@ -162,7 +203,9 @@ export function validateYAML(data) {
         // Warn on tables assigned to more than one group
         Object.entries(tableToGroups).forEach(([tableName, groups]) => {
             if (groups.length > 1) {
-                warnings.push(`Table "${tableName}" belongs to multiple groups: ${groups.join(', ')}`);
+                warnings.push(
+                    `Table "${tableName}" belongs to multiple groups: ${groups.join(', ')}`
+                );
             }
         });
     }
@@ -208,10 +251,12 @@ export function rectanglesOverlap(rect1, rect2) {
  * @returns {boolean} True if point is inside rectangle
  */
 export function pointInRectangle(point, rect) {
-    return point.x >= rect.x &&
-           point.x <= rect.x + rect.width &&
-           point.y >= rect.y &&
-           point.y <= rect.y + rect.height;
+    return (
+        point.x >= rect.x &&
+        point.x <= rect.x + rect.width &&
+        point.y >= rect.y &&
+        point.y <= rect.y + rect.height
+    );
 }
 
 /**
@@ -223,6 +268,23 @@ export function pointInRectangle(point, rect) {
  */
 export function clamp(value, min, max) {
     return Math.min(Math.max(value, min), max);
+}
+
+/**
+ * Pan that keeps the screen point `anchor` fixed while zooming from zoom to newZoom.
+ * pan' = p - (p - pan) * newZoom / zoom
+ * @param {number} zoom - Current zoom
+ * @param {{x: number, y: number}} pan - Current pan in screen pixels
+ * @param {number} newZoom - Target zoom
+ * @param {{x: number, y: number}} anchor - Screen point relative to the viewport
+ * @returns {{x: number, y: number}} New pan
+ */
+export function zoomAnchoredPan(zoom, pan, newZoom, anchor) {
+    const ratio = newZoom / zoom;
+    return {
+        x: anchor.x - (anchor.x - pan.x) * ratio,
+        y: anchor.y - (anchor.y - pan.y) * ratio,
+    };
 }
 
 /**
@@ -405,7 +467,7 @@ export async function copyToClipboard(text) {
     try {
         await navigator.clipboard.writeText(text);
         return true;
-    } catch (error) {
+    } catch {
         // Fallback for older browsers
         const textarea = document.createElement('textarea');
         textarea.value = text;
@@ -417,4 +479,235 @@ export async function copyToClipboard(text) {
         document.body.removeChild(textarea);
         return success;
     }
+}
+
+/**
+ * Set or remove one key of a table's `view:` block by editing the YAML text
+ * in place, so comments and formatting elsewhere are untouched.
+ * Returns null when the text has a shape it can't safely patch (flow-style
+ * table or view, missing table); callers should fall back to a full re-dump.
+ * @param {string} text - YAML source
+ * @param {string} tableName - Table key under `tables:`
+ * @param {string} key - View key (e.g. detail_mode)
+ * @param {string|number|null} value - New value, or null to remove the key
+ * @returns {string|null} Patched YAML, or null if it can't be patched
+ */
+export function patchTableViewYaml(text, tableName, key, value) {
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    const lines = text.split(/\r?\n/);
+    const indentOf = line => line.match(/^ */)[0].length;
+    const isContent = line => line.trim() !== '' && !line.trim().startsWith('#');
+    const keyMatch = (line, name) => {
+        const m = line.match(/^\s*(?:"([^"]*)"|'([^']*)'|([^\s:#'"][^:#]*?))\s*:(?:\s+(.*))?$/);
+        if (!m || (m[1] ?? m[2] ?? m[3]) !== name) return null;
+        const rest = (m[4] || '').replace(/^#.*$/, '').trim();
+        return { rest };
+    };
+    // End (exclusive) of the block opened at `start`: next content line with indent <= parentIndent
+    const blockEnd = (start, parentIndent, from = start + 1) => {
+        let last = start;
+        for (let i = from; i < lines.length; i++) {
+            if (!isContent(lines[i])) continue;
+            if (indentOf(lines[i]) <= parentIndent) break;
+            last = i;
+        }
+        return last + 1;
+    };
+    const childIndent = (start, end) => {
+        for (let i = start + 1; i < end; i++) {
+            if (isContent(lines[i])) return indentOf(lines[i]);
+        }
+        return -1;
+    };
+
+    const tablesIdx = lines.findIndex(l => /^tables\s*:\s*(#.*)?$/.test(l));
+    if (tablesIdx < 0) return null;
+    const tablesEnd = blockEnd(tablesIdx, 0);
+    const tableIndent = childIndent(tablesIdx, tablesEnd);
+    if (tableIndent < 0) return null;
+
+    let tableIdx = -1;
+    for (let i = tablesIdx + 1; i < tablesEnd; i++) {
+        if (
+            isContent(lines[i]) &&
+            indentOf(lines[i]) === tableIndent &&
+            keyMatch(lines[i], tableName)
+        ) {
+            tableIdx = i;
+            break;
+        }
+    }
+    if (tableIdx < 0 || keyMatch(lines[tableIdx], tableName).rest !== '') return null;
+
+    const tableEnd = blockEnd(tableIdx, tableIndent);
+    const propIndent = childIndent(tableIdx, tableEnd);
+    if (propIndent < 0) return null;
+    const pad = ' '.repeat(propIndent);
+    const step = '  ';
+
+    let viewIdx = -1;
+    for (let i = tableIdx + 1; i < tableEnd; i++) {
+        if (
+            isContent(lines[i]) &&
+            indentOf(lines[i]) === propIndent &&
+            keyMatch(lines[i], 'view')
+        ) {
+            viewIdx = i;
+            break;
+        }
+    }
+
+    if (viewIdx < 0) {
+        if (value === null) return lines.join(eol);
+        // Insert after the table's last content line so trailing comments stay with the next table
+        lines.splice(
+            blockEnd(tableIdx, tableIndent),
+            0,
+            `${pad}view:`,
+            `${pad}${step}${key}: ${value}`
+        );
+        return lines.join(eol);
+    }
+    if (keyMatch(lines[viewIdx], 'view').rest !== '') return null;
+
+    const viewEnd = blockEnd(viewIdx, propIndent);
+    const viewIndent = childIndent(viewIdx, viewEnd);
+    const vpad = viewIndent < 0 ? pad + step : ' '.repeat(viewIndent);
+    let keyIdx = -1;
+    for (let i = viewIdx + 1; i < viewEnd; i++) {
+        if (isContent(lines[i]) && indentOf(lines[i]) === viewIndent && keyMatch(lines[i], key)) {
+            keyIdx = i;
+            break;
+        }
+    }
+
+    if (keyIdx >= 0) {
+        if (value === null) {
+            lines.splice(keyIdx, 1);
+        } else {
+            const comment = lines[keyIdx].match(/\s+#.*$/);
+            lines[keyIdx] = `${vpad}${key}: ${value}${comment ? comment[0] : ''}`;
+        }
+    } else if (value !== null) {
+        lines.splice(blockEnd(viewIdx, propIndent), 0, `${vpad}${key}: ${value}`);
+    }
+
+    // Drop an emptied view: block
+    const newViewEnd = blockEnd(viewIdx, propIndent);
+    if (childIndent(viewIdx, newViewEnd) < 0) {
+        lines.splice(viewIdx, newViewEnd - viewIdx);
+    }
+    return lines.join(eol);
+}
+
+const HEX_COLOR = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const RGB_COLOR = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/i;
+
+/**
+ * Parse a CSS colour into {r, g, b, a}. Handles #rgb, #rgba, #rrggbb, #rrggbbaa
+ * and rgb()/rgba(); anything else (named colours, hsl(), ...) is normalised via
+ * a canvas fillStyle round-trip when a canvas is available.
+ * @param {string} color - CSS colour string
+ * @returns {{r: number, g: number, b: number, a: number}|null} null if unparseable
+ */
+export function parseColor(color, allowCanvas = true) {
+    if (typeof color !== 'string') return null;
+    const value = color.trim();
+
+    if (HEX_COLOR.test(value)) {
+        let hex = value.slice(1);
+        if (hex.length <= 4) hex = hex.replace(/./g, '$&$&');
+        const alpha = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
+        return {
+            r: parseInt(hex.slice(0, 2), 16),
+            g: parseInt(hex.slice(2, 4), 16),
+            b: parseInt(hex.slice(4, 6), 16),
+            a: alpha,
+        };
+    }
+
+    const rgb = RGB_COLOR.exec(value);
+    if (rgb) {
+        const alpha =
+            rgb[4] === undefined
+                ? 1
+                : rgb[4].endsWith('%')
+                  ? parseFloat(rgb[4]) / 100
+                  : parseFloat(rgb[4]);
+        return {
+            r: Math.min(255, Math.round(parseFloat(rgb[1]))),
+            g: Math.min(255, Math.round(parseFloat(rgb[2]))),
+            b: Math.min(255, Math.round(parseFloat(rgb[3]))),
+            a: Math.min(1, alpha),
+        };
+    }
+
+    if (!allowCanvas || !value || typeof document === 'undefined') return null;
+    try {
+        const ctx = document.createElement('canvas').getContext('2d');
+        if (!ctx) return null;
+        // An invalid colour leaves fillStyle unchanged, so probe with two different seeds.
+        ctx.fillStyle = '#000000';
+        ctx.fillStyle = value;
+        const first = ctx.fillStyle;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = value;
+        if (first !== ctx.fillStyle) return null;
+        return parseColor(first, false);
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * WCAG relative luminance of an {r, g, b} colour.
+ * @param {{r: number, g: number, b: number}} rgb
+ * @returns {number}
+ */
+export function relativeLuminance({ r, g, b }) {
+    const [lr, lg, lb] = [r, g, b].map(channel => {
+        const v = channel / 255;
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+}
+
+/**
+ * WCAG contrast ratio between two parsed colours (1 to 21).
+ * @param {{r: number, g: number, b: number}} a
+ * @param {{r: number, g: number, b: number}} b
+ * @returns {number}
+ */
+export function contrastRatio(a, b) {
+    const la = relativeLuminance(a);
+    const lb = relativeLuminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/**
+ * Pick whichever of the dark/light text colours has the higher contrast ratio
+ * against the background. Falls back to the light colour if the background
+ * cannot be parsed.
+ * @param {string} background - CSS colour string
+ * @param {string} [dark] - Dark text candidate (#rrggbb)
+ * @param {string} [light] - Light text candidate (#rrggbb)
+ * @returns {string} The chosen text colour
+ */
+export function pickTextColor(background, dark = '#0d1f2d', light = '#f8fbff') {
+    const bg = parseColor(background);
+    if (!bg) return light;
+    return contrastRatio(bg, parseColor(dark)) > contrastRatio(bg, parseColor(light))
+        ? dark
+        : light;
+}
+
+/**
+ * Return a colour as rgba() with the given alpha; unparseable input is returned unchanged.
+ * @param {string} color - CSS colour string
+ * @param {number} alpha - 0..1
+ * @returns {string}
+ */
+export function withAlpha(color, alpha) {
+    const c = parseColor(color);
+    return c ? `rgba(${c.r}, ${c.g}, ${c.b}, ${alpha})` : color;
 }
