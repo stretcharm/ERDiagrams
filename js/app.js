@@ -20,6 +20,7 @@ import { exportManager } from './export.js?v=20261006-4';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
 import { mermaidConverter } from './mermaid.js?v=20261006-1';
 import { dbmlConverter } from './dbml.js?v=20261006-2';
+import { plantUmlConverter } from './plantuml.js?v=20261006-7';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -289,6 +290,9 @@ class ERDiagramApp {
             .getElementById('exportDBMLBtn')
             .addEventListener('click', () => this.exportAsDBML());
         document
+            .getElementById('exportPlantUMLBtn')
+            .addEventListener('click', () => this.exportAsPlantUML());
+        document
             .getElementById('copySQLBtn')
             .addEventListener('click', () => this.copyExportText('sql'));
         document
@@ -297,6 +301,9 @@ class ERDiagramApp {
         document
             .getElementById('copyDBMLBtn')
             .addEventListener('click', () => this.copyExportText('dbml'));
+        document
+            .getElementById('copyPlantUMLBtn')
+            .addEventListener('click', () => this.copyExportText('plantuml'));
         document
             .getElementById('copyShareLinkBtn')
             .addEventListener('click', () => this.copyShareLink());
@@ -2865,7 +2872,21 @@ class ERDiagramApp {
     }
 
     /**
-     * Copy a text export (sql | mermaid | dbml) to the clipboard. Generates the
+     * Export as PlantUML, warning about anything PlantUML can't represent
+     */
+    exportAsPlantUML() {
+        if (!this.yamlData) {
+            showToast('No diagram to export', 'warning');
+            return;
+        }
+        const { text, warnings } = plantUmlConverter.toPlantUml(this.yamlData);
+        downloadFile(text, 'schema.puml', 'text/plain');
+        showToast('PlantUML exported', 'success');
+        warnings.forEach(w => showToast(w, 'warning', 8000));
+    }
+
+    /**
+     * Copy a text export (sql | mermaid | dbml | plantuml) to the clipboard. Generates the
      * same text as the matching download, with the same warnings.
      */
     async copyExportText(format) {
@@ -2882,6 +2903,9 @@ class ERDiagramApp {
         } else if (format === 'mermaid') {
             label = 'Mermaid';
             ({ text, warnings } = mermaidConverter.toMermaid(this.yamlData));
+        } else if (format === 'plantuml') {
+            label = 'PlantUML';
+            ({ text, warnings } = plantUmlConverter.toPlantUml(this.yamlData));
         } else {
             label = 'DBML';
             ({ text, warnings } = dbmlConverter.toDbml(this.yamlData));
