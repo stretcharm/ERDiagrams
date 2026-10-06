@@ -76,6 +76,9 @@ class ERDiagramApp {
         this._focusedGroup = null;
         this._focusedTable = null;
         this._preFocusPositions = null;
+        // Bumped on every focus enter/exit; deferred layout/view work scheduled
+        // before the change checks it so it can't override the new view (#154)
+        this._focusEpoch = 0;
 
         // Minimap state
         this._minimapCanvas = null;
@@ -989,7 +992,7 @@ class ERDiagramApp {
             // Use a readable floor to avoid tiny first-render zoom levels.
             // Restored diagrams keep their saved zoom/pan.
             if (!restoring) {
-                afterLayout(() => this.fitToScreen(false, 0.25));
+                this._afterLayoutSameFocus(() => this.fitToScreen(false, 0.25));
             }
 
             return true;
@@ -1633,7 +1636,7 @@ class ERDiagramApp {
         });
 
         this.makeDraggable();
-        afterLayout(() => {
+        this._afterLayoutSameFocus(() => {
             this.refitTableDimensions(data, positions);
             this.updateMinimap();
         });
@@ -2711,6 +2714,7 @@ class ERDiagramApp {
      * @param {string} label - Name shown in the banner
      */
     _renderFocusLayout(positions, focusSettings, label) {
+        const epoch = ++this._focusEpoch;
         // Keep the full map in state so autosave doesn't persist only the focused subset
         stateManager.setState(
             { tablePositions: { ...this._preFocusPositions, ...positions } },
@@ -2725,7 +2729,9 @@ class ERDiagramApp {
         this.makeDraggable();
 
         this.showFocusBanner(label);
-        setTimeout(() => this.fitToScreen(false, 0.25), 150);
+        setTimeout(() => {
+            if (epoch === this._focusEpoch) this.fitToScreen(false, 0.25);
+        }, 150);
     }
 
     exitFocusMode() {
@@ -2738,6 +2744,7 @@ class ERDiagramApp {
         );
         this._focusedGroup = null;
         this._focusedTable = null;
+        this._focusEpoch++;
         this.hideFocusBanner();
 
         if (!this.yamlData) return;
@@ -2760,9 +2767,9 @@ class ERDiagramApp {
         this.renderDiagram(this.yamlData, positions);
 
         if (preFocus) {
-            afterLayout(() => this.setViewTransform(preFocus.zoom, preFocus.pan));
+            this._afterLayoutSameFocus(() => this.setViewTransform(preFocus.zoom, preFocus.pan));
         } else {
-            afterLayout(() => this.fitToScreen(false, 0.25));
+            this._afterLayoutSameFocus(() => this.fitToScreen(false, 0.25));
         }
     }
 
@@ -2786,9 +2793,24 @@ class ERDiagramApp {
         this._focusedGroup = null;
         this._focusedTable = null;
         this._preFocusPositions = null;
+        this._focusEpoch++;
         this.hideFocusBanner();
-        if (preFocus) afterLayout(() => this.setViewTransform(preFocus.zoom, preFocus.pan));
+        if (preFocus) {
+            this._afterLayoutSameFocus(() => this.setViewTransform(preFocus.zoom, preFocus.pan));
+        }
         return true;
+    }
+
+    /**
+     * afterLayout, skipped if focus mode was entered or left in the meantime —
+     * the callback was computed for a view that is no longer shown (#154).
+     * @param {Function} fn - Callback
+     */
+    _afterLayoutSameFocus(fn) {
+        const epoch = this._focusEpoch;
+        afterLayout(() => {
+            if (epoch === this._focusEpoch) fn();
+        });
     }
 
     showFocusBanner(groupName) {
