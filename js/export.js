@@ -1,7 +1,7 @@
 // Export functionality for ER Diagram Viewer
 
 import { showToast, downloadFile } from './utils.js?v=20261002-4';
-import { diagramRenderer } from './diagram-renderer.js?v=20261006-2';
+import { diagramRenderer } from './diagram-renderer.js?v=20261006-4';
 
 // Run bytes through a Compression/DecompressionStream and collect the output
 async function pipeThrough(bytes, stream) {
@@ -420,7 +420,7 @@ export class ExportManager {
     /**
      * Export as SQL DDL
      * @param {Object} data - Diagram data
-     * @param {string} dialect - SQL dialect (postgresql, mysql, sqlite)
+     * @param {string} dialect - SQL dialect (postgresql, mysql, sqlite, sqlserver)
      * @param {string} filename - Output filename
      * @returns {boolean} Success status
      */
@@ -452,6 +452,8 @@ export class ExportManager {
     generateSQL(tables, dialect) {
         const statements = [];
         const foreignKeys = [];
+        const commentStatements = [];
+        const mssql = dialect === 'sqlserver';
 
         statements.push(`-- Generated SQL Schema (${dialect})`);
         statements.push(`-- Generated on: ${new Date().toLocaleString()}\n`);
@@ -504,6 +506,25 @@ export class ExportManager {
                         primaryKeys.push(column.name);
                     }
 
+                    if (column.description) {
+                        if (dialect === 'mysql') {
+                            columnDef += ` COMMENT ${this.sqlString(column.description, dialect)}`;
+                        } else if (dialect === 'sqlite') {
+                            // Prefix every line so a multi-line description cannot escape the comment
+                            columnDef =
+                                this.lineComments(column.description, '  ') + '\n' + columnDef;
+                        } else {
+                            commentStatements.push(
+                                this.commentStatement(
+                                    dialect,
+                                    tableName,
+                                    column.name,
+                                    column.description
+                                )
+                            );
+                        }
+                    }
+
                     columns.push(columnDef);
 
                     // Store foreign keys for later
@@ -543,17 +564,23 @@ export class ExportManager {
             // Add table options for MySQL
             if (dialect === 'mysql') {
                 createTable += ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+                if (table.description) {
+                    createTable += ` COMMENT=${this.sqlString(table.description, dialect)}`;
+                }
+            } else if (table.description && dialect !== 'sqlite') {
+                commentStatements.push(
+                    this.commentStatement(dialect, tableName, null, table.description)
+                );
             }
 
             createTable += ';\n';
 
             if (table.description) {
                 // Prefix every line so a multi-line description cannot escape the comment
-                String(table.description)
-                    .split(/\r\n|[\r\n]/)
-                    .forEach(line => statements.push(`-- ${line}`));
+                statements.push(this.lineComments(table.description));
             }
             statements.push(createTable);
+            if (mssql) statements.push('GO\n');
         });
 
         // Add foreign key constraints
@@ -565,6 +592,14 @@ export class ExportManager {
                     `ALTER TABLE ${this.quoteIdentifier(fk.table, dialect)}\n  ADD ${this.foreignKeyClause(fk, dialect)};\n`
                 );
             });
+            if (mssql) statements.push('GO\n');
+        }
+
+        // Add descriptions as database comments (after the tables exist)
+        if (commentStatements.length > 0) {
+            statements.push('\n-- Descriptions\n');
+            statements.push(...commentStatements);
+            if (mssql) statements.push('GO\n');
         }
 
         // Add indexes
@@ -573,8 +608,130 @@ export class ExportManager {
             const createIndex = `CREATE INDEX ${this.quoteIdentifier(this.generateName('idx', fk.table, fk.column), dialect)} ON ${this.quoteIdentifier(fk.table, dialect)} (${this.quoteIdentifier(fk.column, dialect)});`;
             statements.push(createIndex);
         });
+        if (mssql && foreignKeys.length > 0) statements.push('GO');
 
         return statements.join('\n');
+    }
+
+    /**
+     * Render text as `--` comment lines, prefixing every line so it cannot escape the comment
+     * @param {string} text - Comment text
+     * @param {string} indent - Optional indent for each line
+     * @returns {string} Comment lines joined by newlines
+     */
+    lineComments(text, indent = '') {
+        return String(text)
+            .split(/\r\n|[\r\n]/)
+            .map(line => `${indent}-- ${line}`)
+            .join('\n');
+    }
+
+    /**
+     * Render text as a quoted SQL string literal, collapsing newlines
+     * @param {string} text - Literal value
+     * @param {string} dialect - SQL dialect
+     * @returns {string} Quoted literal
+     */
+    sqlString(text, dialect) {
+        let value = String(text).replace(/\r\n|[\r\n]+/g, ' ');
+        // MySQL treats backslash as an escape character inside string literals
+        if (dialect === 'mysql') value = value.replace(/\\/g, '\\\\');
+        value = value.replace(/'/g, "''");
+        return dialect === 'sqlserver' ? `N'${value}'` : `'${value}'`;
+    }
+
+    /**
+     * Build a COMMENT ON (PostgreSQL) or sp_addextendedproperty (SQL Server) statement
+     * @param {string} dialect - postgresql or sqlserver
+     * @param {string} table - Table name
+     * @param {string|null} column - Column name, or null for a table comment
+     * @param {string} text - Description
+     * @returns {string} Statement
+     */
+    commentStatement(dialect, table, column, text) {
+        if (dialect === 'sqlserver') {
+            const lit = v => this.sqlString(v, dialect);
+            const level2 =
+                column === null ? '' : `, @level2type = N'COLUMN', @level2name = ${lit(column)}`;
+            return `EXEC sp_addextendedproperty @name = N'MS_Description', @value = ${lit(text)}, @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = ${lit(table)}${level2};`;
+        }
+        const target =
+            column === null
+                ? `TABLE ${this.quoteIdentifier(table, dialect)}`
+                : `COLUMN ${this.quoteIdentifier(table, dialect)}.${this.quoteIdentifier(column, dialect)}`;
+        return `COMMENT ON ${target} IS ${this.sqlString(text, dialect)};`;
+    }
+
+    /**
+     * Map a column type to SQL Server
+     * @param {string} type - Source column type
+     * @returns {string} SQL Server type
+     */
+    mapSqlServerType(type) {
+        if (typeof type !== 'string') return type;
+        const m = type
+            .trim()
+            .match(/^([A-Za-z_ ]+?)\s*(\(([^)]*)\))?\s*((?:UNSIGNED|ZEROFILL|\s)*)$/i);
+        if (!m) return type;
+        const base = m[1].trim().toUpperCase();
+        const params = m[3];
+        const sized = name =>
+            params && /^\d+$/.test(params.trim()) && Number(params) <= 4000
+                ? `${name}(${params.trim()})`
+                : `${name}(MAX)`;
+        switch (base) {
+            case 'BOOLEAN':
+            case 'BOOL':
+            case 'BIT':
+                return 'BIT';
+            case 'TINYINT':
+                return params === '1' ? 'BIT' : 'TINYINT';
+            case 'MEDIUMINT':
+            case 'INT':
+            case 'INTEGER':
+            case 'SERIAL':
+                return 'INT';
+            case 'BIGSERIAL':
+                return 'BIGINT';
+            case 'DATETIME':
+            case 'TIMESTAMP':
+                return 'DATETIME2';
+            case 'TIMESTAMPTZ':
+            case 'TIMESTAMP WITH TIME ZONE':
+                return 'DATETIMEOFFSET';
+            case 'VARCHAR':
+            case 'CHARACTER VARYING':
+            case 'NVARCHAR':
+                return sized('NVARCHAR');
+            case 'CHAR':
+            case 'NCHAR':
+                return params ? `NCHAR(${params})` : 'NCHAR(1)';
+            case 'TEXT':
+            case 'TINYTEXT':
+            case 'MEDIUMTEXT':
+            case 'LONGTEXT':
+            case 'CLOB':
+            case 'ENUM':
+            case 'SET':
+            case 'JSON':
+            case 'JSONB':
+                return 'NVARCHAR(MAX)';
+            case 'BLOB':
+            case 'TINYBLOB':
+            case 'MEDIUMBLOB':
+            case 'LONGBLOB':
+            case 'BYTEA':
+            case 'BINARY':
+            case 'VARBINARY':
+                return 'VARBINARY(MAX)';
+            case 'DOUBLE':
+            case 'DOUBLE PRECISION':
+                return 'FLOAT';
+            case 'UUID':
+                return 'UNIQUEIDENTIFIER';
+            default:
+                return type.replace(/\s+(UNSIGNED|ZEROFILL)\b/gi, '').trim();
+        }
     }
 
     /**
@@ -600,6 +757,7 @@ export class ExportManager {
      * @returns {string} Dialect-appropriate type
      */
     mapType(type, dialect) {
+        if (dialect === 'sqlserver') return this.mapSqlServerType(type);
         if (dialect === 'mysql' || typeof type !== 'string') return type;
         const m = type
             .trim()
@@ -653,6 +811,8 @@ export class ExportManager {
         switch (dialect) {
             case 'mysql':
                 return `\`${String(identifier).replace(/`/g, '``')}\``;
+            case 'sqlserver':
+                return `[${String(identifier).replace(/]/g, ']]')}]`;
             case 'postgresql':
             case 'sqlite':
                 return `"${String(identifier).replace(/"/g, '""')}"`;
@@ -694,6 +854,8 @@ export class ExportManager {
                 return ' GENERATED ALWAYS AS IDENTITY';
             case 'sqlite':
                 return ' AUTOINCREMENT';
+            case 'sqlserver':
+                return ' IDENTITY(1,1)';
             default:
                 return '';
         }

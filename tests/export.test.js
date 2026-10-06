@@ -321,3 +321,93 @@ describe('exportAsSVG', () => {
         expect(stroke).not.toContain('var(');
     });
 });
+
+describe('ExportManager.generateSQL SQL Server', () => {
+    const exportManager = new ExportManager();
+    const tables = {
+        'we]ird': {
+            description: 'Odd table',
+            columns: [
+                { name: 'id', type: 'INTEGER', primary_key: true, auto_increment: true },
+                { name: 'flag', type: 'BOOLEAN' },
+                { name: 'name', type: 'VARCHAR(100)' },
+                { name: 'bio', type: 'TEXT' },
+                { name: 'created', type: 'TIMESTAMP' },
+                { name: 'uid', type: 'UUID' },
+            ],
+        },
+        child: {
+            columns: [
+                { name: 'id', type: 'INTEGER', primary_key: true },
+                {
+                    name: 'parent_id',
+                    type: 'INTEGER',
+                    foreign_key: { table: 'we]ird', column: 'id', on_delete: 'CASCADE' },
+                },
+            ],
+        },
+    };
+
+    test('uses bracketed identifiers, escaping ]', () => {
+        const sql = exportManager.generateSQL(tables, 'sqlserver');
+        expect(sql).toContain('CREATE TABLE [we]]ird] (');
+        expect(sql).toContain('REFERENCES [we]]ird] ([id])');
+    });
+
+    test('maps types and identity columns', () => {
+        const sql = exportManager.generateSQL(tables, 'sqlserver');
+        expect(sql).toContain('[id] INT IDENTITY(1,1) NOT NULL');
+        expect(sql).toContain('[flag] BIT');
+        expect(sql).toContain('[name] NVARCHAR(100)');
+        expect(sql).toContain('[bio] NVARCHAR(MAX)');
+        expect(sql).toContain('[created] DATETIME2');
+        expect(sql).toContain('[uid] UNIQUEIDENTIFIER');
+    });
+
+    test('emits FKs as ALTER TABLE with GO separators', () => {
+        const sql = exportManager.generateSQL(tables, 'sqlserver');
+        expect(sql).toContain('ALTER TABLE [child]\n  ADD CONSTRAINT');
+        expect(sql).toContain('ON DELETE CASCADE');
+        expect(sql.split('\n')).toContain('GO');
+    });
+});
+
+describe('ExportManager.generateSQL description comments', () => {
+    const exportManager = new ExportManager();
+    const tables = {
+        users: {
+            description: "It's a\nDROP TABLE x;",
+            columns: [{ name: 'id', type: 'INTEGER', description: "User's id\\\nSELECT 1;" }],
+        },
+    };
+
+    test('PostgreSQL uses COMMENT ON with escaped single-line literals', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        expect(sql).toContain(`COMMENT ON TABLE "users" IS 'It''s a DROP TABLE x;';`);
+        expect(sql).toContain(`COMMENT ON COLUMN "users"."id" IS 'User''s id\\ SELECT 1;';`);
+        expect(sql.split('\n')).not.toContain('SELECT 1;');
+    });
+
+    test('MySQL uses inline COMMENT and table COMMENT=, escaping backslashes', () => {
+        const sql = exportManager.generateSQL(tables, 'mysql');
+        expect(sql).toContain(`\`id\` INTEGER COMMENT 'User''s id\\\\ SELECT 1;'`);
+        expect(sql).toContain(`COMMENT='It''s a DROP TABLE x;'`);
+    });
+
+    test('SQL Server uses sp_addextendedproperty with N literals', () => {
+        const sql = exportManager.generateSQL(tables, 'sqlserver');
+        expect(sql).toContain(
+            `EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'It''s a DROP TABLE x;', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'users';`
+        );
+        expect(sql).toContain(`@level2type = N'COLUMN', @level2name = N'id';`);
+    });
+
+    test('SQLite uses -- comments for every line of column descriptions', () => {
+        const sql = exportManager.generateSQL(tables, 'sqlite');
+        const lines = sql.split('\n');
+        expect(lines).toContain("  -- User's id\\");
+        expect(lines).toContain('  -- SELECT 1;');
+        expect(lines).not.toContain('SELECT 1;');
+        expect(sql).not.toContain('COMMENT');
+    });
+});

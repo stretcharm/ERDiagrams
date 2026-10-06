@@ -102,11 +102,11 @@ tables:
 
 ### Table-level Fields
 
-| Field         | Type   | Description                                                |
-| ------------- | ------ | ---------------------------------------------------------- |
-| `description` | string | Short description shown below the table name in the header |
-| `view`        | object | Per-table display overrides (see below)                    |
-| `columns`     | list   | Ordered list of column definitions                         |
+| Field         | Type   | Description                                                                                           |
+| ------------- | ------ | ----------------------------------------------------------------------------------------------------- |
+| `description` | string | Short description shown below the table name in the header; SQL export emits it as a database comment |
+| `view`        | object | Per-table display overrides (see below)                                                               |
+| `columns`     | list   | Ordered list of column definitions                                                                    |
 
 ---
 
@@ -145,7 +145,7 @@ Each item in the `columns` list may contain:
 | `unique`         | boolean | Column has a unique constraint                                                                                                                        |
 | `not_null`       | boolean | Column is `NOT NULL`. Written by SQL import (omitted for primary keys); kept in the YAML but not drawn on the diagram and not emitted by SQL export   |
 | `default`        | string  | Column default value. Written by SQL import (surrounding quotes removed); kept in the YAML but not drawn on the diagram and not emitted by SQL export |
-| `description`    | string  | Short description rendered in detailed view                                                                                                           |
+| `description`    | string  | Short description rendered in detailed view; SQL export emits it as a database comment                                                                |
 | `foreign_key`    | object  | Foreign key relationship (see below)                                                                                                                  |
 
 ### `foreign_key` Object
