@@ -321,6 +321,12 @@ class ERDiagramApp {
             .getElementById('exportPlantUMLBtn')
             .addEventListener('click', () => this.exportAsPlantUML());
         document
+            .getElementById('exportDictionaryMdBtn')
+            .addEventListener('click', () => this.exportAsDictionary('md'));
+        document
+            .getElementById('exportDictionaryHtmlBtn')
+            .addEventListener('click', () => this.exportAsDictionary('html'));
+        document
             .getElementById('copySQLBtn')
             .addEventListener('click', () => this.copyExportText('sql'));
         document
@@ -332,6 +338,9 @@ class ERDiagramApp {
         document
             .getElementById('copyPlantUMLBtn')
             .addEventListener('click', () => this.copyExportText('plantuml'));
+        document
+            .getElementById('copyDictionaryBtn')
+            .addEventListener('click', () => this.copyExportText('dictionary'));
         document
             .getElementById('copyShareLinkBtn')
             .addEventListener('click', () => this.copyShareLink());
@@ -2978,6 +2987,25 @@ class ERDiagramApp {
         downloadFile(text, 'schema.puml', 'text/plain');
         showToast('PlantUML exported', 'success');
         warnings.forEach(w => showToast(w, 'warning', 8000));
+    }
+
+    /**
+     * Export the data dictionary as Markdown or a standalone HTML page
+     * @param {'md'|'html'} format
+     */
+    exportAsDictionary(format) {
+        if (!this.yamlData) {
+            showToast('No diagram to export', 'warning');
+            return;
+        }
+        if (format === 'html') {
+            const { text } = dataDictionaryGenerator.toHtml(this.yamlData);
+            downloadFile(text, 'data-dictionary.html', 'text/html');
+        } else {
+            const { text } = dataDictionaryGenerator.toMarkdown(this.yamlData);
+            downloadFile(text, 'data-dictionary.md', 'text/markdown');
+        }
+        showToast('Data dictionary exported', 'success');
     }
 
     /**
