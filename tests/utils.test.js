@@ -11,7 +11,11 @@ import {
     escapeHtml,
     patchTableViewYaml,
     zoomAnchoredPan,
+    lintSchema,
+    upsertView,
+    replaceTopLevelYamlBlock,
 } from '../js/utils.js';
+import jsyaml from 'js-yaml';
 
 describe('Utility Functions', () => {
     describe('validateYAML', () => {
@@ -588,6 +592,131 @@ describe('patchTableViewYaml', () => {
     });
 });
 
+describe('views validation', () => {
+    const base = () => ({
+        tables: {
+            a: { columns: [{ name: 'id', type: 'int', primary_key: true }] },
+            b: { columns: [{ name: 'id', type: 'int', primary_key: true }] },
+        },
+    });
+    const check = views => validateYAML({ ...base(), views });
+
+    test('accepts a well-formed view, with or without name and positions', () => {
+        const result = check({
+            v1: { name: 'One', tables: ['a', 'b'], positions: { a: { x: 0, y: 10.5 } } },
+            v2: { tables: ['b'] },
+        });
+        expect(result.valid).toBe(true);
+        expect(result.warnings).toEqual([]);
+        expect(check(null).valid).toBe(true);
+    });
+
+    test('warns, but still loads, when a view lists an unknown table', () => {
+        const result = check({ v: { tables: ['a', 'ghost'] } });
+        expect(result.valid).toBe(true);
+        expect(result.warnings).toContain('View "v" references non-existent table "ghost"');
+    });
+
+    test.each([
+        ['views is a list', ['a'], '"views" must be an object'],
+        ['a view is not a mapping', { v: ['a'] }, 'View "v" must be an object'],
+        ['tables is missing', { v: { name: 'V' } }, 'non-empty list of table names'],
+        ['tables is empty', { v: { tables: [] } }, 'non-empty list of table names'],
+        ['tables has a non-string', { v: { tables: [1] } }, 'non-empty list of table names'],
+        ['name is not a string', { v: { name: 3, tables: ['a'] } }, 'name that is not a string'],
+        ['positions is a list', { v: { tables: ['a'], positions: [] } }, 'positions must map'],
+        [
+            'a position lacks y',
+            { v: { tables: ['a'], positions: { a: { x: 1 } } } },
+            'positions must map',
+        ],
+        [
+            'a position is not numeric',
+            { v: { tables: ['a'], positions: { a: { x: '1', y: 2 } } } },
+            'positions must map',
+        ],
+    ])('rejects views when %s', (_label, views, message) => {
+        const result = check(views);
+        expect(result.valid).toBe(false);
+        expect(result.errors.join('\n')).toContain(message);
+    });
+});
+
+describe('upsertView', () => {
+    test('adds a view keyed by a slug of the name, rounding positions', () => {
+        const existing = { other: { tables: ['b'] } };
+        const { views, key } = upsertView(existing, '  Billing & Orders ', ['a', 'b'], {
+            a: { x: 1.4, y: 2.6 },
+            b: { x: 10, y: 20 },
+            c: { x: 0, y: 0 },
+        });
+        expect(key).toBe('billing_orders');
+        expect(views.billing_orders).toEqual({
+            name: 'Billing & Orders',
+            tables: ['a', 'b'],
+            positions: { a: { x: 1, y: 3 }, b: { x: 10, y: 20 } },
+        });
+        expect(views.other).toBe(existing.other);
+        expect(existing.billing_orders).toBeUndefined();
+    });
+
+    test('replaces a view with the same key and omits positions when none are known', () => {
+        const { views, key } = upsertView({ v: { tables: ['b'] } }, 'V', ['a'], {});
+        expect(key).toBe('v');
+        expect(views).toEqual({ v: { name: 'V', tables: ['a'] } });
+        expect(upsertView(null, '!!!', ['a'], {}).key).toBe('view');
+    });
+});
+
+describe('replaceTopLevelYamlBlock', () => {
+    const src = [
+        '# header',
+        'tables:',
+        '  a:',
+        '    columns: [{name: id, type: int}]  # keep me',
+        'views:',
+        '  old:',
+        '    tables: [a]',
+        '# trailing comment',
+        'settings:',
+        '  detail_mode: simple',
+        '',
+    ].join('\n');
+    const block = jsyaml.dump({ views: { v: { name: 'V', tables: ['a'] } } });
+
+    test('replaces an existing block, keeping comments elsewhere', () => {
+        const out = replaceTopLevelYamlBlock(src, 'views', block);
+        expect(out).toContain('# header');
+        expect(out).toContain('# keep me');
+        expect(out).toContain('# trailing comment\nsettings:');
+        expect(out).not.toContain('old:');
+        expect(jsyaml.load(out).views).toEqual({ v: { name: 'V', tables: ['a'] } });
+        expect(jsyaml.load(out).settings).toEqual({ detail_mode: 'simple' });
+    });
+
+    test('appends a missing block and removes one', () => {
+        const without = replaceTopLevelYamlBlock(src, 'views', null);
+        expect(jsyaml.load(without).views).toBeUndefined();
+        expect(without).toContain('# keep me');
+        const added = replaceTopLevelYamlBlock(without, 'views', block);
+        expect(jsyaml.load(added).views).toEqual({ v: { name: 'V', tables: ['a'] } });
+        expect(replaceTopLevelYamlBlock(without, 'views', null)).toBe(without);
+    });
+
+    test('round-trips: saved views load back and validate', () => {
+        const { views } = upsertView(null, 'Core', ['a'], { a: { x: 5, y: 6 } });
+        const out = replaceTopLevelYamlBlock(src, 'views', jsyaml.dump({ views }));
+        const data = jsyaml.load(out);
+        expect(data.views).toEqual(views);
+        expect(validateYAML(data).valid).toBe(true);
+    });
+
+    test('preserves CRLF line endings', () => {
+        const out = replaceTopLevelYamlBlock(src.replace(/\n/g, '\r\n'), 'views', block);
+        expect(out.replace(/\r\n/g, '')).not.toContain('\n');
+    });
+});
+
 describe('zoomAnchoredPan', () => {
     test('keeps the anchor point fixed in world space', () => {
         const pan = { x: 40, y: -20 };
@@ -602,6 +731,170 @@ describe('zoomAnchoredPan', () => {
         expect(zoomAnchoredPan(1.5, { x: 10, y: 20 }, 1.5, { x: 99, y: 7 })).toEqual({
             x: 10,
             y: 20,
+        });
+    });
+});
+
+describe('lintSchema', () => {
+    const pk = (name = 'id', type = 'INTEGER') => ({ name, type, primary_key: true });
+    const fk = (name, type, table, column = 'id') => ({
+        name,
+        type,
+        foreign_key: { table, column },
+    });
+    const codes = (findings, code) => findings.filter(f => f.code === code);
+
+    test('returns no findings for a clean, connected schema', () => {
+        const data = {
+            tables: {
+                users: { columns: [pk()] },
+                orders: { columns: [pk(), fk('user_id', 'INT', 'users')] },
+            },
+        };
+        expect(lintSchema(data)).toEqual([]);
+    });
+
+    test('tolerates missing or malformed input', () => {
+        expect(lintSchema(null)).toEqual([]);
+        expect(lintSchema({})).toEqual([]);
+        expect(lintSchema({ tables: [] })).toEqual([]);
+    });
+
+    describe('missing FK targets', () => {
+        test('reports an FK to a missing table as an error', () => {
+            const data = {
+                tables: { orders: { columns: [pk(), fk('user_id', 'INTEGER', 'users')] } },
+            };
+            expect(codes(lintSchema(data), 'fk-missing-table')).toEqual([
+                {
+                    severity: 'error',
+                    code: 'fk-missing-table',
+                    table: 'orders',
+                    column: 'user_id',
+                    message: 'orders.user_id references missing table "users"',
+                },
+            ]);
+        });
+
+        test('reports an FK to a missing column as an error', () => {
+            const data = {
+                tables: {
+                    users: { columns: [pk()] },
+                    orders: { columns: [pk(), fk('user_id', 'INTEGER', 'users', 'uid')] },
+                },
+            };
+            const [finding] = codes(lintSchema(data), 'fk-missing-column');
+            expect(finding).toMatchObject({
+                severity: 'error',
+                table: 'orders',
+                column: 'user_id',
+            });
+            expect(finding.message).toContain('"uid"');
+        });
+
+        test('does not treat inherited object keys as tables', () => {
+            const data = {
+                tables: { t: { columns: [pk(), fk('x', 'INTEGER', 'toString', 'id')] } },
+            };
+            expect(codes(lintSchema(data), 'fk-missing-table')).toHaveLength(1);
+        });
+    });
+
+    describe('no primary key', () => {
+        test('reports a table without a primary key column', () => {
+            const data = {
+                tables: {
+                    logs: { columns: [{ name: 'msg', type: 'TEXT' }] },
+                    users: { columns: [pk()] },
+                },
+            };
+            expect(codes(lintSchema(data), 'no-primary-key')).toEqual([
+                {
+                    severity: 'warning',
+                    code: 'no-primary-key',
+                    table: 'logs',
+                    message: 'Table "logs" has no primary key',
+                },
+            ]);
+        });
+    });
+
+    describe('orphan tables', () => {
+        test('reports tables with no FKs in or out', () => {
+            const data = {
+                tables: {
+                    users: { columns: [pk()] },
+                    orders: { columns: [pk(), fk('user_id', 'INTEGER', 'users')] },
+                    settings: { columns: [pk()] },
+                },
+            };
+            const orphans = codes(lintSchema(data), 'orphan-table');
+            expect(orphans.map(f => f.table)).toEqual(['settings']);
+            expect(orphans[0].severity).toBe('info');
+        });
+
+        test('a self-reference alone still counts as orphan', () => {
+            const data = {
+                tables: {
+                    employees: { columns: [pk(), fk('manager_id', 'INTEGER', 'employees')] },
+                },
+            };
+            expect(codes(lintSchema(data), 'orphan-table').map(f => f.table)).toEqual([
+                'employees',
+            ]);
+        });
+
+        test('an FK to a missing table does not link the table', () => {
+            const data = {
+                tables: { orders: { columns: [pk(), fk('user_id', 'INTEGER', 'users')] } },
+            };
+            expect(codes(lintSchema(data), 'orphan-table').map(f => f.table)).toEqual(['orders']);
+        });
+    });
+
+    describe('FK type mismatches', () => {
+        const pair = (fkType, refType) => ({
+            tables: {
+                parent: { columns: [pk('id', refType)] },
+                child: { columns: [pk(), fk('parent_id', fkType, 'parent')] },
+            },
+        });
+        const mismatches = (fkType, refType) =>
+            codes(lintSchema(pair(fkType, refType)), 'fk-type-mismatch');
+
+        test.each([
+            ['INT', 'INTEGER'],
+            ['int4', 'Integer'],
+            ['INTEGER', 'SERIAL'],
+            ['BIGINT', 'BIGSERIAL'],
+            ['int8', 'BIGINT'],
+            ['VARCHAR(50)', 'VARCHAR(100)'],
+            ['varchar(36)', 'CHARACTER VARYING(36)'],
+            ['DECIMAL(10,2)', 'NUMERIC(12, 2)'],
+            ['uuid', 'UUID'],
+        ])('treats %s and %s as the same type', (a, b) => {
+            expect(mismatches(a, b)).toEqual([]);
+        });
+
+        test.each([
+            ['INTEGER', 'VARCHAR(20)'],
+            ['INT', 'BIGINT'],
+            ['SMALLINT', 'INTEGER'],
+            ['UUID', 'VARCHAR(36)'],
+        ])('reports %s vs %s', (a, b) => {
+            expect(mismatches(a, b)).toEqual([
+                {
+                    severity: 'warning',
+                    code: 'fk-type-mismatch',
+                    table: 'child',
+                    column: 'parent_id',
+                    message: `child.parent_id (${a}) doesn't match parent.id (${b})`,
+                },
+            ]);
+        });
+
+        test('skips the comparison when either type is missing', () => {
+            expect(mismatches(undefined, 'INTEGER')).toEqual([]);
         });
     });
 });

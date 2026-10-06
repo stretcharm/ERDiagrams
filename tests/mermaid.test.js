@@ -79,10 +79,14 @@ describe('MermaidConverter', () => {
         });
 
         test('warns about unsupported features and sanitised types', () => {
-            const { text, warnings } = converter.toMermaid(sample);
+            const { text, warnings } = converter.toMermaid({
+                ...sample,
+                views: { v: { tables: ['users'] } },
+            });
             const all = warnings.join('\n');
             for (const lost of [
                 'groups',
+                'views',
                 'table descriptions',
                 'not_null',
                 'auto_increment',

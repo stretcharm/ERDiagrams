@@ -56,6 +56,20 @@ const VALID_CARDINALITIES = new Set(['one-to-one', 'one-to-many', 'many-to-one',
 
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+/**
+ * Look up the table and column a foreign key points at.
+ * @param {Object} tables - The model's tables map
+ * @param {Object} fk - A foreign_key mapping ({ table, column })
+ * @returns {{missing?: 'table'|'column', refColumn?: Object}} The referenced column, or what is missing
+ */
+function resolveFkTarget(tables, fk) {
+    if (!Object.prototype.hasOwnProperty.call(tables, fk.table)) return { missing: 'table' };
+    const refTable = tables[fk.table];
+    const refCols = Array.isArray(refTable?.columns) ? refTable.columns : [];
+    const refColumn = refCols.find(c => c?.name === fk.column);
+    return refColumn ? { refColumn } : { missing: 'column' };
+}
+
 export function validateYAML(data) {
     const errors = [];
     const warnings = [];
@@ -136,15 +150,13 @@ export function validateYAML(data) {
                     errors.push(
                         `Foreign key in column "${column.name}" of table "${tableName}" is missing table reference`
                     );
-                } else if (!tableNames.includes(fk.table)) {
-                    errors.push(
-                        `Foreign key in column "${column.name}" of table "${tableName}" references non-existent table "${fk.table}"`
-                    );
-                } else if (fk.column) {
-                    // Verify FK target column exists on the referenced table
-                    const refTable = data.tables[fk.table];
-                    const refCols = Array.isArray(refTable?.columns) ? refTable.columns : [];
-                    if (!refCols.some(c => c?.name === fk.column)) {
+                } else {
+                    const target = resolveFkTarget(data.tables, fk);
+                    if (target.missing === 'table') {
+                        errors.push(
+                            `Foreign key in column "${column.name}" of table "${tableName}" references non-existent table "${fk.table}"`
+                        );
+                    } else if (fk.column && target.missing === 'column') {
                         errors.push(
                             `Foreign key in column "${column.name}" of table "${tableName}" references non-existent column "${fk.column}" on table "${fk.table}"`
                         );
@@ -210,11 +222,188 @@ export function validateYAML(data) {
         });
     }
 
+    // Validate saved views if they exist
+    if (data.views !== undefined && data.views !== null && !isPlainObject(data.views)) {
+        errors.push('"views" must be an object');
+    } else if (data.views) {
+        Object.entries(data.views).forEach(([viewKey, view]) => {
+            if (!isPlainObject(view)) {
+                errors.push(`View "${viewKey}" must be an object with a tables array`);
+                return;
+            }
+            if (view.name !== undefined && typeof view.name !== 'string') {
+                errors.push(`View "${viewKey}" has a name that is not a string`);
+            }
+            if (
+                !Array.isArray(view.tables) ||
+                view.tables.length === 0 ||
+                !view.tables.every(t => typeof t === 'string')
+            ) {
+                errors.push(`View "${viewKey}" must have a non-empty list of table names`);
+            } else {
+                view.tables.forEach(tableName => {
+                    if (!tableNames.includes(tableName)) {
+                        warnings.push(
+                            `View "${viewKey}" references non-existent table "${tableName}"`
+                        );
+                    }
+                });
+            }
+            if (view.positions !== undefined) {
+                const isNum = v => typeof v === 'number' && Number.isFinite(v);
+                if (
+                    !isPlainObject(view.positions) ||
+                    !Object.values(view.positions).every(
+                        p => isPlainObject(p) && isNum(p.x) && isNum(p.y)
+                    )
+                ) {
+                    errors.push(`View "${viewKey}" positions must map table names to {x, y}`);
+                }
+            }
+        });
+    }
+
     return {
         valid: errors.length === 0,
         errors,
         warnings,
     };
+}
+
+// Type aliases that count as the same type when comparing an FK column with the column
+// it references. Anything not listed is compared by its lower-cased base name.
+const TYPE_FAMILIES = {
+    int: 'integer',
+    int4: 'integer',
+    integer: 'integer',
+    serial: 'integer',
+    serial4: 'integer',
+    bigint: 'bigint',
+    int8: 'bigint',
+    bigserial: 'bigint',
+    serial8: 'bigint',
+    smallint: 'smallint',
+    int2: 'smallint',
+    smallserial: 'smallint',
+    serial2: 'smallint',
+    varchar: 'string',
+    'character varying': 'string',
+    varchar2: 'string',
+    nvarchar: 'string',
+    nvarchar2: 'string',
+    char: 'string',
+    character: 'string',
+    nchar: 'string',
+    text: 'string',
+    string: 'string',
+    decimal: 'decimal',
+    numeric: 'decimal',
+    bool: 'boolean',
+    boolean: 'boolean',
+    uuid: 'uuid',
+    uniqueidentifier: 'uuid',
+};
+
+/**
+ * Normalise a column type for FK comparison: case-insensitive, length/precision
+ * arguments dropped (VARCHAR(50) ≈ VARCHAR(100), DECIMAL(10,2) ≈ NUMERIC(12,2)), aliases folded.
+ * @param {string} type - Column type as written in the YAML
+ * @returns {string} Type family
+ */
+function typeFamily(type) {
+    const base = String(type)
+        .toLowerCase()
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return TYPE_FAMILIES[base] || base;
+}
+
+/**
+ * Find schema problems that don't stop the diagram rendering.
+ * Codes: fk-missing-table, fk-missing-column (error); no-primary-key, fk-type-mismatch
+ * (warning); orphan-table (info) — a table with no FK to or from another table
+ * (a self-reference alone still counts as orphan).
+ * Malformed input (non-object tables/columns, FKs without table or column) is
+ * validateYAML's job and is skipped here.
+ * @param {Object} data - Parsed YAML data
+ * @returns {Array<{severity: string, code: string, table: string, column?: string, message: string}>}
+ */
+export function lintSchema(data) {
+    const findings = [];
+    const tables = isPlainObject(data?.tables) ? data.tables : {};
+    const linked = new Set();
+
+    Object.entries(tables).forEach(([tableName, table]) => {
+        const columns = Array.isArray(table?.columns) ? table.columns.filter(isPlainObject) : [];
+
+        if (!columns.some(c => c.primary_key)) {
+            findings.push({
+                severity: 'warning',
+                code: 'no-primary-key',
+                table: tableName,
+                message: `Table "${tableName}" has no primary key`,
+            });
+        }
+
+        columns.forEach(column => {
+            const fk = column.foreign_key;
+            if (!isPlainObject(fk) || !fk.table || !fk.column) return;
+            const source = `${tableName}.${column.name}`;
+            const target = resolveFkTarget(tables, fk);
+
+            if (target.missing === 'table') {
+                findings.push({
+                    severity: 'error',
+                    code: 'fk-missing-table',
+                    table: tableName,
+                    column: column.name,
+                    message: `${source} references missing table "${fk.table}"`,
+                });
+                return;
+            }
+
+            if (fk.table !== tableName) {
+                linked.add(tableName);
+                linked.add(fk.table);
+            }
+
+            if (target.missing === 'column') {
+                findings.push({
+                    severity: 'error',
+                    code: 'fk-missing-column',
+                    table: tableName,
+                    column: column.name,
+                    message: `${source} references missing column "${fk.column}" on table "${fk.table}"`,
+                });
+                return;
+            }
+
+            const refType = target.refColumn.type;
+            if (column.type && refType && typeFamily(column.type) !== typeFamily(refType)) {
+                findings.push({
+                    severity: 'warning',
+                    code: 'fk-type-mismatch',
+                    table: tableName,
+                    column: column.name,
+                    message: `${source} (${column.type}) doesn't match ${fk.table}.${fk.column} (${refType})`,
+                });
+            }
+        });
+    });
+
+    Object.keys(tables).forEach(tableName => {
+        if (!linked.has(tableName)) {
+            findings.push({
+                severity: 'info',
+                code: 'orphan-table',
+                table: tableName,
+                message: `Table "${tableName}" has no relationships to other tables`,
+            });
+        }
+    });
+
+    return findings;
 }
 
 /**
@@ -597,6 +786,63 @@ export function patchTableViewYaml(text, tableName, key, value) {
     if (childIndent(viewIdx, newViewEnd) < 0) {
         lines.splice(viewIdx, newViewEnd - viewIdx);
     }
+    return lines.join(eol);
+}
+
+/**
+ * Add or replace a saved view, keyed by a slug of its name.
+ * @param {Object|null} views - Existing `views` mapping (not mutated)
+ * @param {string} name - Display name
+ * @param {string[]} tables - Tables the view shows
+ * @param {Object<string, {x: number, y: number}>} positions - Positions by table (rounded; others skipped)
+ * @returns {{views: Object, key: string}} New mapping and the key the view was stored under
+ */
+export function upsertView(views, name, tables, positions) {
+    const key =
+        name
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '') || 'view';
+    const view = { name: name.trim(), tables: [...tables] };
+    const rounded = {};
+    tables.forEach(table => {
+        const p = positions[table];
+        if (p) rounded[table] = { x: Math.round(p.x), y: Math.round(p.y) };
+    });
+    if (Object.keys(rounded).length > 0) view.positions = rounded;
+    return { views: { ...(views || {}), [key]: view }, key };
+}
+
+/**
+ * Replace (or append, or remove) a top-level YAML key's block by editing the text,
+ * so comments and formatting elsewhere are untouched. Comment lines directly after
+ * the block stay with whatever follows it.
+ * @param {string} text - YAML source
+ * @param {string} key - Top-level key (e.g. views)
+ * @param {string|null} block - Replacement block starting with `key:`, or null to remove it
+ * @returns {string} Patched YAML
+ */
+export function replaceTopLevelYamlBlock(text, key, block) {
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    const lines = text.split(/\r?\n/);
+    const blockLines = block === null ? [] : block.replace(/\s+$/, '').split(/\r?\n/);
+    const start = lines.findIndex(l => new RegExp(`^${key}\\s*:`).test(l));
+
+    if (start < 0) {
+        if (block === null) return text;
+        while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+        return [...lines, '', ...blockLines, ''].join(eol);
+    }
+
+    let end = start + 1;
+    for (let i = start + 1; i < lines.length; i++) {
+        const trimmed = lines[i].trim();
+        if (trimmed === '' || trimmed.startsWith('#')) continue;
+        if (!/^\s/.test(lines[i])) break;
+        end = i + 1;
+    }
+    lines.splice(start, end - start, ...blockLines);
     return lines.join(eol);
 }
 

@@ -1,7 +1,7 @@
 // Layout Engine for ER Diagram Viewer
 
-import { CONFIG, SPACING_MULTIPLIERS } from './config.js?v=20261002-4';
-import { rectanglesOverlap } from './utils.js?v=20261002-4';
+import { CONFIG, SPACING_MULTIPLIERS } from './config.js?v=20261006-4';
+import { rectanglesOverlap } from './utils.js?v=20261007-1';
 
 /**
  * Layout Engine class for calculating table positions
@@ -289,6 +289,73 @@ export class LayoutEngine {
                     x: centerX + radius * Math.cos(angle) - width / 2,
                     y: centerY + radius * Math.sin(angle) - height / 2,
                 };
+            });
+        });
+
+        return positions;
+    }
+
+    /**
+     * Tables one FK hop from tableName in either direction: the tables it references
+     * and the tables that reference it. A self-reference adds no neighbour.
+     * @param {string} tableName - Focused table
+     * @param {Object} tablesData - Table data object
+     * @returns {Array} Neighbour names in table order
+     */
+    collectNeighbours(tableName, tablesData) {
+        const names = Object.keys(tablesData || {});
+        const neighbours = new Set();
+        this._extractFkEdges(names, tablesData).forEach(({ from, to }) => {
+            if (from === tableName) neighbours.add(to);
+            if (to === tableName) neighbours.add(from);
+        });
+        return names.filter(name => neighbours.has(name));
+    }
+
+    /**
+     * Radial focus layout: the centre table in the middle and its neighbours on
+     * rings around it, far enough out that no table overlaps the centre.
+     * @param {string} centreName - Table to place in the centre
+     * @param {Array} neighbourNames - Tables to place on the ring(s)
+     * @param {Object} tablesData - Table data object
+     * @returns {Object} Map of table names to positions
+     */
+    calculateRadialLayout(centreName, neighbourNames, tablesData) {
+        const positions = {};
+        const multiplier = SPACING_MULTIPLIERS[this.spacing];
+        const allNames = [centreName, ...neighbourNames];
+
+        const dims = {};
+        let slot = 0;
+        allNames.forEach(name => {
+            dims[name] = this.getTableDimensions(name, tablesData?.[name]);
+            slot = Math.max(slot, Math.hypot(dims[name].width, dims[name].height));
+        });
+        // Centres a full diagonal apart can never overlap, whatever the table sizes
+        slot += 40 * multiplier;
+
+        const rings =
+            neighbourNames.length > 0 ? this._partitionCircularRings(neighbourNames, slot) : [];
+        // The innermost ring must also clear the centre table
+        rings.forEach(ring => {
+            ring.radius = Math.max(ring.radius, slot);
+        });
+
+        const maxRadius = rings.length > 0 ? rings[rings.length - 1].radius : 0;
+        const centerX = maxRadius + slot / 2 + 200;
+        const centerY = centerX;
+        const place = (name, x, y) => {
+            positions[name] = { x: x - dims[name].width / 2, y: y - dims[name].height / 2 };
+        };
+
+        place(centreName, centerX, centerY);
+
+        const adjacency = this._buildAdjacency(allNames, tablesData);
+        rings.forEach(({ names, radius }) => {
+            const ordered = this._orderByConnectivity(names, adjacency);
+            ordered.forEach((name, index) => {
+                const angle = (index / ordered.length) * 2 * Math.PI - Math.PI / 2;
+                place(name, centerX + radius * Math.cos(angle), centerY + radius * Math.sin(angle));
             });
         });
 

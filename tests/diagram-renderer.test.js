@@ -1,6 +1,6 @@
 // Test Suite for Diagram Renderer (routing/pathfinding internals)
 
-import { DiagramRenderer, MinHeap } from '../js/diagram-renderer.js';
+import { DiagramRenderer, MinHeap, edgeKey } from '../js/diagram-renderer.js';
 import { layoutEngine } from '../js/layout-engine.js';
 
 describe('MinHeap', () => {
@@ -803,6 +803,37 @@ describe('DiagramRenderer', () => {
             expect(dimmedPairs('line.bridge-line')).toEqual(['b>c']);
         });
 
+        test('edge keys keep only the listed connections bright (join path)', () => {
+            renderer.relationships.push({
+                from: 'a',
+                to: 'b',
+                fromField: 'z',
+                toField: 'y',
+                cardinality: 'many-to-one',
+            });
+            renderer.renderRelationships('orthogonal', true);
+            const brightFields = () =>
+                Array.from(renderer.svgLayer.querySelectorAll('path.connection-line'))
+                    .filter(el => !el.classList.contains('search-dimmed'))
+                    .map(el => el.getAttribute('data-from-field'));
+
+            renderer.setNeighbourFilter(
+                new Set(['a', 'b']),
+                new Set([edgeKey('a', 'x', 'b', 'y')])
+            );
+            expect(brightFields()).toEqual(['x']);
+            expect(renderer.tables.get('a').element.classList.contains('search-dimmed')).toBe(
+                false
+            );
+            expect(renderer.tables.get('c').element.classList.contains('search-dimmed')).toBe(true);
+
+            renderer.renderRelationships('orthogonal', true);
+            expect(brightFields()).toEqual(['x']);
+
+            renderer.setNeighbourFilter(null);
+            expect(brightFields()).toEqual(['x', 'p', 'z']);
+        });
+
         test('highlightTable dims labels of unrelated edges and is re-applied after render', () => {
             renderer.renderRelationships('orthogonal', true);
             renderer.highlightTable('a');
@@ -886,6 +917,42 @@ describe('DiagramRenderer', () => {
             expect(renderer.svgLayer.querySelectorAll('path.connection-line')).toHaveLength(1);
             expect(warn).toHaveBeenCalled();
             warn.mockRestore();
+        });
+    });
+
+    describe('schema diff highlights (#144)', () => {
+        const tableData = {
+            columns: [
+                { name: 'id', type: 'INTEGER' },
+                { name: 'email', type: 'TEXT' },
+            ],
+        };
+        const marks = {
+            tables: { users: 'changed', audit: 'added' },
+            columns: { users: { email: 'changed' } },
+        };
+
+        beforeEach(() => {
+            renderer.canvas = document.createElement('div');
+        });
+
+        test('marks tables rendered after the highlights are set', () => {
+            renderer.setDiffHighlights(marks);
+            const users = renderer.renderTable('users', tableData, { x: 0, y: 0 });
+            const audit = renderer.renderTable('audit', tableData, { x: 0, y: 0 });
+            expect(users.classList.contains('diff-changed')).toBe(true);
+            expect(audit.classList.contains('diff-added')).toBe(true);
+            const fields = [...users.querySelectorAll('.field')];
+            expect(fields.map(f => f.className)).toEqual(['field', 'field diff-changed']);
+        });
+
+        test('clearing removes the marks from mounted tables', () => {
+            const users = renderer.renderTable('users', tableData, { x: 0, y: 0 });
+            renderer.setDiffHighlights(marks);
+            expect(users.classList.contains('diff-changed')).toBe(true);
+            renderer.setDiffHighlights(null);
+            expect(users.classList.contains('diff-changed')).toBe(false);
+            expect(users.querySelector('.diff-changed')).toBeNull();
         });
     });
 

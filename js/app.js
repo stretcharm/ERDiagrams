@@ -1,6 +1,6 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261002-4';
+import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261006-4';
 import {
     showToast,
     validateYAML,
@@ -12,13 +12,28 @@ import {
     zoomAnchoredPan,
     withAlpha,
     downloadFile,
-} from './utils.js?v=20261002-4';
-import { stateManager } from './state.js?v=20261002-4';
-import { layoutEngine } from './layout-engine.js?v=20261002-4';
-import { diagramRenderer } from './diagram-renderer.js?v=20261002-4';
-import { exportManager } from './export.js?v=20261002-4';
+    lintSchema,
+    upsertView,
+    replaceTopLevelYamlBlock,
+} from './utils.js?v=20261007-1';
+import { stateManager } from './state.js?v=20261007-1';
+import { layoutEngine } from './layout-engine.js?v=20261007-1';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261007-3';
+import { exportManager } from './export.js?v=20261007-3';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
-import { mermaidConverter } from './mermaid.js?v=20261006-1';
+import { mermaidConverter } from './mermaid.js?v=20261007-1';
+import { dbmlConverter } from './dbml.js?v=20261007-1';
+import { plantUmlConverter } from './plantuml.js?v=20261007-1';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261006-10';
+import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
+import {
+    diffSchemas,
+    hasChanges,
+    diffMarks,
+    describeChange,
+    detectSchemaFormat,
+    generateMigrationSQL,
+} from './schema-diff.js?v=20261007-2';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -26,6 +41,14 @@ const MAX_SHARE_URL_LENGTH = 8192;
 // Elements that can take focus inside a modal
 const MODAL_FOCUSABLE =
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+// Schema issues panel sections: title and the lintSchema codes listed under it
+const ISSUE_GROUPS = [
+    ['Missing FK targets', ['fk-missing-table', 'fk-missing-column']],
+    ['FK type mismatches', ['fk-type-mismatch']],
+    ['No primary key', ['no-primary-key']],
+    ['Orphan tables', ['orphan-table']],
+];
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -59,10 +82,18 @@ class ERDiagramApp {
         this._searchMatchIndex = 0;
         this._neighbourFilterActive = false;
         this._activeHighlightTarget = null;
+        this._joinPathActive = false;
+        // Base ("old") tables loaded into the schema diff panel, or null
+        this._diffBase = null;
 
         // Focus/solo mode state
         this._focusedGroup = null;
+        this._focusedTable = null;
+        this._focusedView = null;
         this._preFocusPositions = null;
+        // Bumped on every focus enter/exit; deferred layout/view work scheduled
+        // before the change checks it so it can't override the new view (#154)
+        this._focusEpoch = 0;
 
         // Minimap state
         this._minimapCanvas = null;
@@ -129,6 +160,8 @@ class ERDiagramApp {
             yamlModal: document.getElementById('yamlModal'),
             sampleModal: document.getElementById('sampleModal'),
             sqlModal: document.getElementById('sqlModal'),
+            sqlExportModal: document.getElementById('sqlExportModal'),
+            sqlDialectSelect: document.getElementById('sqlDialectSelect'),
             keyboardHelp: document.getElementById('keyboardHelp'),
             sampleYamlDisplay: document.getElementById('sampleYamlDisplay'),
             toastContainer: document.getElementById('toastContainer'),
@@ -146,6 +179,10 @@ class ERDiagramApp {
             mermaidModal: document.getElementById('mermaidModal'),
             mermaidInput: document.getElementById('mermaidInput'),
             mermaidParseErrors: document.getElementById('mermaidParseErrors'),
+            // DBML
+            dbmlModal: document.getElementById('dbmlModal'),
+            dbmlInput: document.getElementById('dbmlInput'),
+            dbmlParseErrors: document.getElementById('dbmlParseErrors'),
             // Drop overlay
             dropOverlay: document.getElementById('dropOverlay'),
             // Settings modal/button
@@ -158,9 +195,34 @@ class ERDiagramApp {
             tableSearchInput: document.getElementById('tableSearchInput'),
             searchResultCount: document.getElementById('searchResultCount'),
             searchNeighboursBtn: document.getElementById('searchNeighboursBtn'),
+            searchFocusBtn: document.getElementById('searchFocusBtn'),
+            viewSelect: document.getElementById('viewSelect'),
+            saveViewBtn: document.getElementById('saveViewBtn'),
+            deleteViewBtn: document.getElementById('deleteViewBtn'),
             clearSearchBtn: document.getElementById('clearSearchBtn'),
             minimapCanvas: document.getElementById('minimapCanvas'),
             minimapContainer: document.getElementById('minimapContainer'),
+            // Schema issues
+            issuesBtn: document.getElementById('issuesBtn'),
+            issuesCount: document.getElementById('issuesCount'),
+            issuesPanel: document.getElementById('issuesPanel'),
+            issuesList: document.getElementById('issuesList'),
+            closeIssuesBtn: document.getElementById('closeIssuesBtn'),
+            // Join path finder
+            pathPanel: document.getElementById('pathPanel'),
+            pathFromSelect: document.getElementById('pathFromSelect'),
+            pathToSelect: document.getElementById('pathToSelect'),
+            pathStatus: document.getElementById('pathStatus'),
+            pathSteps: document.getElementById('pathSteps'),
+            pathSqlOutput: document.getElementById('pathSqlOutput'),
+            // Schema diff
+            diffPanel: document.getElementById('diffPanel'),
+            diffInput: document.getElementById('diffInput'),
+            diffFileInput: document.getElementById('diffFileInput'),
+            diffStatus: document.getElementById('diffStatus'),
+            diffList: document.getElementById('diffList'),
+            diffDialect: document.getElementById('diffDialect'),
+            diffSqlOutput: document.getElementById('diffSqlOutput'),
         };
 
         if (this.elements.viewport) {
@@ -192,7 +254,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261002-4', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261007-1', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
@@ -277,6 +339,33 @@ class ERDiagramApp {
             .getElementById('exportMermaidBtn')
             .addEventListener('click', () => this.exportAsMermaid());
         document
+            .getElementById('exportDBMLBtn')
+            .addEventListener('click', () => this.exportAsDBML());
+        document
+            .getElementById('exportPlantUMLBtn')
+            .addEventListener('click', () => this.exportAsPlantUML());
+        document
+            .getElementById('exportDictionaryMdBtn')
+            .addEventListener('click', () => this.exportAsDictionary('md'));
+        document
+            .getElementById('exportDictionaryHtmlBtn')
+            .addEventListener('click', () => this.exportAsDictionary('html'));
+        document
+            .getElementById('copySQLBtn')
+            .addEventListener('click', () => this.copyExportText('sql'));
+        document
+            .getElementById('copyMermaidBtn')
+            .addEventListener('click', () => this.copyExportText('mermaid'));
+        document
+            .getElementById('copyDBMLBtn')
+            .addEventListener('click', () => this.copyExportText('dbml'));
+        document
+            .getElementById('copyPlantUMLBtn')
+            .addEventListener('click', () => this.copyExportText('plantuml'));
+        document
+            .getElementById('copyDictionaryBtn')
+            .addEventListener('click', () => this.copyExportText('dictionary'));
+        document
             .getElementById('copyShareLinkBtn')
             .addEventListener('click', () => this.copyShareLink());
         window.addEventListener('hashchange', () => {
@@ -321,6 +410,15 @@ class ERDiagramApp {
         document
             .getElementById('cancelMermaidBtn')
             .addEventListener('click', () => this.hideMermaidModal());
+
+        // DBML Import
+        document
+            .getElementById('importDBMLBtn')
+            .addEventListener('click', () => this.showDBMLModal());
+        document.getElementById('loadDBMLBtn').addEventListener('click', () => this.importDBML());
+        document
+            .getElementById('cancelDBMLBtn')
+            .addEventListener('click', () => this.hideDBMLModal());
 
         // SQL input dialect auto-detect
         this.elements.sqlInput.addEventListener(
@@ -397,6 +495,11 @@ class ERDiagramApp {
             if (groupKey) this.enterFocusMode(groupKey);
         });
 
+        // Table focus button (emitted by renderer)
+        this.elements.canvas.addEventListener('er:table-focus', event => {
+            this.enterTableFocusMode(event.detail.tableName);
+        });
+
         // Focus mode exit button (delegated from document)
         document.addEventListener('click', e => {
             if (e.target.id === 'focusModeExitBtn') this.exitFocusMode();
@@ -455,6 +558,18 @@ class ERDiagramApp {
                 this.hideActionsMenu();
                 if (menuWasOpen) this.elements.menuBtn.focus();
                 this.elements.keyboardHelp.classList.remove('show');
+                if (this.elements.issuesPanel.contains(document.activeElement)) {
+                    this.elements.issuesBtn.focus();
+                }
+                this.toggleIssuesPanel(false);
+                if (this.elements.pathPanel.contains(document.activeElement)) {
+                    this.elements.menuBtn.focus();
+                }
+                this.togglePathPanel(false);
+                if (this.elements.diffPanel.contains(document.activeElement)) {
+                    this.elements.menuBtn.focus();
+                }
+                this.toggleDiffPanel(false);
             } else if (e.key === 'Tab' && this.modalStack.length) {
                 this.trapModalFocus(e);
             }
@@ -491,9 +606,27 @@ class ERDiagramApp {
             }
         });
 
+        this.elements.sqlExportModal.addEventListener('click', e => {
+            if (e.target === this.elements.sqlExportModal) {
+                this.closeModal(this.elements.sqlExportModal);
+            }
+        });
+        document.getElementById('cancelSQLExportBtn').addEventListener('click', () => {
+            this.closeModal(this.elements.sqlExportModal);
+        });
+        document.getElementById('confirmSQLExportBtn').addEventListener('click', () => {
+            this.confirmSQLExport();
+        });
+
         this.elements.mermaidModal.addEventListener('click', e => {
             if (e.target === this.elements.mermaidModal) {
                 this.hideMermaidModal();
+            }
+        });
+
+        this.elements.dbmlModal.addEventListener('click', e => {
+            if (e.target === this.elements.dbmlModal) {
+                this.hideDBMLModal();
             }
         });
 
@@ -552,6 +685,91 @@ class ERDiagramApp {
                 this.toggleNeighbourFilter()
             );
         }
+
+        if (this.elements.searchFocusBtn) {
+            this.elements.searchFocusBtn.addEventListener('click', () => {
+                const tableName = this._searchMatches[this._searchMatchIndex];
+                if (tableName) this.enterTableFocusMode(tableName);
+            });
+        }
+
+        // Saved views
+        this.elements.viewSelect.addEventListener('change', e => {
+            if (e.target.value) this.enterViewMode(e.target.value);
+            else if (this._focusedView) this.exitFocusMode();
+        });
+        this.elements.saveViewBtn.addEventListener('click', () => this.saveCurrentView());
+        this.elements.deleteViewBtn.addEventListener('click', () => this.deleteCurrentView());
+
+        // Schema issues panel
+        this.elements.issuesBtn.addEventListener('click', () => this.toggleIssuesPanel());
+        this.elements.closeIssuesBtn.addEventListener('click', () => {
+            this.toggleIssuesPanel(false);
+            this.elements.issuesBtn.focus();
+        });
+        this.elements.issuesList.addEventListener('click', e => {
+            const item = e.target.closest('.issues-item');
+            if (item) this.showIssueTable(item.dataset.table);
+        });
+        this.updateIssuesPanel();
+
+        // Join path finder panel
+        document
+            .getElementById('findJoinPathBtn')
+            .addEventListener('click', () => this.togglePathPanel(true));
+        document.getElementById('closePathBtn').addEventListener('click', () => {
+            this.togglePathPanel(false);
+            this.elements.menuBtn.focus();
+        });
+        document.getElementById('findPathBtn').addEventListener('click', () => this.showJoinPath());
+        document
+            .getElementById('clearPathBtn')
+            .addEventListener('click', () => this.clearJoinPath());
+        document.getElementById('copyPathSqlBtn').addEventListener('click', async () => {
+            const sql = this.elements.pathSqlOutput.value;
+            if (!sql) return;
+            const ok = await copyToClipboard(sql);
+            showToast(
+                ok ? 'JOIN SQL copied to clipboard' : 'Failed to copy',
+                ok ? 'success' : 'error'
+            );
+        });
+
+        // Schema diff panel
+        document
+            .getElementById('compareSchemaBtn')
+            .addEventListener('click', () => this.toggleDiffPanel(true));
+        document.getElementById('closeDiffBtn').addEventListener('click', () => {
+            this.toggleDiffPanel(false);
+            this.elements.menuBtn.focus();
+        });
+        document
+            .getElementById('diffFileBtn')
+            .addEventListener('click', () => this.elements.diffFileInput.click());
+        this.elements.diffFileInput.addEventListener('change', async () => {
+            const file = this.elements.diffFileInput.files[0];
+            this.elements.diffFileInput.value = '';
+            if (!file) return;
+            this.elements.diffInput.value = await file.text();
+            this.runSchemaDiff(file.name);
+        });
+        document.getElementById('runDiffBtn').addEventListener('click', () => this.runSchemaDiff());
+        document
+            .getElementById('clearDiffBtn')
+            .addEventListener('click', () => this.clearSchemaDiff());
+        this.elements.diffList.addEventListener('click', e => {
+            const item = e.target.closest('.issues-item');
+            if (item?.dataset.table) this.showIssueTable(item.dataset.table);
+        });
+        document.getElementById('copyDiffSqlBtn').addEventListener('click', async () => {
+            const sql = this.elements.diffSqlOutput.value;
+            if (!sql) return;
+            const ok = await copyToClipboard(sql);
+            showToast(
+                ok ? 'Migration SQL copied to clipboard' : 'Failed to copy',
+                ok ? 'success' : 'error'
+            );
+        });
     }
 
     /**
@@ -640,6 +858,10 @@ class ERDiagramApp {
         this._dropFocusMode(false);
         const data = jsyaml.load(state.yamlData);
         this.yamlData = data;
+        this.updateIssuesPanel();
+        this.resetPathFinder();
+        this.updateSchemaDiff();
+        this.refreshViewPicker();
         layoutEngine.setRenderSettings(state.settings);
         this.renderDiagram(data, state.tablePositions);
 
@@ -831,6 +1053,10 @@ class ERDiagramApp {
 
             // Store data
             this.yamlData = data;
+            this.updateIssuesPanel();
+            this.resetPathFinder();
+            this.updateSchemaDiff();
+            this.refreshViewPicker();
             // History is recorded by the tablePositions update below, so one load is one undo step
             stateManager.setState({ yamlData: yamlText }, yamlText, false);
 
@@ -888,7 +1114,7 @@ class ERDiagramApp {
             // Use a readable floor to avoid tiny first-render zoom levels.
             // Restored diagrams keep their saved zoom/pan.
             if (!restoring) {
-                afterLayout(() => this.fitToScreen(false, 0.25));
+                this._afterLayoutSameFocus(() => this.fitToScreen(false, 0.25));
             }
 
             return true;
@@ -1051,6 +1277,81 @@ class ERDiagramApp {
         return true;
     }
 
+    /**
+     * Show DBML import modal
+     */
+    showDBMLModal() {
+        this.openModal(this.elements.dbmlModal);
+        this.elements.dbmlInput.focus();
+        this.elements.dbmlParseErrors.style.display = 'none';
+    }
+
+    /**
+     * Hide DBML import modal
+     */
+    hideDBMLModal() {
+        this.closeModal(this.elements.dbmlModal);
+    }
+
+    /**
+     * Import DBML → parse → convert to YAML → render diagram
+     * @returns {Promise<boolean>} Whether the diagram was loaded
+     */
+    async importDBML() {
+        const text = this.elements.dbmlInput.value.trim();
+        if (!text) {
+            showToast('Please enter DBML', 'warning');
+            return false;
+        }
+
+        const result = dbmlConverter.parse(text);
+
+        if (result.errors.length > 0) {
+            this.showDBMLModal();
+            this.elements.dbmlParseErrors.textContent = result.errors.join('\n');
+            this.elements.dbmlParseErrors.style.display = 'block';
+        } else {
+            this.elements.dbmlParseErrors.style.display = 'none';
+        }
+
+        const tableCount = Object.keys(result.tables).length;
+        if (tableCount === 0) {
+            showToast(
+                'No tables found. Check that the text contains "Table name { ... }".',
+                'error'
+            );
+            return false;
+        }
+
+        const data = { tables: result.tables };
+        if (Object.keys(result.groups).length > 0) data.groups = result.groups;
+        const yamlText = jsyaml.dump(data, { lineWidth: -1 });
+        this.elements.yamlInput.value = yamlText;
+        if (!(await this.loadYAMLText(yamlText))) return false;
+        if (result.errors.length === 0) {
+            this.hideDBMLModal();
+        }
+
+        if (!this.editorOpen) {
+            this.toggleEditor(true);
+        }
+
+        const relCount = Object.values(result.tables).reduce(
+            (sum, t) => sum + t.columns.filter(c => c.foreign_key).length,
+            0
+        );
+        showToast(`Imported ${tableCount} tables and ${relCount} refs from DBML`, 'success');
+        if (result.errors.length > 0) {
+            showToast(
+                `${result.errors.length} problem(s) found; the affected statements were skipped`,
+                'warning',
+                8000
+            );
+        }
+        result.warnings.forEach(w => showToast(w, 'warning', 8000));
+        return true;
+    }
+
     // ──────────────────────────────────────────────
     // YAML Editor Panel (split view)
     // ──────────────────────────────────────────────
@@ -1107,7 +1408,11 @@ class ERDiagramApp {
 
                 // Valid YAML — reload diagram without re-syncing back to editor
                 this.yamlData = data;
+                this.updateIssuesPanel();
+                this.resetPathFinder();
+                this.updateSchemaDiff();
                 this._dropFocusMode();
+                this.refreshViewPicker();
                 stateManager.setState({ yamlData: yamlText }, yamlText, false);
                 this.elements.yamlInput.value = yamlText;
 
@@ -1262,6 +1567,9 @@ class ERDiagramApp {
                 if (ext === 'mmd' || ext === 'mermaid') {
                     this.elements.mermaidInput.value = content;
                     this.importMermaid();
+                } else if (ext === 'dbml') {
+                    this.elements.dbmlInput.value = content;
+                    this.importDBML();
                 } else if (ext === 'sql') {
                     // Import as SQL
                     this.elements.sqlInput.value = content;
@@ -1280,6 +1588,9 @@ class ERDiagramApp {
                     if (/^\s*erDiagram\b/m.test(trimmed)) {
                         this.elements.mermaidInput.value = content;
                         this.importMermaid();
+                    } else if (/^\s*Table\s+\S+(\s+as\s+\w+)?\s*(\[.*\])?\s*\{/im.test(trimmed)) {
+                        this.elements.dbmlInput.value = content;
+                        this.importDBML();
                     } else if (
                         /^\s*CREATE\s+TABLE/im.test(trimmed) ||
                         /^\s*ALTER\s+TABLE/im.test(trimmed)
@@ -1450,7 +1761,7 @@ class ERDiagramApp {
         });
 
         this.makeDraggable();
-        afterLayout(() => {
+        this._afterLayoutSameFocus(() => {
             this.refitTableDimensions(data, positions);
             this.updateMinimap();
         });
@@ -2454,21 +2765,12 @@ class ERDiagramApp {
         if (!this.yamlData?.groups?.[groupKey]) return;
         if (this._focusedGroup === groupKey) return;
 
-        // Only capture the restore point when entering from the full diagram;
-        // switching groups keeps the original one
-        if (!this._focusedGroup) {
-            // Save zoom/pan so we can restore on exit
-            const zoom = stateManager.get('zoom');
-            const pan = stateManager.get('pan') || { x: 0, y: 0 };
-            stateManager.setState({ preFocusTransform: { zoom, pan } }, undefined, false);
-
-            // Stash the full pre-focus layout so exitFocusMode can restore manual
-            // arrangements instead of recalculating from scratch
-            this._preFocusPositions = stateManager.get('tablePositions');
-            stateManager.setState({ preFocusPositions: this._preFocusPositions }, undefined, false);
-        }
+        this._saveFocusRestorePoint();
         stateManager.setState({ focusedGroup: groupKey }, undefined, false);
         this._focusedGroup = groupKey;
+        this._focusedTable = null;
+        this._focusedView = null;
+        this.refreshViewPicker();
 
         // Layout only the focused group's tables
         const groupData = this.yamlData.groups[groupKey];
@@ -2482,6 +2784,66 @@ class ERDiagramApp {
         layoutEngine.setRenderSettings(activeSettings);
 
         const positions = layoutEngine.calculatePositions(groupTableKeys, focusedTablesData, null);
+        this._renderFocusLayout(positions, { focusedGroup: groupKey }, groupData.name || groupKey);
+    }
+
+    /**
+     * Show only a table and the tables one FK hop away, the table in the centre
+     * and its neighbours on a ring around it. Shares the restore path with group focus.
+     * @param {string} tableName - Table to centre on
+     */
+    enterTableFocusMode(tableName) {
+        if (!this.yamlData?.tables?.[tableName]) return;
+        if (this._focusedTable === tableName) return;
+
+        this._saveFocusRestorePoint();
+        stateManager.setState({ focusedGroup: null }, undefined, false);
+        this._focusedGroup = null;
+        this._focusedTable = tableName;
+        this._focusedView = null;
+        this.refreshViewPicker();
+
+        const activeSettings = stateManager.get('settings');
+        layoutEngine.setRenderSettings(activeSettings);
+
+        const neighbours = layoutEngine.collectNeighbours(tableName, this.yamlData.tables);
+        const positions = layoutEngine.calculateRadialLayout(
+            tableName,
+            neighbours,
+            this.yamlData.tables
+        );
+        this._renderFocusLayout(
+            positions,
+            { focusedTables: [tableName, ...neighbours] },
+            tableName
+        );
+    }
+
+    /**
+     * Capture the zoom/pan and full layout to restore on exit. Only done when
+     * entering from the full diagram; switching focus keeps the original restore point.
+     */
+    _saveFocusRestorePoint() {
+        if (this._focusedGroup || this._focusedTable || this._focusedView) return;
+        // Save zoom/pan so we can restore on exit
+        const zoom = stateManager.get('zoom');
+        const pan = stateManager.get('pan') || { x: 0, y: 0 };
+        stateManager.setState({ preFocusTransform: { zoom, pan } }, undefined, false);
+
+        // Stash the full pre-focus layout so exitFocusMode can restore manual
+        // arrangements instead of recalculating from scratch
+        this._preFocusPositions = stateManager.get('tablePositions');
+        stateManager.setState({ preFocusPositions: this._preFocusPositions }, undefined, false);
+    }
+
+    /**
+     * Render a focus-mode layout, show the banner and fit it to the screen.
+     * @param {Object} positions - Positions of the focused tables
+     * @param {Object} focusSettings - Renderer focus option (focusedGroup or focusedTables)
+     * @param {string} label - Name shown in the banner
+     */
+    _renderFocusLayout(positions, focusSettings, label) {
+        const epoch = ++this._focusEpoch;
         // Keep the full map in state so autosave doesn't persist only the focused subset
         stateManager.setState(
             { tablePositions: { ...this._preFocusPositions, ...positions } },
@@ -2490,13 +2852,15 @@ class ERDiagramApp {
         );
 
         diagramRenderer.render(this.yamlData, positions, {
-            ...activeSettings,
-            focusedGroup: groupKey,
+            ...stateManager.get('settings'),
+            ...focusSettings,
         });
         this.makeDraggable();
 
-        this.showFocusBanner(groupData.name || groupKey);
-        setTimeout(() => this.fitToScreen(false, 0.25), 150);
+        this.showFocusBanner(label);
+        setTimeout(() => {
+            if (epoch === this._focusEpoch) this.fitToScreen(false, 0.25);
+        }, 150);
     }
 
     exitFocusMode() {
@@ -2508,7 +2872,11 @@ class ERDiagramApp {
             false
         );
         this._focusedGroup = null;
+        this._focusedTable = null;
+        this._focusedView = null;
+        this._focusEpoch++;
         this.hideFocusBanner();
+        this.refreshViewPicker();
 
         if (!this.yamlData) return;
 
@@ -2530,9 +2898,9 @@ class ERDiagramApp {
         this.renderDiagram(this.yamlData, positions);
 
         if (preFocus) {
-            afterLayout(() => this.setViewTransform(preFocus.zoom, preFocus.pan));
+            this._afterLayoutSameFocus(() => this.setViewTransform(preFocus.zoom, preFocus.pan));
         } else {
-            afterLayout(() => this.fitToScreen(false, 0.25));
+            this._afterLayoutSameFocus(() => this.fitToScreen(false, 0.25));
         }
     }
 
@@ -2543,7 +2911,7 @@ class ERDiagramApp {
      * @returns {boolean} Whether focus mode was active
      */
     _dropFocusMode(restorePositions = true) {
-        if (!this._focusedGroup) return false;
+        if (!this._focusedGroup && !this._focusedTable && !this._focusedView) return false;
         const preFocus = stateManager.get('preFocusTransform');
         if (restorePositions && this._preFocusPositions) {
             stateManager.setState({ tablePositions: this._preFocusPositions }, undefined, false);
@@ -2554,10 +2922,28 @@ class ERDiagramApp {
             false
         );
         this._focusedGroup = null;
+        this._focusedTable = null;
+        this._focusedView = null;
         this._preFocusPositions = null;
+        this._focusEpoch++;
         this.hideFocusBanner();
-        if (preFocus) afterLayout(() => this.setViewTransform(preFocus.zoom, preFocus.pan));
+        this.refreshViewPicker();
+        if (preFocus) {
+            this._afterLayoutSameFocus(() => this.setViewTransform(preFocus.zoom, preFocus.pan));
+        }
         return true;
+    }
+
+    /**
+     * afterLayout, skipped if focus mode was entered or left in the meantime —
+     * the callback was computed for a view that is no longer shown (#154).
+     * @param {Function} fn - Callback
+     */
+    _afterLayoutSameFocus(fn) {
+        const epoch = this._focusEpoch;
+        afterLayout(() => {
+            if (epoch === this._focusEpoch) fn();
+        });
     }
 
     showFocusBanner(groupName) {
@@ -2592,6 +2978,154 @@ class ERDiagramApp {
     }
 
     // ──────────────────────────────────────────────
+    // Saved views (#149)
+    // ──────────────────────────────────────────────
+
+    /**
+     * Show only a saved view's tables: at their saved positions when every table
+     * has one, otherwise laid out afresh. Shares the restore path with group focus.
+     * @param {string} viewKey - Key under `views:`
+     */
+    enterViewMode(viewKey) {
+        const view = this.yamlData?.views?.[viewKey];
+        if (!view || this._focusedView === viewKey) return;
+        const tables = view.tables.filter(t => this.yamlData.tables[t]);
+        if (tables.length === 0) {
+            showToast(`View "${view.name || viewKey}" has no tables in this diagram`, 'warning');
+            this.refreshViewPicker();
+            return;
+        }
+
+        this._saveFocusRestorePoint();
+        stateManager.setState({ focusedGroup: null }, undefined, false);
+        this._focusedGroup = null;
+        this._focusedTable = null;
+        this._focusedView = viewKey;
+        this.refreshViewPicker();
+
+        const saved = view.positions || {};
+        let positions = {};
+        if (tables.every(t => saved[t])) {
+            tables.forEach(t => {
+                positions[t] = { x: saved[t].x, y: saved[t].y };
+            });
+        } else {
+            const tablesData = {};
+            tables.forEach(t => {
+                tablesData[t] = this.yamlData.tables[t];
+            });
+            layoutEngine.setRenderSettings(stateManager.get('settings'));
+            positions = layoutEngine.calculatePositions(tables, tablesData, null);
+        }
+        this._renderFocusLayout(positions, { focusedTables: tables }, view.name || viewKey);
+    }
+
+    /**
+     * Save the tables on screen as a view in the YAML, with their current positions:
+     * the tables shown in focus mode (group, table or view), otherwise the search matches.
+     */
+    saveCurrentView() {
+        if (!this.yamlData) return;
+        let tables = [...this._searchMatches];
+        if (this._focusedGroup) {
+            // The renderer also holds stubs for outside tables; save just the group's own
+            const groupTables = this.yamlData.groups[this._focusedGroup].tables || [];
+            tables = groupTables.filter(t => this.yamlData.tables[t]);
+        } else if (this._focusedTable || this._focusedView) {
+            tables = [...diagramRenderer.tables.keys()];
+        }
+        if (tables.length === 0) {
+            showToast('Focus a group or table, or search, to choose the tables to save', 'info');
+            return;
+        }
+
+        const current = this.yamlData.views?.[this._focusedView];
+        const name = window.prompt(
+            `Save ${tables.length} table${tables.length === 1 ? '' : 's'} as a view named:`,
+            current?.name || ''
+        );
+        if (!name || !name.trim()) return;
+
+        const { views, key } = upsertView(
+            this.yamlData.views,
+            name,
+            tables,
+            this.getCurrentTablePositions()
+        );
+        if (
+            this.yamlData.views?.[key] &&
+            key !== this._focusedView &&
+            !window.confirm(`Replace the existing view "${views[key].name}"?`)
+        ) {
+            return;
+        }
+
+        this.yamlData.views = views;
+        this.persistViews();
+        this.refreshViewPicker();
+        this.enterViewMode(key);
+        showToast(`Saved view "${views[key].name}"`, 'success', 2000);
+    }
+
+    /**
+     * Remove the active view from the YAML and return to the full diagram.
+     */
+    deleteCurrentView() {
+        const key = this._focusedView;
+        const view = key && this.yamlData?.views?.[key];
+        if (!view) return;
+        if (!window.confirm(`Delete the view "${view.name || key}" from the YAML?`)) return;
+
+        const views = { ...this.yamlData.views };
+        delete views[key];
+        this.yamlData.views = views;
+        this.persistViews();
+        this.exitFocusMode();
+        showToast(`Deleted view "${view.name || key}"`, 'success', 2000);
+    }
+
+    /**
+     * Write `views` into the YAML text in place so comments and formatting elsewhere
+     * survive; falls back to a full re-dump if the patched text doesn't round-trip.
+     */
+    persistViews() {
+        const views = this.yamlData.views;
+        if (!views || Object.keys(views).length === 0) delete this.yamlData.views;
+        const block = this.yamlData.views
+            ? jsyaml.dump({ views }, { noRefs: true, lineWidth: -1, flowLevel: 4 })
+            : null;
+
+        let patched = replaceTopLevelYamlBlock(stateManager.get('yamlData') || '', 'views', block);
+        try {
+            if (JSON.stringify(jsyaml.load(patched)) !== JSON.stringify(this.yamlData)) {
+                patched = null;
+            }
+        } catch {
+            patched = null;
+        }
+        if (patched === null) {
+            showToast(
+                'Could not edit the YAML in place; comments and formatting were reset',
+                'warning'
+            );
+        }
+        this.persistYamlFromData(patched);
+    }
+
+    /**
+     * Rebuild the view picker from the model and reflect the active view.
+     */
+    refreshViewPicker() {
+        const select = this.elements.viewSelect;
+        select.replaceChildren(new Option('All tables', ''));
+        Object.entries(this.yamlData?.views || {}).forEach(([key, view]) => {
+            select.add(new Option(view.name || key, key));
+        });
+        select.value = this._focusedView || '';
+        this.elements.deleteViewBtn.disabled = !this._focusedView;
+    }
+
+    // ──────────────────────────────────────────────
     // Group collapse / expand
     // ──────────────────────────────────────────────
 
@@ -2617,14 +3151,34 @@ class ERDiagramApp {
     }
 
     /**
-     * Export as SQL
+     * Last chosen SQL dialect, used by the SQL export dialog and Copy SQL
+     */
+    getSQLDialect() {
+        const saved = stateManager.state.settings.sqlDialect;
+        const options = [...this.elements.sqlDialectSelect.options];
+        return options.some(o => o.value === saved) ? saved : 'postgresql';
+    }
+
+    /**
+     * Open the SQL export dialog, preselecting the last chosen dialect
      */
     exportAsSQL() {
         if (!this.yamlData) {
             showToast('No diagram to export', 'warning');
             return;
         }
-        exportManager.exportAsSQL(this.yamlData, 'postgresql', 'schema.sql');
+        this.elements.sqlDialectSelect.value = this.getSQLDialect();
+        this.openModal(this.elements.sqlExportModal);
+    }
+
+    /**
+     * Export SQL in the dialect chosen in the dialog and remember the choice
+     */
+    confirmSQLExport() {
+        const dialect = this.elements.sqlDialectSelect.value;
+        stateManager.setState({ settings: { sqlDialect: dialect } }, null, false);
+        this.closeModal(this.elements.sqlExportModal);
+        exportManager.exportAsSQL(this.yamlData, dialect, 'schema.sql');
     }
 
     /**
@@ -2639,6 +3193,91 @@ class ERDiagramApp {
         downloadFile(text, 'schema.mmd', 'text/plain');
         showToast('Mermaid exported', 'success');
         warnings.forEach(w => showToast(w, 'warning', 8000));
+    }
+
+    /**
+     * Export as DBML, warning about anything DBML can't represent
+     */
+    exportAsDBML() {
+        if (!this.yamlData) {
+            showToast('No diagram to export', 'warning');
+            return;
+        }
+        const { text, warnings } = dbmlConverter.toDbml(this.yamlData);
+        downloadFile(text, 'schema.dbml', 'text/plain');
+        showToast('DBML exported', 'success');
+        warnings.forEach(w => showToast(w, 'warning', 8000));
+    }
+
+    /**
+     * Export as PlantUML, warning about anything PlantUML can't represent
+     */
+    exportAsPlantUML() {
+        if (!this.yamlData) {
+            showToast('No diagram to export', 'warning');
+            return;
+        }
+        const { text, warnings } = plantUmlConverter.toPlantUml(this.yamlData);
+        downloadFile(text, 'schema.puml', 'text/plain');
+        showToast('PlantUML exported', 'success');
+        warnings.forEach(w => showToast(w, 'warning', 8000));
+    }
+
+    /**
+     * Export the data dictionary as Markdown or a standalone HTML page
+     * @param {'md'|'html'} format
+     */
+    exportAsDictionary(format) {
+        if (!this.yamlData) {
+            showToast('No diagram to export', 'warning');
+            return;
+        }
+        if (format === 'html') {
+            const { text } = dataDictionaryGenerator.toHtml(this.yamlData);
+            downloadFile(text, 'data-dictionary.html', 'text/html');
+        } else {
+            const { text } = dataDictionaryGenerator.toMarkdown(this.yamlData);
+            downloadFile(text, 'data-dictionary.md', 'text/markdown');
+        }
+        showToast('Data dictionary exported', 'success');
+    }
+
+    /**
+     * Copy a text export (sql | mermaid | dbml | plantuml) to the clipboard. Generates the
+     * same text as the matching download, with the same warnings.
+     */
+    async copyExportText(format) {
+        if (!this.yamlData) {
+            showToast('No diagram to copy', 'warning');
+            return;
+        }
+        let label;
+        let text;
+        let warnings = [];
+        if (format === 'sql') {
+            label = 'SQL';
+            text = exportManager.generateSQL(this.yamlData.tables, this.getSQLDialect());
+        } else if (format === 'mermaid') {
+            label = 'Mermaid';
+            ({ text, warnings } = mermaidConverter.toMermaid(this.yamlData));
+        } else if (format === 'dictionary') {
+            label = 'Dictionary';
+            ({ text, warnings } = dataDictionaryGenerator.toMarkdown(this.yamlData));
+        } else if (format === 'plantuml') {
+            label = 'PlantUML';
+            ({ text, warnings } = plantUmlConverter.toPlantUml(this.yamlData));
+        } else {
+            label = 'DBML';
+            ({ text, warnings } = dbmlConverter.toDbml(this.yamlData));
+        }
+        const ok = await copyToClipboard(text);
+        showToast(
+            ok ? `${label} copied to clipboard` : `Failed to copy ${label}`,
+            ok ? 'success' : 'error'
+        );
+        if (ok) {
+            warnings.forEach(w => showToast(w, 'warning', 8000));
+        }
     }
 
     async copyShareLink() {
@@ -2669,6 +3308,345 @@ class ERDiagramApp {
     }
 
     // ──────────────────────────────────────────────
+    // Schema Issues
+    // ──────────────────────────────────────────────
+
+    /**
+     * Show or hide the schema issues panel.
+     * @param {boolean} [open] - Force open/closed; toggles when omitted
+     */
+    toggleIssuesPanel(open = this.elements.issuesPanel.hidden) {
+        // The path finder and schema diff share the same corner
+        if (open) {
+            this.togglePathPanel(false);
+            this.toggleDiffPanel(false);
+        }
+        this.elements.issuesPanel.hidden = !open;
+        this.elements.issuesBtn.setAttribute('aria-expanded', String(open));
+    }
+
+    /**
+     * Re-run lintSchema on the current model and rebuild the issues list and count.
+     */
+    updateIssuesPanel() {
+        const findings = lintSchema(this.yamlData);
+        const list = this.elements.issuesList;
+        this.elements.issuesCount.textContent = String(findings.length);
+        list.textContent = '';
+
+        if (findings.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'issues-empty';
+            empty.textContent = 'No issues found.';
+            list.appendChild(empty);
+            return;
+        }
+
+        ISSUE_GROUPS.forEach(([title, codes], index) => {
+            const items = findings.filter(f => codes.includes(f.code));
+            if (items.length === 0) return;
+
+            const heading = document.createElement('h5');
+            heading.className = 'issues-group-title';
+            heading.id = `issuesGroup${index}`;
+            heading.textContent = `${title} (${items.length})`;
+            const ul = document.createElement('ul');
+            ul.className = 'issues-group';
+            ul.setAttribute('aria-labelledby', heading.id);
+
+            items.forEach(finding => {
+                const li = document.createElement('li');
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `issues-item severity-${finding.severity}`;
+                btn.dataset.table = finding.table;
+                btn.textContent = finding.message;
+                li.appendChild(btn);
+                ul.appendChild(li);
+            });
+            list.append(heading, ul);
+        });
+    }
+
+    /**
+     * Select and scroll to a table from the issues panel, via the table search.
+     * @param {string} tableName
+     */
+    showIssueTable(tableName) {
+        this.elements.tableSearchInput.value = tableName;
+        this.onSearchInput();
+        // The name can also be a substring of other tables; jump to the exact match
+        const index = this._searchMatches.indexOf(tableName);
+        if (index > 0) {
+            this._searchMatchIndex = index;
+            this.focusSearchMatch(index);
+        }
+    }
+
+    // ──────────────────────────────────────────────
+    // Join Path Finder
+    // ──────────────────────────────────────────────
+
+    /**
+     * Show or hide the join path finder. Closing it also clears the path highlight.
+     * @param {boolean} open
+     */
+    togglePathPanel(open) {
+        if (!open) {
+            if (!this.elements.pathPanel.hidden) this.clearJoinPath();
+            this.elements.pathPanel.hidden = true;
+            return;
+        }
+        this.toggleIssuesPanel(false);
+        this.toggleDiffPanel(false);
+        this.populatePathSelects();
+        this.elements.pathPanel.hidden = false;
+        this.elements.pathFromSelect.focus();
+    }
+
+    /**
+     * Fill both table selects from the current model, keeping still-valid selections.
+     */
+    populatePathSelects() {
+        const names = Object.keys(this.yamlData?.tables || {});
+        [this.elements.pathFromSelect, this.elements.pathToSelect].forEach((select, i) => {
+            const previous = select.value;
+            select.textContent = '';
+            names.forEach(name => select.add(new Option(name, name)));
+            select.value = names.includes(previous)
+                ? previous
+                : names[Math.min(i, names.length - 1)];
+        });
+    }
+
+    /**
+     * Find the join path between the selected tables, list it, build the SQL and
+     * highlight it. Focus mode is left first so the whole path is drawn.
+     */
+    showJoinPath() {
+        const from = this.elements.pathFromSelect.value;
+        const to = this.elements.pathToSelect.value;
+        if (!this.yamlData || !from || !to) return;
+
+        const path = findJoinPath(this.yamlData.tables, from, to);
+        this.clearJoinPath();
+        if (!path) {
+            this.elements.pathStatus.textContent = `No FK path between ${from} and ${to}.`;
+            return;
+        }
+
+        if (this._focusedGroup || this._focusedTable || this._focusedView) this.exitFocusMode();
+        // The search filter shares the renderer's dimming; the path replaces it
+        this.clearSearch();
+
+        const hops = path.steps.length;
+        this.elements.pathStatus.textContent =
+            hops === 0 ? 'Same table: no joins needed.' : `${hops} join${hops === 1 ? '' : 's'}:`;
+        const edgeKeys = new Set();
+        path.steps.forEach(step => {
+            const li = document.createElement('li');
+            li.textContent = `${step.to} ON ${step.from}.${step.fromColumn} = ${step.to}.${step.toColumn}`;
+            this.elements.pathSteps.appendChild(li);
+            edgeKeys.add(
+                step.fkTable === step.from
+                    ? edgeKey(step.from, step.fromColumn, step.to, step.toColumn)
+                    : edgeKey(step.to, step.toColumn, step.from, step.fromColumn)
+            );
+        });
+        this.elements.pathSqlOutput.value = buildJoinSQL(path);
+        diagramRenderer.setNeighbourFilter(new Set(path.tables), edgeKeys);
+        this._joinPathActive = true;
+    }
+
+    /**
+     * Remove the path highlight and results (the table selections are kept).
+     */
+    clearJoinPath() {
+        this.elements.pathStatus.textContent = '';
+        this.elements.pathSteps.textContent = '';
+        this.elements.pathSqlOutput.value = '';
+        if (this._joinPathActive) diagramRenderer.setNeighbourFilter(null);
+        this._joinPathActive = false;
+    }
+
+    /**
+     * The model changed: drop any stale path and refresh the table lists.
+     */
+    resetPathFinder() {
+        this.clearJoinPath();
+        if (!this.elements.pathPanel.hidden) this.populatePathSelects();
+    }
+
+    // ──────────────────────────────────────────────
+    // Schema Diff
+    // ──────────────────────────────────────────────
+
+    /**
+     * Show or hide the schema diff panel. Closing it keeps the highlights; Clear removes them.
+     * @param {boolean} open
+     */
+    toggleDiffPanel(open) {
+        if (!open) {
+            this.elements.diffPanel.hidden = true;
+            return;
+        }
+        this.toggleIssuesPanel(false);
+        this.togglePathPanel(false);
+        this.elements.diffDialect.textContent = this.getSQLDialect();
+        // The SQL dialect may have changed since the last diff
+        this.updateSchemaDiff();
+        this.elements.diffPanel.hidden = false;
+        this.elements.diffInput.focus();
+    }
+
+    /**
+     * Parse the base schema text with the parser for its format.
+     * @param {string} text
+     * @param {string} [fileName] - Used to pick the format by extension
+     * @returns {{tables: Object|null, error: string|null}}
+     */
+    parseDiffBase(text, fileName) {
+        try {
+            const format = detectSchemaFormat(text, fileName);
+            if (format === 'yaml') {
+                const data = jsyaml.load(text);
+                const validation = validateYAML(data);
+                if (!validation.valid) return { tables: null, error: validation.errors[0] };
+                return { tables: data.tables, error: null };
+            }
+            const parser = { sql: sqlParser, mermaid: mermaidConverter, dbml: dbmlConverter }[
+                format
+            ];
+            const result = parser.parse(text);
+            if (Object.keys(result.tables).length === 0) {
+                return { tables: null, error: `no tables found in the ${format} text` };
+            }
+            // SQL goes through its YAML conversion, as on import
+            const tables =
+                format === 'sql' ? jsyaml.load(sqlParser.toYAML(result)).tables : result.tables;
+            return { tables, error: null };
+        } catch (error) {
+            return { tables: null, error: error.message };
+        }
+    }
+
+    /**
+     * Load the base schema from the panel and diff the current diagram against it.
+     * @param {string} [fileName] - Name of a picked file, to pick the format by extension
+     */
+    runSchemaDiff(fileName) {
+        const text = this.elements.diffInput.value.trim();
+        if (!text) {
+            showToast('Paste or choose the base schema to compare against', 'warning');
+            return;
+        }
+        if (!this.yamlData) {
+            showToast('Load a diagram first', 'warning');
+            return;
+        }
+        const { tables, error } = this.parseDiffBase(text, fileName);
+        if (error) {
+            this.elements.diffStatus.textContent = `Could not read the base schema: ${error}`;
+            return;
+        }
+        this._diffBase = tables;
+        this.updateSchemaDiff();
+    }
+
+    /**
+     * Re-diff the current model against the loaded base and rebuild the change
+     * list, migration SQL and diagram highlights. No-op when no base is loaded.
+     */
+    updateSchemaDiff() {
+        if (!this._diffBase || !this.yamlData) return;
+        const diff = diffSchemas(this._diffBase, this.yamlData);
+        const dialect = this.getSQLDialect();
+        diagramRenderer.setDiffHighlights(diffMarks(diff));
+        this.elements.diffDialect.textContent = dialect;
+        this.elements.diffSqlOutput.value = generateMigrationSQL(
+            diff,
+            this.yamlData.tables,
+            dialect,
+            exportManager
+        );
+
+        const list = this.elements.diffList;
+        list.textContent = '';
+        if (!hasChanges(diff)) {
+            this.elements.diffStatus.textContent = 'No differences found.';
+            return;
+        }
+        const count =
+            diff.addedTables.length + diff.removedTables.length + diff.changedTables.length;
+        this.elements.diffStatus.textContent = `${count} table${count === 1 ? '' : 's'} differ:`;
+
+        const section = (title, kind, entries) => {
+            if (entries.length === 0) return;
+            const heading = document.createElement('h5');
+            heading.className = 'issues-group-title';
+            heading.textContent = `${title} (${entries.length})`;
+            const ul = document.createElement('ul');
+            ul.className = 'issues-group';
+            entries.forEach(({ table, details }) => {
+                const li = document.createElement('li');
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `issues-item diff-${kind}`;
+                // Removed tables are not on the diagram, so there is nothing to jump to
+                if (kind === 'removed') btn.disabled = true;
+                else btn.dataset.table = table;
+                btn.textContent = table;
+                if (details.length) {
+                    const small = document.createElement('span');
+                    small.className = 'diff-details';
+                    small.textContent = details.join('; ');
+                    btn.appendChild(small);
+                }
+                li.appendChild(btn);
+                ul.appendChild(li);
+            });
+            list.append(heading, ul);
+        };
+
+        section(
+            'Added tables',
+            'added',
+            diff.addedTables.map(table => ({ table, details: [] }))
+        );
+        section(
+            'Changed tables',
+            'changed',
+            diff.changedTables.map(t => ({
+                table: t.name,
+                details: [
+                    ...t.addedColumns.map(c => `+ ${c}`),
+                    ...t.removedColumns.map(c => `− ${c} (removed)`),
+                    ...t.changedColumns.map(
+                        c => `${c.name}: ${c.changes.map(describeChange).join(', ')}`
+                    ),
+                    ...(t.description ? ['description changed'] : []),
+                ],
+            }))
+        );
+        section(
+            'Removed tables',
+            'removed',
+            diff.removedTables.map(table => ({ table, details: [] }))
+        );
+    }
+
+    /**
+     * Forget the base schema and remove the diff highlights and results.
+     */
+    clearSchemaDiff() {
+        this._diffBase = null;
+        diagramRenderer.setDiffHighlights(null);
+        this.elements.diffStatus.textContent = '';
+        this.elements.diffList.textContent = '';
+        this.elements.diffSqlOutput.value = '';
+    }
+
+    // ──────────────────────────────────────────────
     // Table Search
     // ──────────────────────────────────────────────
 
@@ -2689,6 +3667,7 @@ class ERDiagramApp {
             count === 0 ? 'No results' : `${count} result${count === 1 ? '' : 's'}`;
         this.elements.clearSearchBtn.style.display = 'inline-flex';
         this.elements.searchNeighboursBtn.style.display = count > 0 ? 'inline-flex' : 'none';
+        this.elements.searchFocusBtn.style.display = count > 0 ? 'inline-flex' : 'none';
 
         if (count > 0) {
             this.focusSearchMatch(0);
@@ -2752,6 +3731,8 @@ class ERDiagramApp {
     }
 
     applyNeighbourFilter(tableName) {
+        // Search dimming replaces any join path highlight
+        this._joinPathActive = false;
         if (!tableName) {
             diagramRenderer.setNeighbourFilter(null);
             return;
@@ -2776,6 +3757,7 @@ class ERDiagramApp {
         this.elements.clearSearchBtn.style.display = 'none';
         this.elements.searchNeighboursBtn.style.display = 'none';
         this.elements.searchNeighboursBtn.classList.remove('active');
+        this.elements.searchFocusBtn.style.display = 'none';
 
         this._searchMatches = [];
         this._searchMatchIndex = 0;

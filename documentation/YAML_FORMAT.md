@@ -15,6 +15,9 @@ groups: # (optional) visual group containers
 
 tables: # (required) table definitions
     table_key: ...
+
+views: # (optional) saved views — named subsets of tables
+    view_key: ...
 ```
 
 All keys under `tables` and `groups` are arbitrary identifiers you choose.  
@@ -68,6 +71,40 @@ A table can only be drawn in one group. If a table is listed in more than one, t
 
 ---
 
+## `views` Block
+
+Saved views are named subsets of tables, optionally with their positions, so a view of a large
+schema travels with the YAML. Pick one in the **views** dropdown in the toolbar to show only its
+tables; pick **All tables** (or **Back to full diagram**) to return to the whole diagram.
+
+```yaml
+views:
+    billing:
+        name: 'Billing' # (optional) label shown in the dropdown; defaults to the key
+        tables: # (required) tables the view shows
+            - customers
+            - invoices
+        positions: # (optional) where each table is drawn in this view
+            customers: { x: 0, y: 0 }
+            invoices: { x: 320, y: 0 }
+```
+
+| Field       | Type    | Description                                                                                      |
+| ----------- | ------- | ------------------------------------------------------------------------------------------------ |
+| `name`      | string  | Label shown in the views dropdown                                                                |
+| `tables`    | list    | **Required.** Non-empty list of table keys. Unknown tables give a warning and are skipped        |
+| `positions` | mapping | Table key → `{ x, y }` (numbers). Used when every table in the view has one, else it is laid out |
+
+**Save view** stores the tables currently shown in focus mode (a focused group or table, or the
+open view) — or, outside focus mode, the tables matching the search — with their current positions,
+under a name you are asked for. The view's key is the name in lower case with other characters
+replaced by `_`; saving under an existing name replaces that view. **Delete view** removes the open
+view. Both rewrite only the `views:` block of the YAML, so comments elsewhere are kept.
+
+Mermaid, DBML and PlantUML exports drop `views` (the export warns).
+
+---
+
 ## `tables` Block
 
 Each entry under `tables` defines one database table.
@@ -102,11 +139,11 @@ tables:
 
 ### Table-level Fields
 
-| Field         | Type   | Description                                                |
-| ------------- | ------ | ---------------------------------------------------------- |
-| `description` | string | Short description shown below the table name in the header |
-| `view`        | object | Per-table display overrides (see below)                    |
-| `columns`     | list   | Ordered list of column definitions                         |
+| Field         | Type   | Description                                                                                           |
+| ------------- | ------ | ----------------------------------------------------------------------------------------------------- |
+| `description` | string | Short description shown below the table name in the header; SQL export emits it as a database comment |
+| `view`        | object | Per-table display overrides (see below)                                                               |
+| `columns`     | list   | Ordered list of column definitions                                                                    |
 
 ---
 
@@ -145,7 +182,7 @@ Each item in the `columns` list may contain:
 | `unique`         | boolean | Column has a unique constraint                                                                                                                        |
 | `not_null`       | boolean | Column is `NOT NULL`. Written by SQL import (omitted for primary keys); kept in the YAML but not drawn on the diagram and not emitted by SQL export   |
 | `default`        | string  | Column default value. Written by SQL import (surrounding quotes removed); kept in the YAML but not drawn on the diagram and not emitted by SQL export |
-| `description`    | string  | Short description rendered in detailed view                                                                                                           |
+| `description`    | string  | Short description rendered in detailed view; SQL export emits it as a database comment                                                                |
 | `foreign_key`    | object  | Foreign key relationship (see below)                                                                                                                  |
 
 ### `foreign_key` Object
@@ -183,12 +220,14 @@ Errors stop the diagram loading; warnings are shown but the diagram still render
 - A `foreign_key` is not a mapping, is missing `table` or `column`, or references a table or column that does not exist
 - `groups` is not a mapping, or a group is not a mapping, is missing `name`, or has a missing/invalid `tables` list
 - A group lists a table that does not exist
+- `views` is not a mapping, or a view is not a mapping, has a non-string `name`, has a missing/empty `tables` list, or has `positions` that are not a mapping of `{ x, y }` numbers
 
 **Warnings**
 
 - A table has no primary key column, or more than one
 - Invalid `cardinality` value
 - A table is listed in more than one group (the first group owns it)
+- A view lists a table that does not exist
 
 ---
 

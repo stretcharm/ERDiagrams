@@ -18,11 +18,18 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
 - **Export Capabilities**:
     - PNG images (high resolution)
     - SVG vector graphics
-    - SQL DDL (PostgreSQL, MySQL, SQLite)
+    - SQL DDL (PostgreSQL, MySQL, SQLite, SQL Server)
+    - DBML (dbdiagram.io)
+    - PlantUML (entity notation)
+    - Data dictionary (Markdown or standalone HTML, grouped by `groups`)
     - YAML copied to the clipboard
     - Shareable links with the diagram compressed into the URL fragment
 - **SQL Import**: Paste `CREATE TABLE` / `ALTER TABLE` DDL (PostgreSQL, MySQL, SQLite or SQL Server, including `GO` batches and quoted/bracketed/schema-qualified names) to generate the YAML
+- **DBML Import**: Paste DBML to generate the YAML (tables, columns, inline and standalone refs, TableGroups, Notes); enums and indexes are ignored
 - **Search & Filter**: Find tables by name and dim the rest, or narrow to a table's FK neighbours
+- **Schema Issues Panel**: `⚠ Issues (N)` lists FKs to missing tables/columns, tables without a primary key, orphan tables and FK/referenced-column type mismatches (case, length/precision and aliases like `INT`/`INTEGER`/`SERIAL` are ignored); click an issue to jump to the table
+- **Join Path Finder**: `🧭 Find join path` in the menu picks two tables, highlights the shortest FK path between them (other tables and connectors are dimmed) and generates the `SELECT … JOIN … ON …` SQL with a Copy button; with several FKs between the same two tables the first declared one is used
+- **Schema Diff**: `⇄ Compare schema` in the menu loads a base (old) version as YAML, SQL DDL, Mermaid or DBML (paste or pick a file) and compares the current diagram against it: added and changed tables/columns are highlighted on the diagram, a summary lists every change (including removed tables and columns), and a draft `ALTER` migration script for the last-used SQL dialect can be copied
 - **Minimap**: Overview of the whole diagram with the current viewport; click or drag to navigate
 - **Group Focus & Collapse**: Focus on a single group, or collapse groups to a compact pill
 - **State Management**: Undo/redo support with history tracking
@@ -148,6 +155,9 @@ ERDiagrams/
 │   ├── layout-worker.js    # Web Worker that runs layout off the main thread
 │   ├── diagram-renderer.js # SVG and DOM rendering
 │   ├── export.js           # Export functionality
+│   ├── dbml.js             # DBML import/export
+│   ├── plantuml.js         # PlantUML export
+│   ├── data-dictionary.js  # Markdown/HTML data dictionary export
 │   └── sql-parser.js       # SQL DDL → YAML import
 ├── tests/                  # Jest test suites
 ├── samples/                # Example schemas (adventureworks, chinook, Festive50, musicbrainz, northwind, omop, scott)
@@ -326,7 +336,8 @@ The application automatically saves your work to localStorage:
 
 **SQL Export**:
 
-- PostgreSQL, MySQL, SQLite dialects
+- PostgreSQL, MySQL, SQLite and SQL Server dialects (picker remembers your choice)
+- Table and column descriptions emitted as comments (`COMMENT ON`, MySQL `COMMENT`, SQL Server `MS_Description`, `--` for SQLite)
 - CREATE TABLE statements
 - Foreign key constraints
 - Indexes for foreign keys

@@ -1,11 +1,18 @@
 // Diagram Renderer for ER Diagram Viewer
 
-import { CONFIG } from './config.js?v=20261002-4';
-import { createSVGElement, rectanglesOverlap, pickTextColor } from './utils.js?v=20261002-4';
-import { layoutEngine } from './layout-engine.js?v=20261002-4';
+import { CONFIG } from './config.js?v=20261006-4';
+import { createSVGElement, rectanglesOverlap, pickTextColor } from './utils.js?v=20261007-1';
+import { layoutEngine } from './layout-engine.js?v=20261007-1';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
+
+/**
+ * Identify one FK connection (FK table/column → referenced table/column) for setNeighbourFilter.
+ * @returns {string} Key
+ */
+export const edgeKey = (from, fromField, to, toField) =>
+    JSON.stringify([from, fromField, to, toField]);
 
 // Coarse routing-grid cell size, in px: fine enough to find gaps between
 // tables, coarse enough to keep the lattice small for 100+ table diagrams.
@@ -80,6 +87,9 @@ export class DiagramRenderer {
         // Active search filters, re-applied after every renderRelationships
         this._highlightedTable = null;
         this._neighbourSet = null;
+        this._neighbourEdgeKeys = null;
+        // Schema diff marks ({ tables, columns }), re-applied whenever a table is rendered
+        this._diffMarks = null;
         this.tableGroups = new Map();
         this.isDetailedView = true;
         this.renderSettings = {
@@ -180,6 +190,26 @@ export class DiagramRenderer {
         if (settings.focusedGroup && data.groups?.[settings.focusedGroup]) {
             this.virtualizationActive = false;
             this.renderFocusMode(data, positions, settings.focusedGroup);
+            return;
+        }
+
+        // Table focus mode: render only the focused table and its neighbours, no groups
+        if (settings.focusedTables) {
+            this.virtualizationActive = false;
+            settings.focusedTables.forEach(tableName => {
+                if (!data.tables[tableName]) return;
+                this.renderTable(
+                    tableName,
+                    data.tables[tableName],
+                    positions[tableName] || { x: 0, y: 0 }
+                );
+            });
+            afterLayout(() => {
+                this.renderRelationships(
+                    this.renderSettings.lineStyle,
+                    this.renderSettings.showCardinality
+                );
+            });
             return;
         }
 
@@ -814,6 +844,20 @@ export class DiagramRenderer {
         };
         controls.appendChild(limitBtn);
 
+        const focusBtn = document.createElement('button');
+        focusBtn.className = 'table-control-btn table-focus-btn';
+        focusBtn.type = 'button';
+        focusBtn.textContent = '⊙';
+        focusBtn.title = 'Focus on this table and its directly linked tables';
+        focusBtn.setAttribute('aria-label', `Focus on table ${tableName}`);
+        focusBtn.onclick = e => {
+            e.stopPropagation();
+            table.dispatchEvent(
+                new CustomEvent('er:table-focus', { bubbles: true, detail: { tableName } })
+            );
+        };
+        controls.appendChild(focusBtn);
+
         headerRow.appendChild(controls);
         header.appendChild(headerRow);
 
@@ -839,6 +883,7 @@ export class DiagramRenderer {
         }
 
         table.appendChild(body);
+        this.applyDiffMarks(tableName, table);
 
         // Add to canvas
         this.canvas.appendChild(table);
@@ -1211,7 +1256,8 @@ export class DiagramRenderer {
 
         // Freshly built paths, labels and bridges start undimmed; re-apply the active filters
         if (this._highlightedTable) this.highlightTable(this._highlightedTable);
-        if (this._neighbourSet) this.setNeighbourFilter(this._neighbourSet);
+        if (this._neighbourSet)
+            this.setNeighbourFilter(this._neighbourSet, this._neighbourEdgeKeys);
     }
 
     /**
@@ -2534,6 +2580,8 @@ export class DiagramRenderer {
                             class: 'bridge-line',
                             'data-from': vPath.getAttribute('data-from'),
                             'data-to': vPath.getAttribute('data-to'),
+                            'data-from-field': vPath.getAttribute('data-from-field'),
+                            'data-to-field': vPath.getAttribute('data-to-field'),
                             x1: cx,
                             y1: cy - gapR + 1,
                             x2: cx,
@@ -2738,9 +2786,12 @@ export class DiagramRenderer {
      * that isn't entirely within the given set of table names. Remembered so
      * it is re-applied after each re-render.
      * @param {Set<string>|null} neighbourSet - Table names to keep bright, or null to clear
+     * @param {Set<string>|null} [edgeKeys] - When given, only connections whose
+     *     edgeKey(from, fromField, to, toField) is in the set stay bright
      */
-    setNeighbourFilter(neighbourSet) {
+    setNeighbourFilter(neighbourSet, edgeKeys = null) {
         this._neighbourSet = neighbourSet;
+        this._neighbourEdgeKeys = edgeKeys;
         this.tables.forEach((table, name) => {
             if (table.element)
                 table.element.classList.toggle(
@@ -2749,11 +2800,49 @@ export class DiagramRenderer {
                 );
         });
         this.svgLayer.querySelectorAll('[data-from]').forEach(el => {
+            const [from, to] = [el.getAttribute('data-from'), el.getAttribute('data-to')];
             const dimmed =
                 !!neighbourSet &&
-                (!neighbourSet.has(el.getAttribute('data-from')) ||
-                    !neighbourSet.has(el.getAttribute('data-to')));
+                (edgeKeys
+                    ? !edgeKeys.has(
+                          edgeKey(
+                              from,
+                              el.getAttribute('data-from-field'),
+                              to,
+                              el.getAttribute('data-to-field')
+                          )
+                      )
+                    : !neighbourSet.has(from) || !neighbourSet.has(to));
             el.classList.toggle('search-dimmed', dimmed);
+        });
+    }
+
+    /**
+     * Mark added/changed tables and columns from a schema diff. Remembered so
+     * tables rendered later (re-render, virtualization) are marked too.
+     * @param {{tables: Object, columns: Object}|null} marks - diffMarks() result, or null to clear
+     */
+    setDiffHighlights(marks) {
+        this._diffMarks = marks;
+        this.tables.forEach((table, name) => {
+            if (table.element) this.applyDiffMarks(name, table.element);
+        });
+    }
+
+    /**
+     * Apply the current diff marks to one table element and its field rows.
+     * @param {string} tableName
+     * @param {HTMLElement} tableEl
+     */
+    applyDiffMarks(tableName, tableEl) {
+        const tableMark = this._diffMarks?.tables[tableName];
+        tableEl.classList.toggle('diff-added', tableMark === 'added');
+        tableEl.classList.toggle('diff-changed', tableMark === 'changed');
+        const columnMarks = this._diffMarks?.columns[tableName] || {};
+        tableEl.querySelectorAll('.field').forEach(field => {
+            const mark = columnMarks[field.getAttribute('data-field')];
+            field.classList.toggle('diff-added', mark === 'added');
+            field.classList.toggle('diff-changed', mark === 'changed');
         });
     }
 

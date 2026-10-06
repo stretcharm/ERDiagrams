@@ -33,7 +33,7 @@
         ></script>
 
         <!-- Styles -->
-        <link rel="stylesheet" href="css/styles.css?v=20261002-4" />
+        <link rel="stylesheet" href="css/styles.css?v=20261007-2" />
     </head>
     <body data-theme="dark">
         <!-- Skip to main content link for accessibility -->
@@ -67,6 +67,14 @@
                         Neighbours
                     </button>
                     <button
+                        id="searchFocusBtn"
+                        class="btn btn-small btn-secondary"
+                        title="Focus on this table and its directly linked tables"
+                        style="display: none"
+                    >
+                        Focus
+                    </button>
+                    <button
                         id="clearSearchBtn"
                         class="btn btn-small btn-secondary"
                         title="Clear search (Esc)"
@@ -77,8 +85,39 @@
                     </button>
                 </div>
                 <div class="control-group">
+                    <select id="viewSelect" aria-label="Saved views" title="Show a saved view">
+                        <option value="">All tables</option>
+                    </select>
+                    <button
+                        id="saveViewBtn"
+                        class="btn btn-small btn-secondary"
+                        title="Save the focused tables (or the search matches) as a view in the YAML"
+                    >
+                        Save view
+                    </button>
+                    <button
+                        id="deleteViewBtn"
+                        class="btn btn-small btn-secondary"
+                        title="Delete the selected view from the YAML"
+                        disabled
+                    >
+                        Delete view
+                    </button>
+                </div>
+                <div class="control-group">
                     <button id="settingsBtn" class="btn btn-secondary" aria-label="Open settings">
                         ⚙️ Settings
+                    </button>
+                </div>
+                <div class="control-group">
+                    <button
+                        id="issuesBtn"
+                        class="btn btn-secondary"
+                        aria-expanded="false"
+                        aria-controls="issuesPanel"
+                        title="Schema issues"
+                    >
+                        ⚠ Issues (<span id="issuesCount">0</span>)
                     </button>
                 </div>
                 <div class="control-group menu-wrapper">
@@ -119,6 +158,14 @@
                                 🧜 Import Mermaid
                             </button>
                             <button
+                                id="importDBMLBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Import DBML"
+                            >
+                                🧱 Import DBML
+                            </button>
+                            <button
                                 id="sampleBtn"
                                 class="btn btn-secondary actions-menu-btn"
                                 data-menu-action="true"
@@ -133,6 +180,22 @@
                                 aria-label="Toggle YAML editor panel"
                             >
                                 📝 Toggle Editor
+                            </button>
+                            <button
+                                id="findJoinPathBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Find join path between two tables"
+                            >
+                                🧭 Find join path
+                            </button>
+                            <button
+                                id="compareSchemaBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Compare with another schema version"
+                            >
+                                ⇄ Compare schema
                             </button>
                         </div>
 
@@ -205,6 +268,78 @@
                                 aria-label="Export as Mermaid erDiagram"
                             >
                                 🧜 Mermaid
+                            </button>
+                            <button
+                                id="exportDBMLBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Export as DBML"
+                            >
+                                🧱 DBML
+                            </button>
+                            <button
+                                id="exportPlantUMLBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Export as PlantUML"
+                            >
+                                🌱 PlantUML
+                            </button>
+                            <button
+                                id="exportDictionaryMdBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Export data dictionary as Markdown"
+                            >
+                                📖 Dictionary (Markdown)
+                            </button>
+                            <button
+                                id="exportDictionaryHtmlBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Export data dictionary as HTML"
+                            >
+                                📖 Dictionary (HTML)
+                            </button>
+                            <button
+                                id="copySQLBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Copy SQL to clipboard"
+                            >
+                                📋 Copy SQL
+                            </button>
+                            <button
+                                id="copyMermaidBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Copy Mermaid to clipboard"
+                            >
+                                📋 Copy Mermaid
+                            </button>
+                            <button
+                                id="copyDBMLBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Copy DBML to clipboard"
+                            >
+                                📋 Copy DBML
+                            </button>
+                            <button
+                                id="copyPlantUMLBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Copy PlantUML to clipboard"
+                            >
+                                📋 Copy PlantUML
+                            </button>
+                            <button
+                                id="copyDictionaryBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Copy data dictionary (Markdown) to clipboard"
+                            >
+                                📋 Copy Dictionary (Markdown)
                             </button>
                             <button
                                 id="copyShareLinkBtn"
@@ -322,6 +457,100 @@
                     </button>
                 </div>
             </div>
+
+            <!-- Schema Issues Panel -->
+            <aside id="issuesPanel" class="issues-panel" aria-labelledby="issuesPanelTitle" hidden>
+                <div class="issues-panel-header">
+                    <h4 id="issuesPanelTitle">Schema Issues</h4>
+                    <button
+                        id="closeIssuesBtn"
+                        class="btn btn-small btn-secondary"
+                        aria-label="Close schema issues"
+                    >
+                        ✕
+                    </button>
+                </div>
+                <div id="issuesList" class="issues-list"></div>
+            </aside>
+
+            <!-- Join Path Finder Panel -->
+            <aside id="pathPanel" class="path-panel" aria-labelledby="pathPanelTitle" hidden>
+                <div class="issues-panel-header">
+                    <h4 id="pathPanelTitle">🧭 Join Path</h4>
+                    <button
+                        id="closePathBtn"
+                        class="btn btn-small btn-secondary"
+                        aria-label="Close join path finder"
+                    >
+                        ✕
+                    </button>
+                </div>
+                <div class="path-panel-body">
+                    <label for="pathFromSelect">From table</label>
+                    <select id="pathFromSelect"></select>
+                    <label for="pathToSelect">To table</label>
+                    <select id="pathToSelect"></select>
+                    <div class="path-panel-actions">
+                        <button id="findPathBtn" class="btn btn-small">Find</button>
+                        <button id="clearPathBtn" class="btn btn-small btn-secondary">Clear</button>
+                    </div>
+                    <p id="pathStatus" class="path-status" aria-live="polite"></p>
+                    <ol id="pathSteps" class="path-steps"></ol>
+                    <label for="pathSqlOutput">JOIN SQL</label>
+                    <textarea id="pathSqlOutput" class="path-sql" rows="6" readonly></textarea>
+                    <div class="path-panel-actions">
+                        <button id="copyPathSqlBtn" class="btn btn-small btn-secondary">
+                            📋 Copy SQL
+                        </button>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- Schema Diff Panel -->
+            <aside id="diffPanel" class="diff-panel" aria-labelledby="diffPanelTitle" hidden>
+                <div class="issues-panel-header">
+                    <h4 id="diffPanelTitle">⇄ Schema Diff</h4>
+                    <button
+                        id="closeDiffBtn"
+                        class="btn btn-small btn-secondary"
+                        aria-label="Close schema diff"
+                    >
+                        ✕
+                    </button>
+                </div>
+                <div class="path-panel-body">
+                    <p class="path-status">
+                        The schema loaded here is the <strong>base (old)</strong> version; the
+                        current diagram is the <strong>new</strong> version.
+                    </p>
+                    <label for="diffInput">Base schema (YAML, SQL DDL, Mermaid or DBML)</label>
+                    <textarea id="diffInput" class="path-sql" rows="6"></textarea>
+                    <input
+                        type="file"
+                        id="diffFileInput"
+                        accept=".yml,.yaml,.sql,.mmd,.mermaid,.dbml,.txt"
+                        hidden
+                    />
+                    <div class="path-panel-actions">
+                        <button id="diffFileBtn" class="btn btn-small btn-secondary">
+                            📂 Choose file
+                        </button>
+                        <button id="runDiffBtn" class="btn btn-small">Compare</button>
+                        <button id="clearDiffBtn" class="btn btn-small btn-secondary">Clear</button>
+                    </div>
+                    <p id="diffStatus" class="path-status" aria-live="polite"></p>
+                    <div id="diffList" class="issues-list"></div>
+                    <label for="diffSqlOutput"
+                        >Migration SQL (<span id="diffDialect"></span>)</label
+                    >
+                    <textarea id="diffSqlOutput" class="path-sql" rows="8" readonly></textarea>
+                    <div class="path-panel-actions">
+                        <button id="copyDiffSqlBtn" class="btn btn-small btn-secondary">
+                            📋 Copy SQL
+                        </button>
+                    </div>
+                </div>
+            </aside>
 
             <!-- Zoom Controls -->
             <div class="zoom-controls" role="group" aria-label="Zoom controls">
@@ -537,6 +766,33 @@ CREATE TABLE posts (
             </div>
         </div>
 
+        <!-- SQL Export Modal -->
+        <div
+            id="sqlExportModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="sqlExportModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="sqlExportModalTitle">💾 Export SQL DDL</h3>
+                <label for="sqlDialectSelect">SQL dialect</label>
+                <select id="sqlDialectSelect">
+                    <option value="postgresql">PostgreSQL</option>
+                    <option value="mysql">MySQL</option>
+                    <option value="sqlite">SQLite</option>
+                    <option value="sqlserver">SQL Server</option>
+                </select>
+                <div
+                    style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end"
+                >
+                    <button id="cancelSQLExportBtn" class="btn btn-secondary">Cancel</button>
+                    <button id="confirmSQLExportBtn" class="btn">Export</button>
+                </div>
+            </div>
+        </div>
+
         <!-- Mermaid Import Modal -->
         <div
             id="mermaidModal"
@@ -573,6 +829,45 @@ CREATE TABLE posts (
                 >
                     <button id="cancelMermaidBtn" class="btn btn-secondary">Cancel</button>
                     <button id="loadMermaidBtn" class="btn">Import & Generate Diagram</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- DBML Import Modal -->
+        <div
+            id="dbmlModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="dbmlModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content modal-content-wide">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="dbmlModalTitle">🧱 Import DBML</h3>
+                <p>
+                    Paste DBML (dbdiagram.io) below. Tables, columns, refs, TableGroups and Notes
+                    are imported; enums, indexes and project settings are ignored.
+                </p>
+                <textarea
+                    id="dbmlInput"
+                    class="yaml-input sql-input"
+                    placeholder="Table users {
+    id integer [pk, increment]
+    name varchar(100) [not null]
+}
+
+Table posts {
+    id integer [pk]
+    user_id integer [ref: > users.id]
+}"
+                    aria-label="DBML input"
+                ></textarea>
+                <div id="dbmlParseErrors" class="parse-errors" style="display: none"></div>
+                <div
+                    style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end"
+                >
+                    <button id="cancelDBMLBtn" class="btn btn-secondary">Cancel</button>
+                    <button id="loadDBMLBtn" class="btn">Import & Generate Diagram</button>
                 </div>
             </div>
         </div>
@@ -647,7 +942,7 @@ CREATE TABLE posts (
         <div id="dropOverlay" class="drop-overlay" style="display: none">
             <div class="drop-overlay-content">
                 <div class="drop-icon">📂</div>
-                <div class="drop-text">Drop .sql, .yml or .mmd file here</div>
+                <div class="drop-text">Drop .sql, .yml, .mmd or .dbml file here</div>
             </div>
         </div>
 
@@ -941,15 +1236,20 @@ tables:     # required — table definitions</code></pre>
         </button>
 
         <!-- JavaScript Modules -->
-        <script type="module" src="js/config.js?v=20261002-4"></script>
-        <script type="module" src="js/utils.js?v=20261002-4"></script>
-        <script type="module" src="js/state.js?v=20261002-4"></script>
-        <script type="module" src="js/layout-engine.js?v=20261002-4"></script>
-        <script type="module" src="js/diagram-renderer.js?v=20261002-4"></script>
-        <script type="module" src="js/export.js?v=20261002-4"></script>
+        <script type="module" src="js/config.js?v=20261006-4"></script>
+        <script type="module" src="js/utils.js?v=20261007-1"></script>
+        <script type="module" src="js/state.js?v=20261007-1"></script>
+        <script type="module" src="js/layout-engine.js?v=20261007-1"></script>
+        <script type="module" src="js/diagram-renderer.js?v=20261007-3"></script>
+        <script type="module" src="js/export.js?v=20261007-3"></script>
         <script type="module" src="js/sql-parser.js?v=20261002-4"></script>
-        <script type="module" src="js/mermaid.js?v=20261006-1"></script>
-        <script type="module" src="js/app.js?v=20261006-1"></script>
+        <script type="module" src="js/mermaid.js?v=20261007-1"></script>
+        <script type="module" src="js/dbml.js?v=20261007-1"></script>
+        <script type="module" src="js/plantuml.js?v=20261007-1"></script>
+        <script type="module" src="js/data-dictionary.js?v=20261006-10"></script>
+        <script type="module" src="js/join-path.js?v=20261006-11"></script>
+        <script type="module" src="js/schema-diff.js?v=20261007-2"></script>
+        <script type="module" src="js/app.js?v=20261007-3"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>
