@@ -12,7 +12,10 @@ import {
     patchTableViewYaml,
     zoomAnchoredPan,
     lintSchema,
+    upsertView,
+    replaceTopLevelYamlBlock,
 } from '../js/utils.js';
+import jsyaml from 'js-yaml';
 
 describe('Utility Functions', () => {
     describe('validateYAML', () => {
@@ -586,6 +589,131 @@ describe('patchTableViewYaml', () => {
         expect(
             patchTableViewYaml('tables:\n  t:\n    view: {a: 1}\n', 't', 'detail_mode', 'simple')
         ).toBeNull();
+    });
+});
+
+describe('views validation', () => {
+    const base = () => ({
+        tables: {
+            a: { columns: [{ name: 'id', type: 'int', primary_key: true }] },
+            b: { columns: [{ name: 'id', type: 'int', primary_key: true }] },
+        },
+    });
+    const check = views => validateYAML({ ...base(), views });
+
+    test('accepts a well-formed view, with or without name and positions', () => {
+        const result = check({
+            v1: { name: 'One', tables: ['a', 'b'], positions: { a: { x: 0, y: 10.5 } } },
+            v2: { tables: ['b'] },
+        });
+        expect(result.valid).toBe(true);
+        expect(result.warnings).toEqual([]);
+        expect(check(null).valid).toBe(true);
+    });
+
+    test('warns, but still loads, when a view lists an unknown table', () => {
+        const result = check({ v: { tables: ['a', 'ghost'] } });
+        expect(result.valid).toBe(true);
+        expect(result.warnings).toContain('View "v" references non-existent table "ghost"');
+    });
+
+    test.each([
+        ['views is a list', ['a'], '"views" must be an object'],
+        ['a view is not a mapping', { v: ['a'] }, 'View "v" must be an object'],
+        ['tables is missing', { v: { name: 'V' } }, 'non-empty list of table names'],
+        ['tables is empty', { v: { tables: [] } }, 'non-empty list of table names'],
+        ['tables has a non-string', { v: { tables: [1] } }, 'non-empty list of table names'],
+        ['name is not a string', { v: { name: 3, tables: ['a'] } }, 'name that is not a string'],
+        ['positions is a list', { v: { tables: ['a'], positions: [] } }, 'positions must map'],
+        [
+            'a position lacks y',
+            { v: { tables: ['a'], positions: { a: { x: 1 } } } },
+            'positions must map',
+        ],
+        [
+            'a position is not numeric',
+            { v: { tables: ['a'], positions: { a: { x: '1', y: 2 } } } },
+            'positions must map',
+        ],
+    ])('rejects views when %s', (_label, views, message) => {
+        const result = check(views);
+        expect(result.valid).toBe(false);
+        expect(result.errors.join('\n')).toContain(message);
+    });
+});
+
+describe('upsertView', () => {
+    test('adds a view keyed by a slug of the name, rounding positions', () => {
+        const existing = { other: { tables: ['b'] } };
+        const { views, key } = upsertView(existing, '  Billing & Orders ', ['a', 'b'], {
+            a: { x: 1.4, y: 2.6 },
+            b: { x: 10, y: 20 },
+            c: { x: 0, y: 0 },
+        });
+        expect(key).toBe('billing_orders');
+        expect(views.billing_orders).toEqual({
+            name: 'Billing & Orders',
+            tables: ['a', 'b'],
+            positions: { a: { x: 1, y: 3 }, b: { x: 10, y: 20 } },
+        });
+        expect(views.other).toBe(existing.other);
+        expect(existing.billing_orders).toBeUndefined();
+    });
+
+    test('replaces a view with the same key and omits positions when none are known', () => {
+        const { views, key } = upsertView({ v: { tables: ['b'] } }, 'V', ['a'], {});
+        expect(key).toBe('v');
+        expect(views).toEqual({ v: { name: 'V', tables: ['a'] } });
+        expect(upsertView(null, '!!!', ['a'], {}).key).toBe('view');
+    });
+});
+
+describe('replaceTopLevelYamlBlock', () => {
+    const src = [
+        '# header',
+        'tables:',
+        '  a:',
+        '    columns: [{name: id, type: int}]  # keep me',
+        'views:',
+        '  old:',
+        '    tables: [a]',
+        '# trailing comment',
+        'settings:',
+        '  detail_mode: simple',
+        '',
+    ].join('\n');
+    const block = jsyaml.dump({ views: { v: { name: 'V', tables: ['a'] } } });
+
+    test('replaces an existing block, keeping comments elsewhere', () => {
+        const out = replaceTopLevelYamlBlock(src, 'views', block);
+        expect(out).toContain('# header');
+        expect(out).toContain('# keep me');
+        expect(out).toContain('# trailing comment\nsettings:');
+        expect(out).not.toContain('old:');
+        expect(jsyaml.load(out).views).toEqual({ v: { name: 'V', tables: ['a'] } });
+        expect(jsyaml.load(out).settings).toEqual({ detail_mode: 'simple' });
+    });
+
+    test('appends a missing block and removes one', () => {
+        const without = replaceTopLevelYamlBlock(src, 'views', null);
+        expect(jsyaml.load(without).views).toBeUndefined();
+        expect(without).toContain('# keep me');
+        const added = replaceTopLevelYamlBlock(without, 'views', block);
+        expect(jsyaml.load(added).views).toEqual({ v: { name: 'V', tables: ['a'] } });
+        expect(replaceTopLevelYamlBlock(without, 'views', null)).toBe(without);
+    });
+
+    test('round-trips: saved views load back and validate', () => {
+        const { views } = upsertView(null, 'Core', ['a'], { a: { x: 5, y: 6 } });
+        const out = replaceTopLevelYamlBlock(src, 'views', jsyaml.dump({ views }));
+        const data = jsyaml.load(out);
+        expect(data.views).toEqual(views);
+        expect(validateYAML(data).valid).toBe(true);
+    });
+
+    test('preserves CRLF line endings', () => {
+        const out = replaceTopLevelYamlBlock(src.replace(/\n/g, '\r\n'), 'views', block);
+        expect(out.replace(/\r\n/g, '')).not.toContain('\n');
     });
 });
 

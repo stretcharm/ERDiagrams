@@ -222,6 +222,47 @@ export function validateYAML(data) {
         });
     }
 
+    // Validate saved views if they exist
+    if (data.views !== undefined && data.views !== null && !isPlainObject(data.views)) {
+        errors.push('"views" must be an object');
+    } else if (data.views) {
+        Object.entries(data.views).forEach(([viewKey, view]) => {
+            if (!isPlainObject(view)) {
+                errors.push(`View "${viewKey}" must be an object with a tables array`);
+                return;
+            }
+            if (view.name !== undefined && typeof view.name !== 'string') {
+                errors.push(`View "${viewKey}" has a name that is not a string`);
+            }
+            if (
+                !Array.isArray(view.tables) ||
+                view.tables.length === 0 ||
+                !view.tables.every(t => typeof t === 'string')
+            ) {
+                errors.push(`View "${viewKey}" must have a non-empty list of table names`);
+            } else {
+                view.tables.forEach(tableName => {
+                    if (!tableNames.includes(tableName)) {
+                        warnings.push(
+                            `View "${viewKey}" references non-existent table "${tableName}"`
+                        );
+                    }
+                });
+            }
+            if (view.positions !== undefined) {
+                const isNum = v => typeof v === 'number' && Number.isFinite(v);
+                if (
+                    !isPlainObject(view.positions) ||
+                    !Object.values(view.positions).every(
+                        p => isPlainObject(p) && isNum(p.x) && isNum(p.y)
+                    )
+                ) {
+                    errors.push(`View "${viewKey}" positions must map table names to {x, y}`);
+                }
+            }
+        });
+    }
+
     return {
         valid: errors.length === 0,
         errors,
@@ -745,6 +786,63 @@ export function patchTableViewYaml(text, tableName, key, value) {
     if (childIndent(viewIdx, newViewEnd) < 0) {
         lines.splice(viewIdx, newViewEnd - viewIdx);
     }
+    return lines.join(eol);
+}
+
+/**
+ * Add or replace a saved view, keyed by a slug of its name.
+ * @param {Object|null} views - Existing `views` mapping (not mutated)
+ * @param {string} name - Display name
+ * @param {string[]} tables - Tables the view shows
+ * @param {Object<string, {x: number, y: number}>} positions - Positions by table (rounded; others skipped)
+ * @returns {{views: Object, key: string}} New mapping and the key the view was stored under
+ */
+export function upsertView(views, name, tables, positions) {
+    const key =
+        name
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '') || 'view';
+    const view = { name: name.trim(), tables: [...tables] };
+    const rounded = {};
+    tables.forEach(table => {
+        const p = positions[table];
+        if (p) rounded[table] = { x: Math.round(p.x), y: Math.round(p.y) };
+    });
+    if (Object.keys(rounded).length > 0) view.positions = rounded;
+    return { views: { ...(views || {}), [key]: view }, key };
+}
+
+/**
+ * Replace (or append, or remove) a top-level YAML key's block by editing the text,
+ * so comments and formatting elsewhere are untouched. Comment lines directly after
+ * the block stay with whatever follows it.
+ * @param {string} text - YAML source
+ * @param {string} key - Top-level key (e.g. views)
+ * @param {string|null} block - Replacement block starting with `key:`, or null to remove it
+ * @returns {string} Patched YAML
+ */
+export function replaceTopLevelYamlBlock(text, key, block) {
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    const lines = text.split(/\r?\n/);
+    const blockLines = block === null ? [] : block.replace(/\s+$/, '').split(/\r?\n/);
+    const start = lines.findIndex(l => new RegExp(`^${key}\\s*:`).test(l));
+
+    if (start < 0) {
+        if (block === null) return text;
+        while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+        return [...lines, '', ...blockLines, ''].join(eol);
+    }
+
+    let end = start + 1;
+    for (let i = start + 1; i < lines.length; i++) {
+        const trimmed = lines[i].trim();
+        if (trimmed === '' || trimmed.startsWith('#')) continue;
+        if (!/^\s/.test(lines[i])) break;
+        end = i + 1;
+    }
+    lines.splice(start, end - start, ...blockLines);
     return lines.join(eol);
 }
 

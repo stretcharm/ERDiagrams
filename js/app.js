@@ -13,15 +13,17 @@ import {
     withAlpha,
     downloadFile,
     lintSchema,
-} from './utils.js?v=20261006-8';
-import { stateManager } from './state.js?v=20261006-8';
-import { layoutEngine } from './layout-engine.js?v=20261006-8';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261007-2';
-import { exportManager } from './export.js?v=20261007-2';
+    upsertView,
+    replaceTopLevelYamlBlock,
+} from './utils.js?v=20261007-1';
+import { stateManager } from './state.js?v=20261007-1';
+import { layoutEngine } from './layout-engine.js?v=20261007-1';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261007-3';
+import { exportManager } from './export.js?v=20261007-3';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
-import { mermaidConverter } from './mermaid.js?v=20261006-1';
-import { dbmlConverter } from './dbml.js?v=20261006-2';
-import { plantUmlConverter } from './plantuml.js?v=20261006-7';
+import { mermaidConverter } from './mermaid.js?v=20261007-1';
+import { dbmlConverter } from './dbml.js?v=20261007-1';
+import { plantUmlConverter } from './plantuml.js?v=20261007-1';
 import { dataDictionaryGenerator } from './data-dictionary.js?v=20261006-10';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
@@ -87,6 +89,7 @@ class ERDiagramApp {
         // Focus/solo mode state
         this._focusedGroup = null;
         this._focusedTable = null;
+        this._focusedView = null;
         this._preFocusPositions = null;
         // Bumped on every focus enter/exit; deferred layout/view work scheduled
         // before the change checks it so it can't override the new view (#154)
@@ -193,6 +196,9 @@ class ERDiagramApp {
             searchResultCount: document.getElementById('searchResultCount'),
             searchNeighboursBtn: document.getElementById('searchNeighboursBtn'),
             searchFocusBtn: document.getElementById('searchFocusBtn'),
+            viewSelect: document.getElementById('viewSelect'),
+            saveViewBtn: document.getElementById('saveViewBtn'),
+            deleteViewBtn: document.getElementById('deleteViewBtn'),
             clearSearchBtn: document.getElementById('clearSearchBtn'),
             minimapCanvas: document.getElementById('minimapCanvas'),
             minimapContainer: document.getElementById('minimapContainer'),
@@ -248,7 +254,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261006-8', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261007-1', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
@@ -687,6 +693,14 @@ class ERDiagramApp {
             });
         }
 
+        // Saved views
+        this.elements.viewSelect.addEventListener('change', e => {
+            if (e.target.value) this.enterViewMode(e.target.value);
+            else if (this._focusedView) this.exitFocusMode();
+        });
+        this.elements.saveViewBtn.addEventListener('click', () => this.saveCurrentView());
+        this.elements.deleteViewBtn.addEventListener('click', () => this.deleteCurrentView());
+
         // Schema issues panel
         this.elements.issuesBtn.addEventListener('click', () => this.toggleIssuesPanel());
         this.elements.closeIssuesBtn.addEventListener('click', () => {
@@ -847,6 +861,7 @@ class ERDiagramApp {
         this.updateIssuesPanel();
         this.resetPathFinder();
         this.updateSchemaDiff();
+        this.refreshViewPicker();
         layoutEngine.setRenderSettings(state.settings);
         this.renderDiagram(data, state.tablePositions);
 
@@ -1041,6 +1056,7 @@ class ERDiagramApp {
             this.updateIssuesPanel();
             this.resetPathFinder();
             this.updateSchemaDiff();
+            this.refreshViewPicker();
             // History is recorded by the tablePositions update below, so one load is one undo step
             stateManager.setState({ yamlData: yamlText }, yamlText, false);
 
@@ -1396,6 +1412,7 @@ class ERDiagramApp {
                 this.resetPathFinder();
                 this.updateSchemaDiff();
                 this._dropFocusMode();
+                this.refreshViewPicker();
                 stateManager.setState({ yamlData: yamlText }, yamlText, false);
                 this.elements.yamlInput.value = yamlText;
 
@@ -2752,6 +2769,8 @@ class ERDiagramApp {
         stateManager.setState({ focusedGroup: groupKey }, undefined, false);
         this._focusedGroup = groupKey;
         this._focusedTable = null;
+        this._focusedView = null;
+        this.refreshViewPicker();
 
         // Layout only the focused group's tables
         const groupData = this.yamlData.groups[groupKey];
@@ -2781,6 +2800,8 @@ class ERDiagramApp {
         stateManager.setState({ focusedGroup: null }, undefined, false);
         this._focusedGroup = null;
         this._focusedTable = tableName;
+        this._focusedView = null;
+        this.refreshViewPicker();
 
         const activeSettings = stateManager.get('settings');
         layoutEngine.setRenderSettings(activeSettings);
@@ -2803,7 +2824,7 @@ class ERDiagramApp {
      * entering from the full diagram; switching focus keeps the original restore point.
      */
     _saveFocusRestorePoint() {
-        if (this._focusedGroup || this._focusedTable) return;
+        if (this._focusedGroup || this._focusedTable || this._focusedView) return;
         // Save zoom/pan so we can restore on exit
         const zoom = stateManager.get('zoom');
         const pan = stateManager.get('pan') || { x: 0, y: 0 };
@@ -2852,8 +2873,10 @@ class ERDiagramApp {
         );
         this._focusedGroup = null;
         this._focusedTable = null;
+        this._focusedView = null;
         this._focusEpoch++;
         this.hideFocusBanner();
+        this.refreshViewPicker();
 
         if (!this.yamlData) return;
 
@@ -2888,7 +2911,7 @@ class ERDiagramApp {
      * @returns {boolean} Whether focus mode was active
      */
     _dropFocusMode(restorePositions = true) {
-        if (!this._focusedGroup && !this._focusedTable) return false;
+        if (!this._focusedGroup && !this._focusedTable && !this._focusedView) return false;
         const preFocus = stateManager.get('preFocusTransform');
         if (restorePositions && this._preFocusPositions) {
             stateManager.setState({ tablePositions: this._preFocusPositions }, undefined, false);
@@ -2900,9 +2923,11 @@ class ERDiagramApp {
         );
         this._focusedGroup = null;
         this._focusedTable = null;
+        this._focusedView = null;
         this._preFocusPositions = null;
         this._focusEpoch++;
         this.hideFocusBanner();
+        this.refreshViewPicker();
         if (preFocus) {
             this._afterLayoutSameFocus(() => this.setViewTransform(preFocus.zoom, preFocus.pan));
         }
@@ -2950,6 +2975,154 @@ class ERDiagramApp {
     hideFocusBanner() {
         const banner = document.getElementById('focusModeBanner');
         if (banner) banner.style.display = 'none';
+    }
+
+    // ──────────────────────────────────────────────
+    // Saved views (#149)
+    // ──────────────────────────────────────────────
+
+    /**
+     * Show only a saved view's tables: at their saved positions when every table
+     * has one, otherwise laid out afresh. Shares the restore path with group focus.
+     * @param {string} viewKey - Key under `views:`
+     */
+    enterViewMode(viewKey) {
+        const view = this.yamlData?.views?.[viewKey];
+        if (!view || this._focusedView === viewKey) return;
+        const tables = view.tables.filter(t => this.yamlData.tables[t]);
+        if (tables.length === 0) {
+            showToast(`View "${view.name || viewKey}" has no tables in this diagram`, 'warning');
+            this.refreshViewPicker();
+            return;
+        }
+
+        this._saveFocusRestorePoint();
+        stateManager.setState({ focusedGroup: null }, undefined, false);
+        this._focusedGroup = null;
+        this._focusedTable = null;
+        this._focusedView = viewKey;
+        this.refreshViewPicker();
+
+        const saved = view.positions || {};
+        let positions = {};
+        if (tables.every(t => saved[t])) {
+            tables.forEach(t => {
+                positions[t] = { x: saved[t].x, y: saved[t].y };
+            });
+        } else {
+            const tablesData = {};
+            tables.forEach(t => {
+                tablesData[t] = this.yamlData.tables[t];
+            });
+            layoutEngine.setRenderSettings(stateManager.get('settings'));
+            positions = layoutEngine.calculatePositions(tables, tablesData, null);
+        }
+        this._renderFocusLayout(positions, { focusedTables: tables }, view.name || viewKey);
+    }
+
+    /**
+     * Save the tables on screen as a view in the YAML, with their current positions:
+     * the tables shown in focus mode (group, table or view), otherwise the search matches.
+     */
+    saveCurrentView() {
+        if (!this.yamlData) return;
+        let tables = [...this._searchMatches];
+        if (this._focusedGroup) {
+            // The renderer also holds stubs for outside tables; save just the group's own
+            const groupTables = this.yamlData.groups[this._focusedGroup].tables || [];
+            tables = groupTables.filter(t => this.yamlData.tables[t]);
+        } else if (this._focusedTable || this._focusedView) {
+            tables = [...diagramRenderer.tables.keys()];
+        }
+        if (tables.length === 0) {
+            showToast('Focus a group or table, or search, to choose the tables to save', 'info');
+            return;
+        }
+
+        const current = this.yamlData.views?.[this._focusedView];
+        const name = window.prompt(
+            `Save ${tables.length} table${tables.length === 1 ? '' : 's'} as a view named:`,
+            current?.name || ''
+        );
+        if (!name || !name.trim()) return;
+
+        const { views, key } = upsertView(
+            this.yamlData.views,
+            name,
+            tables,
+            this.getCurrentTablePositions()
+        );
+        if (
+            this.yamlData.views?.[key] &&
+            key !== this._focusedView &&
+            !window.confirm(`Replace the existing view "${views[key].name}"?`)
+        ) {
+            return;
+        }
+
+        this.yamlData.views = views;
+        this.persistViews();
+        this.refreshViewPicker();
+        this.enterViewMode(key);
+        showToast(`Saved view "${views[key].name}"`, 'success', 2000);
+    }
+
+    /**
+     * Remove the active view from the YAML and return to the full diagram.
+     */
+    deleteCurrentView() {
+        const key = this._focusedView;
+        const view = key && this.yamlData?.views?.[key];
+        if (!view) return;
+        if (!window.confirm(`Delete the view "${view.name || key}" from the YAML?`)) return;
+
+        const views = { ...this.yamlData.views };
+        delete views[key];
+        this.yamlData.views = views;
+        this.persistViews();
+        this.exitFocusMode();
+        showToast(`Deleted view "${view.name || key}"`, 'success', 2000);
+    }
+
+    /**
+     * Write `views` into the YAML text in place so comments and formatting elsewhere
+     * survive; falls back to a full re-dump if the patched text doesn't round-trip.
+     */
+    persistViews() {
+        const views = this.yamlData.views;
+        if (!views || Object.keys(views).length === 0) delete this.yamlData.views;
+        const block = this.yamlData.views
+            ? jsyaml.dump({ views }, { noRefs: true, lineWidth: -1, flowLevel: 4 })
+            : null;
+
+        let patched = replaceTopLevelYamlBlock(stateManager.get('yamlData') || '', 'views', block);
+        try {
+            if (JSON.stringify(jsyaml.load(patched)) !== JSON.stringify(this.yamlData)) {
+                patched = null;
+            }
+        } catch {
+            patched = null;
+        }
+        if (patched === null) {
+            showToast(
+                'Could not edit the YAML in place; comments and formatting were reset',
+                'warning'
+            );
+        }
+        this.persistYamlFromData(patched);
+    }
+
+    /**
+     * Rebuild the view picker from the model and reflect the active view.
+     */
+    refreshViewPicker() {
+        const select = this.elements.viewSelect;
+        select.replaceChildren(new Option('All tables', ''));
+        Object.entries(this.yamlData?.views || {}).forEach(([key, view]) => {
+            select.add(new Option(view.name || key, key));
+        });
+        select.value = this._focusedView || '';
+        this.elements.deleteViewBtn.disabled = !this._focusedView;
     }
 
     // ──────────────────────────────────────────────
@@ -3262,7 +3435,7 @@ class ERDiagramApp {
             return;
         }
 
-        if (this._focusedGroup || this._focusedTable) this.exitFocusMode();
+        if (this._focusedGroup || this._focusedTable || this._focusedView) this.exitFocusMode();
         // The search filter shares the renderer's dimming; the path replaces it
         this.clearSearch();
 

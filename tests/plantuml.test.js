@@ -133,6 +133,7 @@ describe('PlantUmlConverter', () => {
     test('warns about unsupported features and skips unknown FK targets', () => {
         const { text, warnings } = converter.toPlantUml({
             settings: { detail_mode: 'simple' },
+            views: { v: { tables: ['t'] } },
             tables: {
                 t: {
                     columns: [
@@ -147,6 +148,7 @@ describe('PlantUmlConverter', () => {
         });
         const all = warnings.join(' | ');
         expect(all).toContain('settings');
+        expect(all).toContain('views');
         expect(all).toContain('column descriptions');
         expect(all).toContain('default values');
         expect(all).toContain('auto_increment');
