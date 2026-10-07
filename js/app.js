@@ -15,11 +15,13 @@ import {
     lintSchema,
     upsertView,
     replaceTopLevelYamlBlock,
+    deepClone,
+    createSVGElement,
 } from './utils.js?v=20261007-1';
 import { stateManager } from './state.js?v=20261007-1';
 import { layoutEngine } from './layout-engine.js?v=20261007-1';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261007-3';
-import { exportManager } from './export.js?v=20261007-3';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261007-4';
+import { exportManager } from './export.js?v=20261007-4';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
 import { mermaidConverter } from './mermaid.js?v=20261007-1';
 import { dbmlConverter } from './dbml.js?v=20261007-1';
@@ -34,6 +36,12 @@ import {
     detectSchemaFormat,
     generateMigrationSQL,
 } from './schema-diff.js?v=20261007-2';
+import {
+    addColumnYaml,
+    deleteColumnYaml,
+    renameColumnYaml,
+    setForeignKeyYaml,
+} from './yaml-edit.js?v=20261007-1';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -484,6 +492,17 @@ class ERDiagramApp {
         // Per-table view controls emitted by renderer
         this.elements.canvas.addEventListener('er:table-view-change', event => {
             this.applyTableViewSettingChange(event.detail);
+        });
+
+        // Column add/rename/delete emitted by renderer
+        this.elements.canvas.addEventListener('er:column-edit', event => {
+            this.applyColumnEdit(event.detail);
+        });
+
+        // Drag from a column's FK handle onto another column to add a foreign key
+        this.elements.canvas.addEventListener('mousedown', e => {
+            const handle = e.target.closest('.field-fk-handle');
+            if (handle && e.button === 0) this.startForeignKeyDrag(e, handle);
         });
 
         // Group focus button (delegated from canvas)
@@ -1618,7 +1637,8 @@ class ERDiagramApp {
             table.onmousedown = e => {
                 if (
                     e.target.closest('.table-view-toggle') ||
-                    e.target.closest('.table-control-btn')
+                    e.target.closest('.table-control-btn') ||
+                    e.target.closest('.field-action-btn')
                 )
                     return;
 
@@ -2380,6 +2400,201 @@ class ERDiagramApp {
             );
         }
         this.persistYamlFromData(patched, saveHistory);
+    }
+
+    /**
+     * Add, rename or delete a column from the table UI.
+     * @param {Object} detail - {action: 'add'|'rename'|'delete', tableName, columnName}
+     */
+    applyColumnEdit(detail) {
+        const { action, tableName, columnName } = detail || {};
+        if (!this.yamlData?.tables?.[tableName]) return;
+        const findColumn = data =>
+            data.tables[tableName].columns.find(column => column.name === columnName);
+        // The diagram may still show columns from before an editor change
+        if (action !== 'add' && !findColumn(this.yamlData)) return;
+
+        if (action === 'add') {
+            const input = window.prompt(
+                `New column for ${tableName} — name and type (e.g. "email VARCHAR(255)"):`,
+                ''
+            );
+            if (input === null) return;
+            const [name, ...typeParts] = input.trim().split(/\s+/);
+            const type = typeParts.join(' ');
+            if (!name || !type) {
+                showToast('Enter a column name followed by its type', 'warning');
+                return;
+            }
+            this.commitSchemaEdit(
+                data => data.tables[tableName].columns.push({ name, type }),
+                text => addColumnYaml(text, tableName, { name, type }),
+                `Added column ${tableName}.${name}`
+            );
+        } else if (action === 'rename') {
+            const input = window.prompt(`Rename ${tableName}.${columnName} to:`, columnName);
+            const newName = input?.trim();
+            if (!newName || newName === columnName) return;
+            this.commitSchemaEdit(
+                data => {
+                    findColumn(data).name = newName;
+                    // Keep foreign keys that point at the column
+                    Object.values(data.tables).forEach(table =>
+                        (table.columns || []).forEach(column => {
+                            const fk = column.foreign_key;
+                            if (fk?.table === tableName && fk.column === columnName) {
+                                fk.column = newName;
+                            }
+                        })
+                    );
+                },
+                text => renameColumnYaml(text, tableName, columnName, newName),
+                `Renamed ${tableName}.${columnName} to ${newName}`
+            );
+        } else if (action === 'delete') {
+            if (!window.confirm(`Delete column ${tableName}.${columnName} from the YAML?`)) return;
+            this.commitSchemaEdit(
+                data => {
+                    const columns = data.tables[tableName].columns;
+                    columns.splice(columns.indexOf(findColumn(data)), 1);
+                },
+                text => deleteColumnYaml(text, tableName, columnName),
+                `Deleted column ${tableName}.${columnName}`
+            );
+        }
+    }
+
+    /**
+     * Drag a rubber-band line from a column's FK handle; dropping it on another
+     * column makes the source column a foreign key to it.
+     * @param {MouseEvent} e - mousedown on the handle
+     * @param {HTMLElement} handle - The FK handle button
+     */
+    startForeignKeyDrag(e, handle) {
+        e.preventDefault();
+        e.stopPropagation();
+        const source = handle.closest('.field');
+        const rect = handle.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        const overlay = createSVGElement('svg', { class: 'fk-drag-overlay' });
+        const line = createSVGElement('line', { x1: x, y1: y, x2: x, y2: y });
+        overlay.appendChild(line);
+        document.body.appendChild(overlay);
+
+        const move = ev => {
+            line.setAttribute('x2', ev.clientX);
+            line.setAttribute('y2', ev.clientY);
+        };
+        const up = ev => {
+            document.removeEventListener('mousemove', move);
+            overlay.remove();
+            const target = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.field');
+            if (!target || target === source) return;
+            this.addForeignKey(
+                { table: source.dataset.table, column: source.dataset.field },
+                { table: target.dataset.table, column: target.dataset.field }
+            );
+        };
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', up, { once: true });
+    }
+
+    /**
+     * Make `from` a foreign key to `to`, asking for the cardinality.
+     * @param {{table: string, column: string}} from - FK column
+     * @param {{table: string, column: string}} to - Referenced column
+     */
+    addForeignKey(from, to) {
+        const column = this.yamlData?.tables?.[from.table]?.columns.find(
+            c => c.name === from.column
+        );
+        if (!column) return;
+        const existing = column.foreign_key;
+        if (
+            existing &&
+            !window.confirm(
+                `${from.table}.${from.column} already references ${existing.table}.${existing.column}. Replace it?`
+            )
+        ) {
+            return;
+        }
+        const cardinalities = ['many-to-one', 'one-to-one', 'one-to-many', 'many-to-many'];
+        const input = window.prompt(
+            `Foreign key ${from.table}.${from.column} → ${to.table}.${to.column}\nCardinality (${cardinalities.join(', ')}):`,
+            existing?.cardinality || 'many-to-one'
+        );
+        if (input === null) return;
+        const cardinality = input.trim().toLowerCase();
+        if (!cardinalities.includes(cardinality)) {
+            showToast(`Unknown cardinality "${input.trim()}"`, 'warning');
+            return;
+        }
+        const fk = { table: to.table, column: to.column, cardinality };
+        this.commitSchemaEdit(
+            data => {
+                const col = data.tables[from.table].columns.find(c => c.name === from.column);
+                col.foreign_key = { ...col.foreign_key, ...fk };
+            },
+            text => setForeignKeyYaml(text, from.table, from.column, fk),
+            `${from.table}.${from.column} → ${to.table}.${to.column} (${cardinality})`
+        );
+    }
+
+    /**
+     * Apply a schema edit to a copy of the model, validate it, write it into the YAML
+     * text in place (falling back to a re-dump if the patch doesn't round-trip) and
+     * re-render keeping positions. One edit is one undo step.
+     * @param {Function} mutate - Changes the model copy
+     * @param {Function} patch - (yamlText) => patched text, or null if it can't be patched
+     * @param {string} message - Success toast
+     */
+    commitSchemaEdit(mutate, patch, message) {
+        // Don't overwrite editor text that hasn't been loaded yet
+        if (
+            this.editorOpen &&
+            this.elements.editorTextarea.value.trim() !==
+                (stateManager.get('yamlData') || '').trim()
+        ) {
+            showToast('Apply or fix the YAML editor changes before editing the diagram', 'warning');
+            return;
+        }
+        const next = deepClone(this.yamlData);
+        mutate(next);
+        const validation = validateYAML(next);
+        if (!validation.valid) {
+            showToast(validation.errors[0], 'error');
+            return;
+        }
+
+        // Patch the loaded text, not the modal/editor box, which may hold unloaded pasted text
+        let patched = patch(stateManager.get('yamlData') || '');
+        try {
+            if (patched !== null && JSON.stringify(jsyaml.load(patched)) !== JSON.stringify(next)) {
+                patched = null;
+            }
+        } catch {
+            patched = null;
+        }
+        if (patched === null) {
+            showToast(
+                'Could not edit the YAML in place; comments and formatting were reset',
+                'warning'
+            );
+        }
+
+        this.yamlData = next;
+        // The re-render below records the undo step (with the new YAML)
+        this.persistYamlFromData(patched, false);
+        this.updateIssuesPanel();
+        this.resetPathFinder();
+        this.updateSchemaDiff();
+        this.rerenderWithCurrentPositions();
+        afterLayout(() => {
+            diagramRenderer.refitGroups(this.yamlData.groups || {});
+            this.redrawRelationships();
+        });
+        showToast(message, 'success', 2000);
     }
 
     /**

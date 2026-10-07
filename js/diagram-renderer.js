@@ -844,6 +844,23 @@ export class DiagramRenderer {
         };
         controls.appendChild(limitBtn);
 
+        const addColumnBtn = document.createElement('button');
+        addColumnBtn.className = 'table-control-btn table-add-column-btn';
+        addColumnBtn.type = 'button';
+        addColumnBtn.textContent = '+';
+        addColumnBtn.title = 'Add a column (written to the YAML)';
+        addColumnBtn.setAttribute('aria-label', `Add a column to ${tableName}`);
+        addColumnBtn.onclick = e => {
+            e.stopPropagation();
+            table.dispatchEvent(
+                new CustomEvent('er:column-edit', {
+                    bubbles: true,
+                    detail: { action: 'add', tableName },
+                })
+            );
+        };
+        controls.appendChild(addColumnBtn);
+
         const focusBtn = document.createElement('button');
         focusBtn.className = 'table-control-btn table-focus-btn';
         focusBtn.type = 'button';
@@ -1170,6 +1187,36 @@ export class DiagramRenderer {
             descSpan.textContent = column.description;
             field.appendChild(descSpan);
         }
+
+        // Edit controls, shown on hover/focus; the app writes the edits to the YAML
+        const actions = document.createElement('span');
+        actions.className = 'field-actions';
+        [
+            ['field-fk-handle', '⇢', 'Drag onto another column to make this a foreign key to it'],
+            ['field-rename-btn', '✎', 'Rename column'],
+            ['field-delete-btn', '×', 'Delete column'],
+        ].forEach(([className, text, title]) => {
+            const btn = document.createElement('button');
+            btn.className = `field-action-btn ${className}`;
+            btn.type = 'button';
+            btn.textContent = text;
+            btn.title = title;
+            btn.setAttribute('aria-label', `${title}: ${tableName}.${column.name}`);
+            if (className !== 'field-fk-handle') {
+                const action = className === 'field-rename-btn' ? 'rename' : 'delete';
+                btn.onclick = e => {
+                    e.stopPropagation();
+                    field.dispatchEvent(
+                        new CustomEvent('er:column-edit', {
+                            bubbles: true,
+                            detail: { action, tableName, columnName: column.name },
+                        })
+                    );
+                };
+            }
+            actions.appendChild(btn);
+        });
+        field.appendChild(actions);
 
         return field;
     }
