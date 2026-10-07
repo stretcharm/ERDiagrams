@@ -2411,6 +2411,8 @@ class ERDiagramApp {
         if (!this.yamlData?.tables?.[tableName]) return;
         const findColumn = data =>
             data.tables[tableName].columns.find(column => column.name === columnName);
+        // The diagram may still show columns from before an editor change
+        if (action !== 'add' && !findColumn(this.yamlData)) return;
 
         if (action === 'add') {
             const input = window.prompt(
@@ -2548,6 +2550,15 @@ class ERDiagramApp {
      * @param {string} message - Success toast
      */
     commitSchemaEdit(mutate, patch, message) {
+        // Don't overwrite editor text that hasn't been loaded yet
+        if (
+            this.editorOpen &&
+            this.elements.editorTextarea.value.trim() !==
+                (stateManager.get('yamlData') || '').trim()
+        ) {
+            showToast('Apply or fix the YAML editor changes before editing the diagram', 'warning');
+            return;
+        }
         const next = deepClone(this.yamlData);
         mutate(next);
         const validation = validateYAML(next);
