@@ -956,6 +956,37 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('column edit controls (#145)', () => {
+        const tableData = {
+            columns: [
+                { name: 'id', type: 'INTEGER' },
+                { name: 'email', type: 'TEXT' },
+            ],
+        };
+
+        beforeEach(() => {
+            renderer.canvas = document.createElement('div');
+        });
+
+        test('header + and per-column rename/delete emit er:column-edit', () => {
+            const users = renderer.renderTable('users', tableData, { x: 0, y: 0 });
+            const events = [];
+            renderer.canvas.addEventListener('er:column-edit', e => events.push(e.detail));
+
+            users.querySelector('.table-add-column-btn').click();
+            const email = users.querySelector('[data-field="email"]');
+            email.querySelector('.field-rename-btn').click();
+            email.querySelector('.field-delete-btn').click();
+
+            expect(events).toEqual([
+                { action: 'add', tableName: 'users' },
+                { action: 'rename', tableName: 'users', columnName: 'email' },
+                { action: 'delete', tableName: 'users', columnName: 'email' },
+            ]);
+            expect(email.querySelector('.field-fk-handle')).not.toBeNull();
+        });
+    });
+
     describe('virtualized edges with one unmounted endpoint (#79)', () => {
         const mkEl = (left, top, name) => {
             const el = document.createElement('div');
