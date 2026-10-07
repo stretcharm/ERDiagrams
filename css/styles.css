@@ -726,6 +726,58 @@ input:focus {
     line-height: 1.4;
 }
 
+/* Column edit controls, shown on hover/focus */
+.field-actions {
+    position: absolute;
+    top: 0.3rem;
+    right: 0.4rem;
+    display: none;
+    gap: 0.15rem;
+}
+
+.field:hover .field-actions,
+.field:focus-within .field-actions {
+    display: flex;
+}
+
+.field-action-btn {
+    background: var(--bg-table);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    border-radius: 0.25rem;
+    font-size: 0.75rem;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 0.2rem;
+    cursor: pointer;
+    line-height: 1;
+}
+
+.field-action-btn:hover {
+    color: var(--accent-color);
+    border-color: var(--accent-color);
+}
+
+.field-fk-handle {
+    cursor: crosshair;
+}
+
+/* Rubber band drawn while dragging a new foreign key */
+.fk-drag-overlay {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 1000;
+}
+
+.fk-drag-overlay line {
+    stroke: var(--accent-color);
+    stroke-width: 2;
+    stroke-dasharray: 6 4;
+}
+
 .pk-icon,
 .fk-icon {
     font-size: 0.85rem;
