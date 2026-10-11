@@ -1,0 +1,6 @@
+node_modules
+er-diagram-viewer
+tests
+coverage
+tmp
+.claude
