@@ -24,7 +24,7 @@ describe('DataDictionaryGenerator', () => {
                 columns: [
                     { name: 'id', type: 'INTEGER', primary_key: true },
                     { name: 'email', type: 'VARCHAR(255)', not_null: true, description: 'Login' },
-                    { name: 'nick', type: 'TEXT' },
+                    { name: 'nick', type: 'TEXT', default: 'anon' },
                 ],
             },
             orders: {
@@ -61,10 +61,10 @@ describe('DataDictionaryGenerator', () => {
 
     test('derives key, nullable and references columns', () => {
         const { text } = generator.toMarkdown(schema);
-        expect(text).toContain('| id | INTEGER | PK | No |  |  |');
-        expect(text).toContain('| email | VARCHAR(255) |  | No |  | Login |');
-        expect(text).toContain('| nick | TEXT |  | Yes |  |  |');
-        expect(text).toContain('| user\\_id | INTEGER | FK | Yes | users.id (one-to-one) |  |');
+        expect(text).toContain('| id | INTEGER | PK | No |  |  |  |');
+        expect(text).toContain('| email | VARCHAR(255) |  | No |  |  | Login |');
+        expect(text).toContain('| nick | TEXT |  | Yes | anon |  |  |');
+        expect(text).toContain('| user\\_id | INTEGER | FK | Yes |  | users.id (one-to-one) |  |');
     });
 
     test('table of contents links match anchors', () => {
@@ -89,7 +89,7 @@ describe('DataDictionaryGenerator', () => {
                 },
             },
         });
-        expect(text).toContain('| a\\|b | X |  | Yes |  | line1<br>line2 \\| more |');
+        expect(text).toContain('| a\\|b | X |  | Yes |  |  | line1<br>line2 \\| more |');
     });
 
     test('html is a complete document with dark-mode support', () => {

@@ -1173,14 +1173,35 @@ export class DiagramRenderer {
             nameSpan.appendChild(fkIcon);
         }
 
+        // Primary keys are implicitly NOT NULL, so only other columns get the badge
+        if (column.not_null && !column.primary_key) {
+            const nnBadge = document.createElement('span');
+            nnBadge.className = 'nn-badge';
+            nnBadge.title = 'NOT NULL';
+            nameSpan.appendChild(nnBadge);
+        }
+
         field.appendChild(nameSpan);
 
-        // Field type
-        if (column.type) {
-            const typeSpan = document.createElement('span');
-            typeSpan.className = 'field-type';
-            typeSpan.textContent = column.type;
-            field.appendChild(typeSpan);
+        // Field type, followed by the default value when there is one
+        const hasDefault = column.default !== undefined && column.default !== null;
+        if (column.type || hasDefault) {
+            const typeRow = hasDefault ? document.createElement('div') : field;
+            if (hasDefault) typeRow.className = 'field-type-row';
+            if (column.type) {
+                const typeSpan = document.createElement('span');
+                typeSpan.className = 'field-type';
+                typeSpan.textContent = column.type;
+                typeRow.appendChild(typeSpan);
+            }
+            if (hasDefault) {
+                const defaultSpan = document.createElement('span');
+                defaultSpan.className = 'field-default';
+                defaultSpan.textContent = `= ${column.default}`;
+                defaultSpan.title = `Default: ${column.default}`;
+                typeRow.appendChild(defaultSpan);
+                field.appendChild(typeRow);
+            }
         }
 
         // Field description

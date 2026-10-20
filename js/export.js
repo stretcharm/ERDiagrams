@@ -1,7 +1,7 @@
 // Export functionality for ER Diagram Viewer
 
 import { showToast, downloadFile } from './utils.js?v=20261020-171';
-import { diagramRenderer } from './diagram-renderer.js?v=20261020-36';
+import { diagramRenderer } from './diagram-renderer.js?v=20261020-172';
 
 // Run bytes through a Compression/DecompressionStream and collect the output
 async function pipeThrough(bytes, stream) {
@@ -498,9 +498,13 @@ export class ExportManager {
                         columnDef += ' UNIQUE';
                     }
 
-                    // Handle not null (for primary keys)
-                    if (column.primary_key && !inlinePk) {
+                    // Handle not null (primary keys are always NOT NULL)
+                    if ((column.primary_key || column.not_null) && !inlinePk) {
                         columnDef += ' NOT NULL';
+                    }
+
+                    if (column.default !== undefined && column.default !== null && !inlinePk) {
+                        columnDef += ` DEFAULT ${this.sqlDefault(column.default, column.type, dialect)}`;
                     }
                     if (column.primary_key) {
                         primaryKeys.push(column.name);
@@ -638,6 +642,59 @@ export class ExportManager {
         if (dialect === 'mysql') value = value.replace(/\\/g, '\\\\');
         value = value.replace(/'/g, "''");
         return dialect === 'sqlserver' ? `N'${value}'` : `'${value}'`;
+    }
+
+    /**
+     * Render a column default as SQL. The YAML holds what SQL import stored: string literals
+     * without their quotes, everything else (numbers, NULL, CURRENT_TIMESTAMP, now(), casts,
+     * parenthesised expressions) as written. Expressions pass through; other text is quoted.
+     * @param {*} value - The column's `default`
+     * @param {string} type - The column's type, so '0' in a text column stays a string
+     * @param {string} dialect - SQL dialect
+     * @returns {string} SQL expression
+     */
+    sqlDefault(value, type, dialect) {
+        const text = String(value).trim();
+        const textual = /char|text|clob|string/i.test(String(type));
+        const isNumber = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(text);
+        const isBoolean = /^(true|false)$/i.test(text);
+        if (textual && (isNumber || isBoolean)) return this.sqlString(value, dialect);
+        if (isBoolean && dialect === 'sqlserver') return /^true$/i.test(text) ? '1' : '0';
+        if (
+            isNumber ||
+            isBoolean ||
+            /^null$/i.test(text) ||
+            /^(current_\w+|localtime(stamp)?)$/i.test(text) ||
+            this.isSingleCall(text) ||
+            this.isSingleCall(text, true) ||
+            /^[NEBX]?'(?:[^']|'')*'(?:::\w+(?:\s+varying)?(?:\s*\([^)]*\))?(?:\[\])?)*$/i.test(text)
+        ) {
+            return text;
+        }
+        return this.sqlString(value, dialect);
+    }
+
+    /**
+     * Whether text is one parenthesised group, optionally after a bare function name with no
+     * space before the paren: `now()` and `(0)` qualify, `Pending (new)` and `f(a) and g(b)` do not.
+     * @param {string} text
+     * @param {boolean} [bare] - Require no function name (a plain parenthesised expression)
+     * @returns {boolean}
+     */
+    isSingleCall(text, bare = false) {
+        const start = text.indexOf('(');
+        if (
+            start < 0 ||
+            !(bare ? start === 0 : start > 0 && /^[\w.$]+$/.test(text.slice(0, start)))
+        ) {
+            return false;
+        }
+        let depth = 0;
+        for (let i = start; i < text.length; i++) {
+            if (text[i] === '(') depth++;
+            else if (text[i] === ')' && --depth === 0) return i === text.length - 1;
+        }
+        return false;
     }
 
     /**

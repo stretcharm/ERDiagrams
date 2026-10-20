@@ -411,3 +411,140 @@ describe('ExportManager.generateSQL description comments', () => {
         expect(sql).not.toContain('COMMENT');
     });
 });
+
+describe('ExportManager.generateSQL NOT NULL and DEFAULT (#172)', () => {
+    const exportManager = new ExportManager();
+    const tables = {
+        t: {
+            columns: [
+                { name: 'id', type: 'INTEGER', primary_key: true },
+                { name: 'name', type: 'VARCHAR(50)', not_null: true },
+                { name: 'status', type: 'VARCHAR(20)', default: 'active' },
+                { name: 'quote', type: 'TEXT', default: "it's" },
+                { name: 'count', type: 'INTEGER', not_null: true, default: '0' },
+                { name: 'code', type: 'VARCHAR(5)', default: '0' },
+                { name: 'created', type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' },
+                { name: 'token', type: 'VARCHAR(10)', default: 'lower(name)' },
+                { name: 'flag', type: 'BOOLEAN', default: true },
+                { name: 'note', type: 'TEXT', default: 'NULL' },
+                { name: 'blank', type: 'TEXT', default: '' },
+                { name: 'phrase', type: 'VARCHAR(20)', default: 'Pending (new)' },
+                { name: 'two', type: 'VARCHAR(20)', default: 'f(a) and g(b)' },
+                { name: 'uid', type: 'VARCHAR(36)', default: 'gen_random_uuid()' },
+                { name: 'uid2', type: 'VARCHAR(36)', default: 'uuid()' },
+            ],
+        },
+    };
+
+    test.each(['postgresql', 'mysql', 'sqlite', 'sqlserver'])('%s emits NOT NULL', dialect => {
+        const sql = exportManager.generateSQL(tables, dialect);
+        expect(sql).toMatch(/name\S* \S+ NOT NULL,/);
+        expect(sql).toMatch(/count\S* \S+ NOT NULL DEFAULT 0,/);
+        expect(sql).not.toMatch(/status\S* \S+ NOT NULL/);
+    });
+
+    test('quotes string literals and passes expressions through', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        expect(sql).toContain(`"status" VARCHAR(20) DEFAULT 'active',`);
+        expect(sql).toContain(`"quote" TEXT DEFAULT 'it''s',`);
+        expect(sql).toContain(`"code" VARCHAR(5) DEFAULT '0',`);
+        expect(sql).toContain('"created" TIMESTAMP DEFAULT CURRENT_TIMESTAMP,');
+        expect(sql).toContain('"token" VARCHAR(10) DEFAULT lower(name),');
+        expect(sql).toContain('"flag" BOOLEAN DEFAULT true,');
+        expect(sql).toContain('"note" TEXT DEFAULT NULL,');
+        expect(sql).toContain(`"blank" TEXT DEFAULT ''`);
+    });
+
+    test.each(['postgresql', 'mysql', 'sqlite', 'sqlserver'])(
+        '%s quotes text that only looks like a call and keeps real calls',
+        dialect => {
+            const sql = exportManager.generateSQL(tables, dialect);
+            const n = dialect === 'sqlserver' ? "N'" : "'";
+            expect(sql).toContain(`DEFAULT ${n}Pending (new)',`);
+            expect(sql).toContain(`DEFAULT ${n}f(a) and g(b)',`);
+            expect(sql).toContain('DEFAULT gen_random_uuid(),');
+            expect(sql).toContain('DEFAULT uuid(),');
+            expect(sql).toMatch(/DEFAULT lower\(name\),/);
+        }
+    );
+
+    test('uses dialect string literals and SQL Server bit values', () => {
+        const mssql = exportManager.generateSQL(tables, 'sqlserver');
+        expect(mssql).toContain("[status] NVARCHAR(20) DEFAULT N'active',");
+        expect(mssql).toContain('[flag] BIT DEFAULT 1,');
+        expect(exportManager.generateSQL(tables, 'mysql')).toContain(
+            "`status` VARCHAR(20) DEFAULT 'active',"
+        );
+    });
+
+    test('does not repeat NOT NULL on primary keys or add DEFAULT to the SQLite autoincrement key', () => {
+        const sql = exportManager.generateSQL(
+            {
+                t: {
+                    columns: [
+                        {
+                            name: 'id',
+                            type: 'INTEGER',
+                            primary_key: true,
+                            auto_increment: true,
+                            not_null: true,
+                        },
+                    ],
+                },
+            },
+            'sqlite'
+        );
+        expect(sql).toContain('"id" INTEGER PRIMARY KEY AUTOINCREMENT\n');
+        expect(exportManager.generateSQL(tables, 'postgresql')).toContain('"id" INTEGER NOT NULL,');
+    });
+
+    test('round-trips NOT NULL and DEFAULT through SQL import -> SQL export', () => {
+        const ddl = `
+            CREATE TABLE accounts (
+                id INT PRIMARY KEY,
+                email VARCHAR(255) NOT NULL,
+                status VARCHAR(20) NOT NULL DEFAULT 'it''s on',
+                level INT DEFAULT 0,
+                code VARCHAR(5) DEFAULT '0',
+                phrase VARCHAR(20) DEFAULT 'Pending (new)',
+                created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                token TEXT DEFAULT 'x'::text
+            );
+        `;
+        const parsed = new SQLParser().parse(ddl);
+        expect(parsed.tables.accounts.columns.find(c => c.name === 'status').default).toBe(
+            "it's on"
+        );
+
+        const sql = exportManager.generateSQL(parsed.tables, 'postgresql');
+        expect(sql).toContain('"email" VARCHAR(255) NOT NULL,');
+        expect(sql).toContain(`"status" VARCHAR(20) NOT NULL DEFAULT 'it''s on',`);
+        expect(sql).toContain('"level" INTEGER DEFAULT 0,');
+        expect(sql).toContain(`"code" VARCHAR(5) DEFAULT '0',`);
+        expect(sql).toContain(`"phrase" VARCHAR(20) DEFAULT 'Pending (new)',`);
+        expect(sql).toContain('"created" TIMESTAMP DEFAULT CURRENT_TIMESTAMP,');
+        expect(sql).toContain(`"token" TEXT DEFAULT 'x'::text`);
+
+        // Importing the export again gives the same constraints and defaults
+        const again = new SQLParser().parse(sql);
+        const constraints = result =>
+            result.tables.accounts.columns
+                .filter(c => !c.primary_key)
+                .map(({ name, not_null, default: value }) => ({ name, not_null, default: value }));
+        expect(constraints(again)).toEqual(constraints(parsed));
+    });
+
+    test('SQLite DDL with NOT NULL and DEFAULT executes in node:sqlite', () => {
+        const sqlite =
+            globalThis.process.getBuiltinModule &&
+            globalThis.process.getBuiltinModule('node:sqlite');
+        if (!sqlite) return; // node:sqlite unavailable
+        const db = new sqlite.DatabaseSync(':memory:');
+        db.exec(exportManager.generateSQL(tables, 'sqlite'));
+        db.exec('INSERT INTO "t" ("id", "name") VALUES (1, \'n\')');
+        expect(db.prepare('SELECT "status", "count" FROM "t"').get()).toEqual(
+            expect.objectContaining({ status: 'active', count: 0 })
+        );
+        db.close();
+    });
+});

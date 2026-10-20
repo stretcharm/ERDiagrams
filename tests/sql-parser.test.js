@@ -388,6 +388,12 @@ describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause
         expect(col(r, 't', 'p_id').foreign_key.on_delete).toBe('SET DEFAULT');
     });
 
+    test('doubled quotes in a string default are unescaped (#172)', () => {
+        const r = parse("CREATE TABLE t (a text DEFAULT 'it''s', b text DEFAULT '');");
+        expect(col(r, 't', 'a').default).toBe("it's");
+        expect(col(r, 't', 'b').default).toBe('');
+    });
+
     test('toYAML emits default', () => {
         const parser = new SQLParser();
         const yaml = parser.toYAML(parser.parse(`CREATE TABLE t (a int DEFAULT 5);`));

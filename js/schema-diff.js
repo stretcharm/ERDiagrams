@@ -273,6 +273,8 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
         const t = q(table.name);
         const columns = columnMap(newTables[table.name]);
         const columnType = name => sql.mapType(columns.get(name)?.type, dialect);
+        const hasDefault = column => column.default !== undefined && column.default !== null;
+        const defaultSql = column => sql.sqlDefault(column.default, column.type, dialect);
         const fkEntry = (column, fk) => ({
             table: table.name,
             column,
@@ -302,6 +304,7 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
             const column = columns.get(name);
             let def = `${q(name)} ${columnType(name)}`;
             if (column.not_null || column.primary_key) def += ' NOT NULL';
+            if (hasDefault(column)) def += ` DEFAULT ${defaultSql(column)}`;
             if (column.unique) def += ' UNIQUE';
             lines.push(`ALTER TABLE ${t} ADD${dialect === 'sqlserver' ? '' : ' COLUMN'} ${def};`);
             if (column.primary_key) lines.push(`-- Review: ${name} is part of the primary key`);
@@ -312,9 +315,17 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
         table.changedColumns.forEach(({ name, changes }) => {
             const c = q(name);
             const byProperty = Object.fromEntries(changes.map(ch => [ch.property, ch]));
-            const notNull = propertyValue(columns.get(name), 'not_null');
+            const column = columns.get(name);
+            const notNull = propertyValue(column, 'not_null');
+            const modified = byProperty.type || byProperty.not_null;
+            // MODIFY COLUMN restates the whole definition, so it carries the default too
+            const defaultInModify = dialect === 'mysql' && modified;
+            const defaultStatement =
+                dialect === 'postgresql' || dialect === 'mysql'
+                    ? `ALTER TABLE ${t} ALTER COLUMN ${c} ${hasDefault(column) ? `SET DEFAULT ${defaultSql(column)}` : 'DROP DEFAULT'};`
+                    : null;
 
-            if (byProperty.type || byProperty.not_null) {
+            if (modified) {
                 if (dialect === 'postgresql') {
                     if (byProperty.type) {
                         lines.push(`ALTER TABLE ${t} ALTER COLUMN ${c} TYPE ${columnType(name)};`);
@@ -326,7 +337,7 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
                     }
                 } else if (dialect === 'mysql') {
                     lines.push(
-                        `ALTER TABLE ${t} MODIFY COLUMN ${c} ${columnType(name)}${notNull ? ' NOT NULL' : ' NULL'};`
+                        `ALTER TABLE ${t} MODIFY COLUMN ${c} ${columnType(name)}${notNull ? ' NOT NULL' : ' NULL'}${hasDefault(column) ? ` DEFAULT ${defaultSql(column)}` : ''};`
                     );
                 } else if (dialect === 'sqlserver') {
                     lines.push(
@@ -356,8 +367,13 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
                 if (to) addFk(name, to);
             }
 
+            if (byProperty.default && defaultStatement && !defaultInModify) {
+                lines.push(defaultStatement);
+            }
+
             ['primary_key', 'unique', 'default']
                 .filter(property => byProperty[property])
+                .filter(property => property !== 'default' || !defaultStatement)
                 .forEach(property => {
                     lines.push(`-- Review: ${name} ${describeChange(byProperty[property])}`);
                 });
