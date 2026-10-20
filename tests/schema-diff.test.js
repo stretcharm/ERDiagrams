@@ -256,6 +256,8 @@ describe('detectSchemaFormat', () => {
         ['', 'model.mmd', 'mermaid'],
         ['', 'model.dbml', 'dbml'],
         ['erDiagram', 'model.yml', 'yaml'],
+        ['', 'model.mermaid', 'mermaid'],
+        ['CREATE TABLE t (id INT);', 'schema.YAML', 'yaml'],
         ['erDiagram\n  A ||--o{ B : has', undefined, 'mermaid'],
         ['Table users {\n  id int\n}', undefined, 'dbml'],
         ['CREATE TABLE t (id INT);', undefined, 'sql'],

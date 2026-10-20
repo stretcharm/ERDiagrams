@@ -47,6 +47,9 @@ import {
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
 
+// File types the open-file picker offers (each is routed by detectSchemaFormat)
+const OPEN_FILE_EXTENSIONS = ['.yml', '.yaml', '.sql', '.dbml', '.mmd', '.mermaid'];
+
 // Elements that can take focus inside a modal
 const MODAL_FOCUSABLE =
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -82,6 +85,8 @@ class ERDiagramApp {
         this.editorOpen = false;
         this.editorSyncPaused = false;
         this._editorDebounceTimer = null;
+        // File System Access handle of the opened YAML file, so Ctrl+S can write back to it
+        this._fileHandle = null;
 
         // Resize state
         this._isResizing = false;
@@ -195,6 +200,8 @@ class ERDiagramApp {
             dbmlParseErrors: document.getElementById('dbmlParseErrors'),
             // Drop overlay
             dropOverlay: document.getElementById('dropOverlay'),
+            // Open-file picker
+            openFileInput: document.getElementById('openFileInput'),
             // Settings modal/button
             settingsModal: document.getElementById('settingsModal'),
             settingsBtn: document.getElementById('settingsBtn'),
@@ -322,6 +329,15 @@ class ERDiagramApp {
         document
             .getElementById('loadYamlBtn')
             .addEventListener('click', () => this.showYamlModal());
+        document.getElementById('openFileBtn').addEventListener('click', () => this.chooseFile());
+        document
+            .getElementById('openFileModalBtn')
+            .addEventListener('click', () => this.chooseFile());
+        this.elements.openFileInput.addEventListener('change', () => {
+            const file = this.elements.openFileInput.files[0];
+            this.elements.openFileInput.value = '';
+            if (file) this.openFile(file);
+        });
         document
             .getElementById('loadDiagramBtn')
             .addEventListener('click', () => this.loadFromYaml());
@@ -344,6 +360,12 @@ class ERDiagramApp {
             .addEventListener('click', () => this.optimizeLayout());
         document.getElementById('exportPNGBtn').addEventListener('click', () => this.exportAsPNG());
         document.getElementById('exportSVGBtn').addEventListener('click', () => this.exportAsSVG());
+        document
+            .getElementById('exportYamlBtn')
+            .addEventListener('click', () => this.downloadYaml());
+        document
+            .getElementById('copyYamlMenuBtn')
+            .addEventListener('click', () => this.copyYamlToClipboard());
         document.getElementById('exportSQLBtn').addEventListener('click', () => this.exportAsSQL());
         document
             .getElementById('exportMermaidBtn')
@@ -1073,6 +1095,7 @@ class ERDiagramApp {
             this.clearSearch();
 
             // Store data
+            this._fileHandle = null; // a different model than the opened file
             this.yamlData = data;
             this.updateIssuesPanel();
             this.resetPathFinder();
@@ -1482,16 +1505,62 @@ class ERDiagramApp {
     }
 
     /**
+     * The current YAML text: the editor's while it is open (it may have unapplied edits),
+     * else the loaded one (the textarea is not synced while the editor is closed).
+     * @returns {string}
+     */
+    getYamlText() {
+        const editorText = this.editorOpen ? this.elements.editorTextarea.value : '';
+        return editorText || stateManager.get('yamlData') || '';
+    }
+
+    /**
      * Copy the current YAML to clipboard.
      */
     async copyYamlToClipboard() {
-        const text = this.elements.editorTextarea.value || stateManager.get('yamlData') || '';
+        const text = this.getYamlText();
         if (!text) {
             showToast('No YAML to copy', 'warning');
             return;
         }
         const ok = await copyToClipboard(text);
         showToast(ok ? 'YAML copied to clipboard' : 'Failed to copy', ok ? 'success' : 'error');
+    }
+
+    /**
+     * Download the current YAML as schema.yml.
+     * @returns {boolean} Whether there was YAML to download
+     */
+    downloadYaml() {
+        const text = this.getYamlText();
+        if (!text) {
+            showToast('No YAML to download', 'warning');
+            return false;
+        }
+        downloadFile(text, 'schema.yml', 'text/yaml');
+        showToast('YAML downloaded as schema.yml', 'success');
+        return true;
+    }
+
+    /**
+     * Save the YAML: write back to the opened file where the browser allows it (File System
+     * Access API), otherwise download it.
+     */
+    async saveYaml() {
+        if (this._fileHandle) {
+            const text = this.getYamlText();
+            try {
+                const writable = await this._fileHandle.createWritable();
+                await writable.write(text);
+                await writable.close();
+                showToast(`Saved ${this._fileHandle.name}`, 'success');
+                return;
+            } catch (error) {
+                console.warn('Could not write back to the opened file:', error);
+                this._fileHandle = null;
+            }
+        }
+        this.downloadYaml();
     }
 
     // ──────────────────────────────────────────────
@@ -1578,55 +1647,69 @@ class ERDiagramApp {
             const files = e.dataTransfer?.files;
             if (!files || files.length === 0) return;
 
-            const file = files[0];
-            const reader = new FileReader();
-
-            reader.onload = async evt => {
-                const content = evt.target.result;
-                const ext = file.name.split('.').pop().toLowerCase();
-
-                if (ext === 'mmd' || ext === 'mermaid') {
-                    this.elements.mermaidInput.value = content;
-                    this.importMermaid();
-                } else if (ext === 'dbml') {
-                    this.elements.dbmlInput.value = content;
-                    this.importDBML();
-                } else if (ext === 'sql') {
-                    // Import as SQL
-                    this.elements.sqlInput.value = content;
-                    if (await this.importSQL()) {
-                        showToast(`Imported SQL from ${file.name}`, 'success');
-                    }
-                } else if (ext === 'yml' || ext === 'yaml') {
-                    // Load as YAML
-                    this.elements.yamlInput.value = content;
-                    if (await this.loadYAMLText(content)) {
-                        showToast(`Loaded YAML from ${file.name}`, 'success');
-                    }
-                } else {
-                    // Try to detect content type
-                    const trimmed = content.trim();
-                    if (/^\s*erDiagram\b/m.test(trimmed)) {
-                        this.elements.mermaidInput.value = content;
-                        this.importMermaid();
-                    } else if (/^\s*Table\s+\S+(\s+as\s+\w+)?\s*(\[.*\])?\s*\{/im.test(trimmed)) {
-                        this.elements.dbmlInput.value = content;
-                        this.importDBML();
-                    } else if (
-                        /^\s*CREATE\s+TABLE/im.test(trimmed) ||
-                        /^\s*ALTER\s+TABLE/im.test(trimmed)
-                    ) {
-                        this.elements.sqlInput.value = content;
-                        this.importSQL();
-                    } else {
-                        this.elements.yamlInput.value = content;
-                        this.loadYAMLText(content);
-                    }
-                }
-            };
-
-            reader.readAsText(file);
+            this.openFile(files[0]);
         });
+    }
+
+    /**
+     * Pick a file to open: with the File System Access API where available (so the YAML
+     * can be saved back to it), otherwise the hidden file input.
+     */
+    async chooseFile() {
+        if (!window.showOpenFilePicker) {
+            this.elements.openFileInput.click();
+            return;
+        }
+        try {
+            const [handle] = await window.showOpenFilePicker({
+                types: [
+                    {
+                        description: 'Schema files',
+                        accept: { 'text/plain': OPEN_FILE_EXTENSIONS },
+                    },
+                ],
+            });
+            await this.openFile(await handle.getFile(), handle);
+        } catch (error) {
+            if (error.name !== 'AbortError') {
+                console.error('Could not open file:', error);
+                showToast('Could not open the file', 'error');
+            }
+        }
+    }
+
+    /**
+     * Open a schema file (picked or dropped), importing it by its extension or, failing
+     * that, its content.
+     * @param {File} file
+     * @param {FileSystemFileHandle} [handle] - Kept for Ctrl+S when the file is YAML
+     */
+    async openFile(file, handle = null) {
+        const content = await file.text();
+        this.hideYamlModal();
+
+        switch (detectSchemaFormat(content, file.name)) {
+            case 'mermaid':
+                this.elements.mermaidInput.value = content;
+                await this.importMermaid();
+                break;
+            case 'dbml':
+                this.elements.dbmlInput.value = content;
+                await this.importDBML();
+                break;
+            case 'sql':
+                this.elements.sqlInput.value = content;
+                if (await this.importSQL()) {
+                    showToast(`Imported SQL from ${file.name}`, 'success');
+                }
+                break;
+            default:
+                this.elements.yamlInput.value = content;
+                if (await this.loadYAMLText(content)) {
+                    this._fileHandle = handle;
+                    showToast(`Loaded YAML from ${file.name}`, 'success');
+                }
+        }
     }
 
     /**
@@ -2895,10 +2978,10 @@ class ERDiagramApp {
         const anyModalOpen = document.querySelector('.modal.show');
         if (anyModalOpen && e.key !== 'Escape') return;
 
-        // Ctrl+S: Copy YAML to clipboard
+        // Ctrl+S: save YAML (write back to the opened file, else download)
         if ((e.ctrlKey || e.metaKey) && e.key === 's') {
             e.preventDefault();
-            this.copyYamlToClipboard();
+            this.saveYaml();
             return;
         }
 

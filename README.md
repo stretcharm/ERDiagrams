@@ -22,7 +22,7 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
     - DBML (dbdiagram.io)
     - PlantUML (entity notation)
     - Data dictionary (Markdown or standalone HTML, grouped by `groups`)
-    - YAML copied to the clipboard
+    - YAML downloaded as `schema.yml` or copied to the clipboard
     - Shareable links with the diagram compressed into the URL fragment
 - **SQL Import**: Paste `CREATE TABLE` / `ALTER TABLE` DDL (PostgreSQL, MySQL, SQLite or SQL Server, including `GO` batches and quoted/bracketed/schema-qualified names) to generate the YAML
 - **DBML Import**: Paste DBML to generate the YAML (tables, columns, inline and standalone refs, TableGroups, Notes); enums and indexes are ignored
@@ -77,7 +77,7 @@ npm start
 
 ### Quick Start
 
-1. Click **"Load YAML"** to paste your schema, or **"Import SQL"** to paste DDL
+1. Click **"Open file…"** to open a `.yml`, `.sql`, `.dbml` or `.mmd` file, **"Load YAML"** to paste your schema, or **"Import SQL"** to paste DDL
 2. Or click **"Sample"** to load example data
 3. Drag tables to rearrange them
 4. Use zoom controls or mouse wheel to zoom in/out
@@ -126,9 +126,11 @@ tables:
 | `E`                       | Toggle the YAML editor       |
 | `Ctrl+Z`                  | Undo                         |
 | `Ctrl+Y` / `Ctrl+Shift+Z` | Redo                         |
-| `Ctrl+S`                  | Copy YAML to clipboard       |
+| `Ctrl+S`                  | Save YAML (see below)        |
 | `?`                       | Show/hide keyboard shortcuts |
 | `Esc`                     | Close modals and dialogs     |
+
+`Ctrl+S` writes the YAML back to the file you opened with **Open file…** in browsers that support the File System Access API (Chromium-based ones); otherwise, or when the diagram came from anywhere else, it downloads `schema.yml`. **Copy YAML** in the menu (and the editor's Copy button) still copies it to the clipboard.
 
 ### Mouse Controls
 

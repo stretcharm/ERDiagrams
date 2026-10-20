@@ -135,6 +135,14 @@
                         <div class="actions-menu-section">
                             <div class="actions-menu-title">Data</div>
                             <button
+                                id="openFileBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Open a schema file"
+                            >
+                                📂 Open file…
+                            </button>
+                            <button
                                 id="loadYamlBtn"
                                 class="btn btn-secondary actions-menu-btn"
                                 data-menu-action="true"
@@ -239,6 +247,14 @@
                         <div class="actions-menu-section">
                             <div class="actions-menu-title">Export</div>
                             <button
+                                id="exportYamlBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Download YAML"
+                            >
+                                📄 YAML
+                            </button>
+                            <button
                                 id="exportPNGBtn"
                                 class="btn btn-secondary actions-menu-btn"
                                 data-menu-action="true"
@@ -301,6 +317,14 @@
                                 aria-label="Export data dictionary as HTML"
                             >
                                 📖 Dictionary (HTML)
+                            </button>
+                            <button
+                                id="copyYamlMenuBtn"
+                                class="btn btn-secondary actions-menu-btn"
+                                data-menu-action="true"
+                                aria-label="Copy YAML to clipboard"
+                            >
+                                📋 Copy YAML
                             </button>
                             <button
                                 id="copySQLBtn"
@@ -621,7 +645,7 @@
                     <span class="shortcut-key">E</span>
                 </div>
                 <div class="shortcut-item">
-                    <span>Copy YAML</span>
+                    <span>Save YAML (opened file, else download)</span>
                     <span class="shortcut-key">Ctrl+S</span>
                 </div>
                 <div class="shortcut-item">
@@ -682,7 +706,7 @@
             <div class="modal-content">
                 <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
                 <h3 id="yamlModalTitle">Load YAML Data</h3>
-                <p>Paste your YAML schema below:</p>
+                <p>Paste your YAML schema below, or open a file:</p>
                 <textarea
                     id="yamlInput"
                     class="yaml-input"
@@ -692,11 +716,14 @@
                 <div
                     style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end"
                 >
+                    <button id="openFileModalBtn" class="btn btn-secondary">📂 Open file…</button>
                     <button id="cancelYamlBtn" class="btn btn-secondary">Cancel</button>
                     <button id="loadDiagramBtn" class="btn">Load Diagram</button>
                 </div>
             </div>
         </div>
+
+        <input type="file" id="openFileInput" accept=".yml,.yaml,.sql,.dbml,.mmd,.mermaid" hidden />
 
         <!-- Sample Data Modal -->
         <div
@@ -1251,7 +1278,7 @@ tables:     # required — table definitions</code></pre>
         <script type="module" src="js/join-path.js?v=20261006-11"></script>
         <script type="module" src="js/schema-diff.js?v=20261007-2"></script>
         <script type="module" src="js/yaml-edit.js?v=20261007-1"></script>
-        <script type="module" src="js/app.js?v=20261020-171"></script>
+        <script type="module" src="js/app.js?v=20261020-170"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>
