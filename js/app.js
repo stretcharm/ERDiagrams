@@ -20,9 +20,9 @@ import {
     createSVGElement,
 } from './utils.js?v=20261020-171';
 import { stateManager } from './state.js?v=20261020-171';
-import { layoutEngine } from './layout-engine.js?v=20261020-171';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261020-171';
-import { exportManager } from './export.js?v=20261020-171';
+import { layoutEngine } from './layout-engine.js?v=20261020-36';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261020-36';
+import { exportManager } from './export.js?v=20261020-36';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
 import { mermaidConverter } from './mermaid.js?v=20261007-1';
 import { dbmlConverter } from './dbml.js?v=20261007-1';
@@ -271,7 +271,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261020-171', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261020-36', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
