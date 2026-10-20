@@ -1,8 +1,8 @@
 // Diagram Renderer for ER Diagram Viewer
 
 import { CONFIG } from './config.js?v=20261006-4';
-import { createSVGElement, rectanglesOverlap, pickTextColor } from './utils.js?v=20261007-1';
-import { layoutEngine } from './layout-engine.js?v=20261007-1';
+import { createSVGElement, rectanglesOverlap, pickTextColor } from './utils.js?v=20261020-171';
+import { layoutEngine } from './layout-engine.js?v=20261020-171';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -90,6 +90,8 @@ export class DiagramRenderer {
         this._neighbourEdgeKeys = null;
         // Schema diff marks ({ tables, columns }), re-applied whenever a table is rendered
         this._diffMarks = null;
+        // Search column matches ({ table: Set<column name> }), re-applied whenever a table is rendered
+        this._columnMatches = null;
         this.tableGroups = new Map();
         this.isDetailedView = true;
         this.renderSettings = {
@@ -901,6 +903,7 @@ export class DiagramRenderer {
 
         table.appendChild(body);
         this.applyDiffMarks(tableName, table);
+        this.applyColumnMatches(tableName, table);
 
         // Add to canvas
         this.canvas.appendChild(table);
@@ -2861,6 +2864,33 @@ export class DiagramRenderer {
                       )
                     : !neighbourSet.has(from) || !neighbourSet.has(to));
             el.classList.toggle('search-dimmed', dimmed);
+        });
+    }
+
+    /**
+     * Highlight the field rows that match a search. Remembered so tables rendered
+     * later (re-render, virtualization) are highlighted too.
+     * @param {Object<string, string[]>|null} matches - Matching column names per table, or null to clear
+     */
+    setColumnMatches(matches) {
+        this._columnMatches = matches;
+        this.tables.forEach((table, name) => {
+            if (table.element) this.applyColumnMatches(name, table.element);
+        });
+    }
+
+    /**
+     * Apply the current search column matches to one table element's field rows.
+     * @param {string} tableName
+     * @param {HTMLElement} tableEl
+     */
+    applyColumnMatches(tableName, tableEl) {
+        const matched = this._columnMatches?.[tableName] || [];
+        tableEl.querySelectorAll('.field').forEach(field => {
+            field.classList.toggle(
+                'search-match',
+                matched.includes(field.getAttribute('data-field'))
+            );
         });
     }
 

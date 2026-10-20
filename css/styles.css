@@ -1639,6 +1639,11 @@ input:focus {
     pointer-events: none;
 }
 
+.field.search-match {
+    background: rgba(255, 200, 0, 0.28);
+    box-shadow: inset 4px 0 0 var(--warning-color);
+}
+
 path.search-dimmed,
 text.search-dimmed,
 line.search-dimmed {
