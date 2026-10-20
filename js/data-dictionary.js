@@ -3,7 +3,15 @@
 // document: one section per table, grouped by `groups`, with a table of contents.
 
 const OTHER_TABLES = 'Other tables';
-const COLUMN_HEADERS = ['Column', 'Type', 'Key', 'Nullable', 'References', 'Description'];
+const COLUMN_HEADERS = [
+    'Column',
+    'Type',
+    'Key',
+    'Nullable',
+    'Default',
+    'References',
+    'Description',
+];
 
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => HTML_ESCAPES[ch]);
@@ -217,6 +225,7 @@ export class DataDictionaryGenerator {
             { text: col.type || '' },
             { text: keys.join(', ') },
             { text: nullable },
+            { text: col.default === undefined || col.default === null ? '' : String(col.default) },
             reference,
             { text: col.description || '' },
         ];

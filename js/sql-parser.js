@@ -348,7 +348,9 @@ export class SQLParser {
         // DEFAULT
         const defaultValue = this.extractDefault(def);
         if (defaultValue) {
-            column.default = defaultValue.replace(/^'(.*)'$/, '$1');
+            column.default = defaultValue.replace(/^'(.*)'$/s, (_, text) =>
+                text.replace(/''/g, "'")
+            );
         }
 
         // Inline REFERENCES (foreign key)

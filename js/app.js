@@ -21,13 +21,13 @@ import {
 } from './utils.js?v=20261020-171';
 import { stateManager } from './state.js?v=20261020-171';
 import { layoutEngine } from './layout-engine.js?v=20261020-36';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261020-36';
-import { exportManager } from './export.js?v=20261020-36';
-import { sqlParser } from './sql-parser.js?v=20261002-4';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261020-172';
+import { exportManager } from './export.js?v=20261020-172';
+import { sqlParser } from './sql-parser.js?v=20261020-172';
 import { mermaidConverter } from './mermaid.js?v=20261007-1';
 import { dbmlConverter } from './dbml.js?v=20261007-1';
 import { plantUmlConverter } from './plantuml.js?v=20261007-1';
-import { dataDictionaryGenerator } from './data-dictionary.js?v=20261006-10';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261020-172';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
     diffSchemas,
@@ -36,7 +36,7 @@ import {
     describeChange,
     detectSchemaFormat,
     generateMigrationSQL,
-} from './schema-diff.js?v=20261007-2';
+} from './schema-diff.js?v=20261020-172';
 import {
     addColumnYaml,
     deleteColumnYaml,

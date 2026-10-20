@@ -987,6 +987,42 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('NOT NULL and default display (#172)', () => {
+        const tableData = {
+            columns: [
+                { name: 'id', type: 'INTEGER', primary_key: true, not_null: true },
+                { name: 'email', type: 'TEXT', not_null: true },
+                { name: 'status', type: 'TEXT', default: 'active' },
+                { name: 'level', type: 'INTEGER', default: 0 },
+                { name: 'nick', type: 'TEXT' },
+            ],
+        };
+
+        beforeEach(() => {
+            renderer.canvas = document.createElement('div');
+        });
+
+        test('shows an NN badge on non-key NOT NULL columns only', () => {
+            const users = renderer.renderTable('users', tableData, { x: 0, y: 0 });
+            const field = name => users.querySelector(`[data-field="${name}"]`);
+            expect(field('email').querySelector('.nn-badge').title).toBe('NOT NULL');
+            expect(field('id').querySelector('.nn-badge')).toBeNull();
+            expect(field('nick').querySelector('.nn-badge')).toBeNull();
+            // The badge adds no text, so the field name stays clean
+            expect(field('email').querySelector('.field-name').textContent).toBe('email');
+        });
+
+        test('shows the default beside the type, only when one is set', () => {
+            const users = renderer.renderTable('users', tableData, { x: 0, y: 0 });
+            const field = name => users.querySelector(`[data-field="${name}"]`);
+            expect(field('status').querySelector('.field-default').textContent).toBe('= active');
+            expect(field('status').querySelector('.field-type').textContent).toBe('TEXT');
+            expect(field('level').querySelector('.field-default').textContent).toBe('= 0');
+            expect(field('nick').querySelector('.field-default')).toBeNull();
+            expect(field('nick').querySelector('.field-type-row')).toBeNull();
+        });
+    });
+
     describe('virtualized edges with one unmounted endpoint (#79)', () => {
         const mkEl = (left, top, name) => {
             const el = document.createElement('div');

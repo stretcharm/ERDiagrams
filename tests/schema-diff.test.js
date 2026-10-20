@@ -302,7 +302,8 @@ describe('generateMigrationSQL', () => {
         expect(out).toContain('ALTER TABLE "users" ADD COLUMN "name" VARCHAR(100) NOT NULL;');
         expect(out).toContain('ALTER TABLE "users" ALTER COLUMN "email" TYPE VARCHAR(320);');
         expect(out).toContain('ALTER TABLE "users" ALTER COLUMN "email" SET NOT NULL;');
-        expect(out).toContain('-- Review: email default (none) → x');
+        expect(out).toContain(`ALTER TABLE "users" ALTER COLUMN "email" SET DEFAULT 'x';`);
+        expect(out).not.toContain('-- Review: email default');
         expect(out).toContain('ALTER TABLE "orders" DROP CONSTRAINT "fk_orders_user_id";');
         expect(out).toMatch(
             /ALTER TABLE "orders"\n {2}ADD CONSTRAINT "fk_orders_user_id"\n {2}FOREIGN KEY \("user_id"\)\n {2}REFERENCES "users" \("id"\)\n {2}ON DELETE CASCADE;/
@@ -311,7 +312,9 @@ describe('generateMigrationSQL', () => {
 
     test('mysql', () => {
         const out = migrate('mysql');
-        expect(out).toContain('ALTER TABLE `users` MODIFY COLUMN `email` VARCHAR(320) NOT NULL;');
+        expect(out).toContain(
+            "ALTER TABLE `users` MODIFY COLUMN `email` VARCHAR(320) NOT NULL DEFAULT 'x';"
+        );
         expect(out).toContain('ALTER TABLE `orders` DROP FOREIGN KEY `fk_orders_user_id`;');
         expect(out).toContain('ALTER TABLE `users` ADD COLUMN `name` VARCHAR(100) NOT NULL;');
     });
@@ -321,6 +324,47 @@ describe('generateMigrationSQL', () => {
         expect(out).toContain('ALTER TABLE [users] ALTER COLUMN [email] NVARCHAR(320) NOT NULL;');
         expect(out).toContain('ALTER TABLE [users] ADD [name] NVARCHAR(100) NOT NULL;');
         expect(out).toContain('ALTER TABLE [orders] DROP CONSTRAINT [fk_orders_user_id];');
+    });
+
+    test('default changes are scripted where the dialect allows it', () => {
+        const base = clone(BASE);
+        const changed = clone(BASE);
+        const email = changed.tables.users.columns[1];
+        email.default = 'a@b.c';
+        const script = dialect =>
+            generateMigrationSQL(diffSchemas(base, changed), changed.tables, dialect, sql);
+        expect(script('postgresql')).toContain(
+            `ALTER TABLE "users" ALTER COLUMN "email" SET DEFAULT 'a@b.c';`
+        );
+        expect(script('mysql')).toContain(
+            "ALTER TABLE `users` ALTER COLUMN `email` SET DEFAULT 'a@b.c';"
+        );
+        expect(script('sqlserver')).toContain('-- Review: email default (none) → a@b.c');
+
+        delete email.default;
+        base.tables.users.columns[1].default = 'old';
+        expect(script('postgresql')).toContain(
+            'ALTER TABLE "users" ALTER COLUMN "email" DROP DEFAULT;'
+        );
+    });
+
+    test('new columns carry their default', () => {
+        const withDefault = clone(BASE);
+        withDefault.tables.users.columns.push({
+            name: 'active',
+            type: 'BOOLEAN',
+            not_null: true,
+            default: 'true',
+        });
+        const out = generateMigrationSQL(
+            diffSchemas(BASE, withDefault),
+            withDefault.tables,
+            'postgresql',
+            sql
+        );
+        expect(out).toContain(
+            'ALTER TABLE "users" ADD COLUMN "active" BOOLEAN NOT NULL DEFAULT true;'
+        );
     });
 
     test('sqlite asks for a table rebuild instead of ALTER COLUMN', () => {

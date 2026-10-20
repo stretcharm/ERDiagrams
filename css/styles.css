@@ -719,6 +719,39 @@ input:focus {
     border-radius: 0.25rem;
 }
 
+.field-type-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+}
+
+.field-default {
+    flex: 1;
+    min-width: 0;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-family: 'Courier New', monospace;
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nn-badge::before {
+    content: 'NN';
+}
+
+.nn-badge {
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 0.2rem;
+    font-size: 0.6rem;
+    font-weight: 600;
+    line-height: 1;
+    padding: 0.1rem 0.25rem;
+}
+
 .field-description {
     color: var(--text-secondary);
     font-size: 0.75rem;
@@ -807,6 +840,8 @@ input:focus {
 }
 
 .simple-view .field-type,
+.simple-view .field-type-row,
+.simple-view .nn-badge,
 .simple-view .field-description {
     display: none;
 }
