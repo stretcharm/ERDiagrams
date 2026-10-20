@@ -1,7 +1,7 @@
 // Layout Engine for ER Diagram Viewer
 
 import { CONFIG, SPACING_MULTIPLIERS } from './config.js?v=20261006-4';
-import { rectanglesOverlap } from './utils.js?v=20261007-1';
+import { rectanglesOverlap } from './utils.js?v=20261020-171';
 
 /**
  * Layout Engine class for calculating table positions

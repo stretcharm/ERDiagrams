@@ -15,13 +15,14 @@ import {
     lintSchema,
     upsertView,
     replaceTopLevelYamlBlock,
+    searchTables,
     deepClone,
     createSVGElement,
-} from './utils.js?v=20261007-1';
-import { stateManager } from './state.js?v=20261007-1';
-import { layoutEngine } from './layout-engine.js?v=20261007-1';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261007-4';
-import { exportManager } from './export.js?v=20261007-4';
+} from './utils.js?v=20261020-171';
+import { stateManager } from './state.js?v=20261020-171';
+import { layoutEngine } from './layout-engine.js?v=20261020-171';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261020-171';
+import { exportManager } from './export.js?v=20261020-171';
 import { sqlParser } from './sql-parser.js?v=20261002-4';
 import { mermaidConverter } from './mermaid.js?v=20261007-1';
 import { dbmlConverter } from './dbml.js?v=20261007-1';
@@ -87,6 +88,7 @@ class ERDiagramApp {
 
         // Search state
         this._searchMatches = [];
+        this._searchColumnMatches = {};
         this._searchMatchIndex = 0;
         this._neighbourFilterActive = false;
         this._activeHighlightTarget = null;
@@ -262,7 +264,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261007-1', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261020-171', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
@@ -3588,7 +3590,7 @@ class ERDiagramApp {
      * @param {string} tableName
      */
     showIssueTable(tableName) {
-        this.elements.tableSearchInput.value = tableName;
+        this.elements.tableSearchInput.value = `table:${tableName}`;
         this.onSearchInput();
         // The name can also be a substring of other tables; jump to the exact match
         const index = this._searchMatches.indexOf(tableName);
@@ -3873,8 +3875,10 @@ class ERDiagramApp {
             return;
         }
 
-        const allNames = this.yamlData ? Object.keys(this.yamlData.tables) : [];
-        this._searchMatches = allNames.filter(name => name.toLowerCase().includes(query));
+        const result = searchTables(this.yamlData?.tables, query);
+        this._searchMatches = result.tables;
+        this._searchColumnMatches = result.columns;
+        diagramRenderer.setColumnMatches(result.columns);
         this._searchMatchIndex = 0;
 
         const count = this._searchMatches.length;
@@ -3888,6 +3892,7 @@ class ERDiagramApp {
             this.focusSearchMatch(0);
         } else {
             this._activeHighlightTarget = null;
+            this.elements.searchResultCount.title = '';
             diagramRenderer.clearHighlights();
             if (this._neighbourFilterActive) {
                 this.applyNeighbourFilter(null);
@@ -3915,7 +3920,12 @@ class ERDiagramApp {
         this.panToTable(tableName);
 
         const count = this._searchMatches.length;
-        this.elements.searchResultCount.textContent = `${index + 1}/${count}`;
+        const columns = this._searchColumnMatches[tableName] || [];
+        const columnHint = columns.length
+            ? ` · ${columns.slice(0, 3).join(', ')}${columns.length > 3 ? '…' : ''}`
+            : '';
+        this.elements.searchResultCount.textContent = `${index + 1}/${count}${columnHint}`;
+        this.elements.searchResultCount.title = columns.join(', ');
     }
 
     panToTable(tableName) {
@@ -3969,17 +3979,20 @@ class ERDiagramApp {
     clearSearch() {
         this.elements.tableSearchInput.value = '';
         this.elements.searchResultCount.textContent = '';
+        this.elements.searchResultCount.title = '';
         this.elements.clearSearchBtn.style.display = 'none';
         this.elements.searchNeighboursBtn.style.display = 'none';
         this.elements.searchNeighboursBtn.classList.remove('active');
         this.elements.searchFocusBtn.style.display = 'none';
 
         this._searchMatches = [];
+        this._searchColumnMatches = {};
         this._searchMatchIndex = 0;
         this._neighbourFilterActive = false;
         this._activeHighlightTarget = null;
 
         diagramRenderer.clearHighlights();
+        diagramRenderer.setColumnMatches(null);
         this.applyNeighbourFilter(null);
     }
 }

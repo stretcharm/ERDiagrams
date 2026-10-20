@@ -815,6 +815,49 @@ export function upsertView(views, name, tables, positions) {
 }
 
 /**
+ * Find the tables matching a search query. A plain query matches table names and
+ * descriptions and column names and descriptions; a `table:`, `col:` or `type:` prefix
+ * narrows it to table names, column names or column types. Matching is case-insensitive
+ * and substring-based.
+ * @param {Object} tables - Table definitions keyed by table name
+ * @param {string} query - Raw search text
+ * @returns {{tables: string[], columns: Object<string, string[]>}} Matching table names
+ *     (in schema order) and, per table, the names of its matching columns
+ */
+export function searchTables(tables, query) {
+    const result = { tables: [], columns: {} };
+    const prefixed = /^(table|col|type):/i.exec(query.trim());
+    const scope = prefixed ? prefixed[1].toLowerCase() : 'any';
+    const term = (prefixed ? query.trim().slice(prefixed[0].length) : query).trim().toLowerCase();
+    if (!term || !tables) return result;
+
+    const has = value => typeof value === 'string' && value.toLowerCase().includes(term);
+
+    Object.entries(tables).forEach(([name, table]) => {
+        const columns = Array.isArray(table?.columns) ? table.columns : [];
+        let tableMatch = false;
+        if (scope === 'table' || scope === 'any') {
+            tableMatch = has(name) || (scope === 'any' && has(table?.description));
+        }
+        const columnMatches = [];
+        if (scope !== 'table') {
+            columns.forEach(column => {
+                const hit =
+                    scope === 'type'
+                        ? has(column?.type)
+                        : has(column?.name) || (scope === 'any' && has(column?.description));
+                if (hit) columnMatches.push(column.name);
+            });
+        }
+        if (tableMatch || columnMatches.length > 0) {
+            result.tables.push(name);
+            if (columnMatches.length > 0) result.columns[name] = columnMatches;
+        }
+    });
+    return result;
+}
+
+/**
  * Replace (or append, or remove) a top-level YAML key's block by editing the text,
  * so comments and formatting elsewhere are untouched. Comment lines directly after
  * the block stay with whatever follows it.

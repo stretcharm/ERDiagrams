@@ -14,6 +14,7 @@ import {
     lintSchema,
     upsertView,
     replaceTopLevelYamlBlock,
+    searchTables,
 } from '../js/utils.js';
 import jsyaml from 'js-yaml';
 
@@ -896,5 +897,74 @@ describe('lintSchema', () => {
         test('skips the comparison when either type is missing', () => {
             expect(mismatches(undefined, 'INTEGER')).toEqual([]);
         });
+    });
+});
+
+describe('searchTables', () => {
+    const tables = {
+        users: {
+            description: 'Registered accounts',
+            columns: [
+                { name: 'id', type: 'INTEGER' },
+                { name: 'email', type: 'VARCHAR(255)', description: 'Login address' },
+            ],
+        },
+        orders: {
+            columns: [
+                { name: 'id', type: 'INTEGER' },
+                { name: 'user_id', type: 'INTEGER' },
+                { name: 'placed_at', type: 'TIMESTAMP' },
+            ],
+        },
+        customers: { columns: [{ name: 'EMAIL_ADDRESS', type: 'TEXT' }] },
+    };
+
+    it('matches table names, with no column matches', () => {
+        expect(searchTables(tables, 'ORDER')).toEqual({ tables: ['orders'], columns: {} });
+    });
+
+    it('matches column names case-insensitively and reports the columns', () => {
+        expect(searchTables(tables, 'email')).toEqual({
+            tables: ['users', 'customers'],
+            columns: { users: ['email'], customers: ['EMAIL_ADDRESS'] },
+        });
+    });
+
+    it('matches table and column descriptions', () => {
+        expect(searchTables(tables, 'accounts').tables).toEqual(['users']);
+        expect(searchTables(tables, 'login').columns).toEqual({ users: ['email'] });
+    });
+
+    it('reports both a table-name hit and its matching columns', () => {
+        expect(searchTables(tables, 'user')).toEqual({
+            tables: ['users', 'orders'],
+            columns: { orders: ['user_id'] },
+        });
+    });
+
+    it('narrows to table names with table:', () => {
+        expect(searchTables(tables, 'table:user')).toEqual({ tables: ['users'], columns: {} });
+        expect(searchTables(tables, 'table:accounts').tables).toEqual([]);
+    });
+
+    it('narrows to column names with col:', () => {
+        expect(searchTables(tables, 'col:user')).toEqual({
+            tables: ['orders'],
+            columns: { orders: ['user_id'] },
+        });
+        expect(searchTables(tables, 'col:login').tables).toEqual([]);
+    });
+
+    it('narrows to column types with type:', () => {
+        expect(searchTables(tables, 'TYPE:varchar')).toEqual({
+            tables: ['users'],
+            columns: { users: ['email'] },
+        });
+    });
+
+    it('returns nothing for an empty term or missing tables', () => {
+        expect(searchTables(tables, 'col:')).toEqual({ tables: [], columns: {} });
+        expect(searchTables(undefined, 'id')).toEqual({ tables: [], columns: {} });
+        expect(searchTables({ t: {} }, 'x').tables).toEqual([]);
     });
 });
