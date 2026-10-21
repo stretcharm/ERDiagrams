@@ -477,6 +477,37 @@ export function zoomAnchoredPan(zoom, pan, newZoom, anchor) {
 }
 
 /**
+ * Zoom and pan for a two-finger pinch: scales by the change in finger distance
+ * around the gesture's starting midpoint, and follows the midpoint as it moves.
+ * @param {number} startZoom - Zoom when the gesture began
+ * @param {{x: number, y: number}} startPan - Pan when the gesture began
+ * @param {{x: number, y: number}} startMid - Midpoint of the fingers at the start, relative to the viewport
+ * @param {{x: number, y: number}} mid - Current midpoint of the fingers, relative to the viewport
+ * @param {number} startDistance - Distance between the fingers at the start
+ * @param {number} distance - Current distance between the fingers
+ * @param {number} minZoom - Lowest allowed zoom
+ * @param {number} maxZoom - Highest allowed zoom
+ * @returns {{zoom: number, pan: {x: number, y: number}}} New view transform
+ */
+export function pinchTransform(
+    startZoom,
+    startPan,
+    startMid,
+    mid,
+    startDistance,
+    distance,
+    minZoom,
+    maxZoom
+) {
+    const zoom = clamp(startZoom * (distance / startDistance), minZoom, maxZoom);
+    const anchored = zoomAnchoredPan(startZoom, startPan, zoom, startMid);
+    return {
+        zoom,
+        pan: { x: anchored.x + mid.x - startMid.x, y: anchored.y + mid.y - startMid.y },
+    };
+}
+
+/**
  * Save data to localStorage
  * @param {string} key - Storage key
  * @param {*} data - Data to save
