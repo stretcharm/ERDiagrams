@@ -25,9 +25,14 @@ import {
     tableForeignKeys,
 } from './utils.js?v=20261021-173';
 import { stateManager } from './state.js?v=20261021-173';
-import { layoutEngine } from './layout-engine.js?v=20261021-173';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261021-169';
-import { exportManager } from './export.js?v=20261021-169';
+import {
+    layoutEngine,
+    alignPositions,
+    distributePositions,
+    tablesInBox,
+} from './layout-engine.js?v=20261021-177';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261021-177';
+import { exportManager } from './export.js?v=20261021-177';
 import { sqlParser } from './sql-parser.js?v=20261021-173';
 import { mermaidConverter } from './mermaid.js?v=20261021-173';
 import { dbmlConverter } from './dbml.js?v=20261021-173';
@@ -133,6 +138,11 @@ class ERDiagramApp {
 
         // Resize state
         this._isResizing = false;
+
+        // Selected table names (Shift/Ctrl+click, Shift+drag on the canvas)
+        this._selection = new Set();
+        // Rubber-band selection in progress, or null
+        this._marquee = null;
 
         // Search state
         this._searchMatches = [];
@@ -266,6 +276,14 @@ class ERDiagramApp {
             saveViewBtn: document.getElementById('saveViewBtn'),
             deleteViewBtn: document.getElementById('deleteViewBtn'),
             clearSearchBtn: document.getElementById('clearSearchBtn'),
+            // Table selection
+            selectionControlGroup: document.getElementById('selectionControlGroup'),
+            selectionCount: document.getElementById('selectionCount'),
+            arrangeSelect: document.getElementById('arrangeSelect'),
+            selectionFitBtn: document.getElementById('selectionFitBtn'),
+            selectionGroupBtn: document.getElementById('selectionGroupBtn'),
+            selectionViewBtn: document.getElementById('selectionViewBtn'),
+            clearSelectionBtn: document.getElementById('clearSelectionBtn'),
             minimapCanvas: document.getElementById('minimapCanvas'),
             minimapContainer: document.getElementById('minimapContainer'),
             // Schema issues
@@ -320,7 +338,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261021-173', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261021-177', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
@@ -657,18 +675,25 @@ class ERDiagramApp {
         // Pointer events for panning (mouse, touch, pen) and two-finger pinch zoom
         this.elements.viewport.addEventListener('pointerdown', e => {
             this.trackPointerDown(e);
-            this.startPan(e);
+            if (!this.startMarquee(e)) this.startPan(e);
         });
         document.addEventListener('pointermove', e => {
             this.trackPointerMove(e);
+            this.updateMarquee(e);
             this.handlePan(e);
         });
         const endPointer = e => {
+            this.endMarquee(e);
             this.endPan(e);
             this.trackPointerEnd(e);
         };
         document.addEventListener('pointerup', endPointer);
         document.addEventListener('pointercancel', endPointer);
+        // A plain click on a group's box (not its title bar) clears the selection, like empty canvas
+        this.elements.viewport.addEventListener('click', e => {
+            if (!e.target.classList.contains('table-group')) return;
+            if (!e.shiftKey && !e.ctrlKey && !e.metaKey) this.clearSelection();
+        });
         this.elements.viewport.addEventListener('wheel', e => this.handleWheel(e), {
             passive: false,
         });
@@ -705,6 +730,7 @@ class ERDiagramApp {
                     this.elements.menuBtn.focus();
                 }
                 this.toggleDiffPanel(false);
+                this.clearSelection();
             } else if (e.key === 'Tab' && this.modalStack.length) {
                 this.trapModalFocus(e);
             }
@@ -839,6 +865,23 @@ class ERDiagramApp {
         });
         this.elements.saveViewBtn.addEventListener('click', () => this.saveCurrentView());
         this.elements.deleteViewBtn.addEventListener('click', () => this.deleteCurrentView());
+
+        // Selected tables
+        this.elements.arrangeSelect.addEventListener('change', e => {
+            const action = e.target.value;
+            e.target.value = '';
+            if (action) this.arrangeSelection(action);
+        });
+        this.elements.selectionFitBtn.addEventListener('click', () =>
+            this.fitToTables([...this._selection], 'the selection')
+        );
+        this.elements.selectionGroupBtn.addEventListener('click', () =>
+            this.assignTablesToGroup([...this._selection])
+        );
+        this.elements.selectionViewBtn.addEventListener('click', () =>
+            this.saveCurrentView([...this._selection])
+        );
+        this.elements.clearSelectionBtn.addEventListener('click', () => this.clearSelection());
 
         // Schema issues panel
         this.elements.issuesBtn.addEventListener('click', () => this.toggleIssuesPanel());
@@ -1293,6 +1336,7 @@ class ERDiagramApp {
             this._dropFocusMode();
             // Matches from the previous model are stale
             this.clearSearch();
+            this.clearSelection();
 
             // Store data
             this._fileHandle = null; // a different model than the opened file
@@ -1652,6 +1696,8 @@ class ERDiagramApp {
 
                 // Valid YAML — reload diagram without re-syncing back to editor
                 this.yamlData = data;
+                // The whole diagram is laid out afresh, so drop the old selection
+                this.clearSelection();
                 this.updateIssuesPanel();
                 this.resetPathFinder();
                 this.updateSchemaDiff();
@@ -1946,6 +1992,23 @@ class ERDiagramApp {
                 // A second finger while a table is being dragged is a pinch, not another drag
                 if (this.isDragging && e.pointerType !== 'mouse') return;
 
+                // Shift/Ctrl/Cmd+click adds the table to the selection (or takes it out)
+                const tableName = table.getAttribute('data-table-name');
+                if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                    this.toggleTableSelection(tableName);
+                    return;
+                }
+                if (!this._selection.has(tableName)) this.clearSelection();
+                // Dragging a selected table moves the whole selection with it
+                this._dragGroup = this._selection.size > 1 ? this.selectionRects() : null;
+                if (this._dragGroup) {
+                    const rects = Object.values(this._dragGroup);
+                    this._dragGroupMin = {
+                        x: Math.min(...rects.map(r => r.x)),
+                        y: Math.min(...rects.map(r => r.y)),
+                    };
+                }
+
                 this.isDragging = true;
                 this.dragElement = table;
                 this._dragPointerId = e.pointerId;
@@ -1968,6 +2031,7 @@ class ERDiagramApp {
                 table.classList.add('dragging');
             };
         });
+        this.syncSelection();
 
         if (this._dragListenersBound) {
             return;
@@ -1990,8 +2054,20 @@ class ERDiagramApp {
             const x = worldMouseX - this.dragOffset.x;
             const y = worldMouseY - this.dragOffset.y;
 
-            this.dragElement.style.left = Math.max(0, x) + 'px';
-            this.dragElement.style.top = Math.max(0, y) + 'px';
+            if (this._dragGroup) {
+                // Move every selected table by the same offset, stopping at the canvas edge
+                const start = this._dragGroup[this.dragElement.getAttribute('data-table-name')];
+                const dx = Math.max(x - start.x, -this._dragGroupMin.x);
+                const dy = Math.max(y - start.y, -this._dragGroupMin.y);
+                const positions = {};
+                Object.entries(this._dragGroup).forEach(([name, rect]) => {
+                    positions[name] = { x: rect.x + dx, y: rect.y + dy };
+                });
+                diagramRenderer.applyTablePositions(positions);
+            } else {
+                this.dragElement.style.left = Math.max(0, x) + 'px';
+                this.dragElement.style.top = Math.max(0, y) + 'px';
+            }
 
             // Reroute only the dragged table's own connections, coalesced to
             // one redraw per animation frame, so dragging stays smooth on
@@ -2003,7 +2079,9 @@ class ERDiagramApp {
                     this._dragRenderScheduled = false;
                     if (!this.isDragging || !this.dragElement) return;
                     this.redrawRelationships({
-                        onlyTable: this.dragElement.getAttribute('data-table-name'),
+                        onlyTable: this._dragGroup
+                            ? new Set(Object.keys(this._dragGroup))
+                            : this.dragElement.getAttribute('data-table-name'),
                     });
                 });
             }
@@ -2025,20 +2103,130 @@ class ERDiagramApp {
             this.isDragging = false;
             this.dragElement = null;
             this._dragPointerId = null;
+            this._dragGroup = null;
 
-            // Save positions
-            this.saveTablePositions();
-
-            // Full re-render so any connection whose route might now clip
-            // the moved table (only possible during the partial redraws
-            // above) is corrected once dragging actually stops.
-            afterLayout(() => {
-                if (this.yamlData?.groups) {
-                    diagramRenderer.refitGroups(this.yamlData.groups);
-                }
-                this.redrawRelationships();
-            });
+            this.commitTableMove();
         }
+    }
+
+    /**
+     * Save table positions after a move (one undo step) and redraw what depends on them.
+     */
+    commitTableMove() {
+        // Save positions
+        this.saveTablePositions();
+
+        // Full re-render so any connection whose route might now clip
+        // the moved table (only possible during the partial redraws
+        // above) is corrected once dragging actually stops.
+        afterLayout(() => {
+            if (this.yamlData?.groups) {
+                diagramRenderer.refitGroups(this.yamlData.groups);
+            }
+            this.redrawRelationships();
+        });
+    }
+
+    /**
+     * Current rects of the selected tables.
+     * @returns {Object} Map of table name to {x, y, width, height}
+     */
+    selectionRects() {
+        const rects = {};
+        this._selection.forEach(name => {
+            const rect = diagramRenderer.getTableRect(name);
+            if (rect) rects[name] = rect;
+        });
+        return rects;
+    }
+
+    /**
+     * Replace the selection.
+     * @param {Iterable<string>} tableNames - Tables to select
+     */
+    setSelection(tableNames) {
+        this._selection = new Set(tableNames);
+        this.syncSelection();
+    }
+
+    /**
+     * Add a table to the selection, or take it out if it is already selected.
+     * @param {string} tableName - Table clicked
+     */
+    toggleTableSelection(tableName) {
+        if (!this._selection.delete(tableName)) this._selection.add(tableName);
+        this.syncSelection();
+    }
+
+    clearSelection() {
+        if (this._selection.size === 0) return;
+        this._selection.clear();
+        this.syncSelection();
+    }
+
+    /**
+     * Drop selected tables that are no longer drawn, mark the selected ones and
+     * show the selection controls while anything is selected.
+     */
+    syncSelection() {
+        const collapsedMembers = this.getCollapsedMemberTableNames();
+        this._selection.forEach(name => {
+            if (!diagramRenderer.tables.has(name) || collapsedMembers.has(name)) {
+                this._selection.delete(name);
+            }
+        });
+        this.elements.canvas.querySelectorAll('.table').forEach(el => {
+            el.classList.toggle(
+                'selected',
+                this._selection.has(el.getAttribute('data-table-name'))
+            );
+        });
+
+        const count = this._selection.size;
+        this.elements.selectionControlGroup.style.display = count > 0 ? '' : 'none';
+        this.elements.selectionCount.textContent = `${count} selected`;
+        this.elements.arrangeSelect.querySelectorAll('option[data-min]').forEach(option => {
+            option.disabled = count < Number(option.dataset.min);
+        });
+    }
+
+    /**
+     * Move tables to new positions as one undo step.
+     * @param {Object} positions - Map of table name to {x, y}
+     */
+    moveTables(positions) {
+        diagramRenderer.applyTablePositions(positions);
+        this.commitTableMove();
+    }
+
+    /**
+     * Align or distribute the selected tables.
+     * @param {string} action - 'align-<left|centre|right|top|middle|bottom>' or
+     *                          'distribute-<horizontal|vertical>'
+     */
+    arrangeSelection(action) {
+        const rects = this.selectionRects();
+        if (Object.keys(rects).length < 2) return;
+        const [kind, how] = action.split('-');
+        this.moveTables(
+            kind === 'align' ? alignPositions(rects, how) : distributePositions(rects, how)
+        );
+    }
+
+    /**
+     * Move the selected tables by an offset, stopping at the canvas edge.
+     * @param {number} dx - Horizontal offset
+     * @param {number} dy - Vertical offset
+     */
+    nudgeSelection(dx, dy) {
+        const positions = {};
+        let moved = false;
+        Object.entries(this.selectionRects()).forEach(([name, rect]) => {
+            positions[name] = { x: Math.max(0, rect.x + dx), y: Math.max(0, rect.y + dy) };
+            moved = moved || positions[name].x !== rect.x || positions[name].y !== rect.y;
+        });
+        // Already at the canvas edge: no move, so no empty undo step
+        if (moved) this.moveTables(positions);
     }
 
     /**
@@ -2342,10 +2530,16 @@ class ERDiagramApp {
     fitToGroup(groupKey) {
         const groupData = this.yamlData?.groups?.[groupKey];
         if (!groupData?.tables?.length) return;
+        this.fitToTables(groupData.tables, `"${groupData.name || groupKey}"`);
+    }
 
-        const tableRects = groupData.tables
-            .map(t => diagramRenderer.getTableRect(t))
-            .filter(Boolean);
+    /**
+     * Zoom/pan to fit a set of tables.
+     * @param {string[]} tableNames - Tables to fit
+     * @param {string} label - What was fitted, for the toast
+     */
+    fitToTables(tableNames, label) {
+        const tableRects = tableNames.map(t => diagramRenderer.getTableRect(t)).filter(Boolean);
 
         if (tableRects.length === 0) return;
 
@@ -2377,7 +2571,7 @@ class ERDiagramApp {
         const panY = (vh - contentH * zoom) / 2 - minY * zoom;
 
         this.setViewTransform(zoom, { x: panX, y: panY });
-        showToast(`Fitted to "${groupData.name || groupKey}"`, 'info', 1500);
+        showToast(`Fitted to ${label}`, 'info', 1500);
     }
 
     /**
@@ -3460,6 +3654,97 @@ class ERDiagramApp {
     }
 
     /**
+     * Whether a pointer target is empty canvas (or the connections overlay), not a table.
+     * @param {Element} target - Event target
+     * @returns {boolean}
+     */
+    isCanvasBackground(target) {
+        return (
+            target === this.elements.viewport ||
+            target === this.elements.canvas ||
+            target.id === 'connections' ||
+            !!target.closest('#connections')
+        );
+    }
+
+    /**
+     * Start a rubber-band selection on Shift/Ctrl/Cmd+drag over empty canvas.
+     * @param {PointerEvent} e - pointerdown on the viewport
+     * @returns {boolean} True if a rubber band started (so no pan)
+     */
+    startMarquee(e) {
+        if (this._pinch || e.button !== 0 || !(e.shiftKey || e.ctrlKey || e.metaKey)) {
+            return false;
+        }
+        // A group's box counts as canvas here, so the band can start inside a group
+        const onGroupBox = e.target.classList.contains('table-group');
+        if (!this.isCanvasBackground(e.target) && !onGroupBox) return false;
+
+        e.preventDefault();
+        const rect = this.elements.viewport.getBoundingClientRect();
+        const el = document.createElement('div');
+        el.className = 'selection-marquee';
+        this.elements.viewport.appendChild(el);
+        this.elements.viewport.setPointerCapture?.(e.pointerId);
+        this._marquee = {
+            pointerId: e.pointerId,
+            x: e.clientX - rect.left,
+            y: e.clientY - rect.top,
+            el,
+        };
+        this.updateMarquee(e);
+        return true;
+    }
+
+    /**
+     * Resize the rubber band to the pointer.
+     * @param {PointerEvent} e - pointermove
+     */
+    updateMarquee(e) {
+        const marquee = this._marquee;
+        if (!marquee || e.pointerId !== marquee.pointerId) return;
+        const rect = this.elements.viewport.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        marquee.box = {
+            x: Math.min(marquee.x, x),
+            y: Math.min(marquee.y, y),
+            width: Math.abs(x - marquee.x),
+            height: Math.abs(y - marquee.y),
+        };
+        marquee.el.style.left = `${marquee.box.x}px`;
+        marquee.el.style.top = `${marquee.box.y}px`;
+        marquee.el.style.width = `${marquee.box.width}px`;
+        marquee.el.style.height = `${marquee.box.height}px`;
+    }
+
+    /**
+     * Finish the rubber band: add the tables it touches to the selection.
+     * @param {PointerEvent} e - pointerup / pointercancel
+     */
+    endMarquee(e) {
+        const marquee = this._marquee;
+        if (!marquee || e.pointerId !== marquee.pointerId) return;
+        marquee.el.remove();
+        this._marquee = null;
+
+        const zoom = stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM;
+        const pan = this.currentTransform || { x: 0, y: 0 };
+        const box = {
+            x: (marquee.box.x - pan.x) / zoom,
+            y: (marquee.box.y - pan.y) / zoom,
+            width: marquee.box.width / zoom,
+            height: marquee.box.height / zoom,
+        };
+        const collapsedMembers = this.getCollapsedMemberTableNames();
+        const rects = {};
+        diagramRenderer.tables.forEach((entry, name) => {
+            if (!collapsedMembers.has(name)) rects[name] = diagramRenderer.getTableRect(name);
+        });
+        this.setSelection([...this._selection, ...tablesInBox(rects, box)]);
+    }
+
+    /**
      * Start panning
      */
     startPan(e) {
@@ -3467,11 +3752,7 @@ class ERDiagramApp {
 
         const isMiddleClick = e.button === 1;
         const isPanModifier = this.spaceKeyDown;
-        const isBackgroundTarget =
-            e.target === this.elements.viewport ||
-            e.target === this.elements.canvas ||
-            e.target.id === 'connections' ||
-            !!e.target.closest('#connections');
+        const isBackgroundTarget = this.isCanvasBackground(e.target);
 
         if (!isMiddleClick && !isPanModifier && !isBackgroundTarget) {
             return;
@@ -3482,6 +3763,8 @@ class ERDiagramApp {
         }
 
         this.beginPan(e.pointerId, e.clientX, e.clientY);
+        // A plain click on empty canvas (no drag) clears the selection
+        this._panClickClears = isBackgroundTarget && !isMiddleClick && !isPanModifier;
     }
 
     /**
@@ -3495,6 +3778,7 @@ class ERDiagramApp {
         this._panPointerId = pointerId;
         this.elements.viewport.setPointerCapture?.(pointerId);
         this.panStart = { x, y };
+        this._panClickClears = false;
         this.panOrigin = { ...this.currentTransform };
         this.elements.viewport.classList.add('panning');
     }
@@ -3529,6 +3813,10 @@ class ERDiagramApp {
     endPan(e) {
         if (e && e.pointerId !== this._panPointerId) return;
         if (this.isPanning) {
+            const moved = e
+                ? Math.hypot(e.clientX - this.panStart.x, e.clientY - this.panStart.y)
+                : 0;
+            if (this._panClickClears && moved < 4) this.clearSelection();
             this.isPanning = false;
             this._panPointerId = null;
             this.elements.viewport.classList.remove('panning');
@@ -3598,6 +3886,10 @@ class ERDiagramApp {
     startPinch() {
         this.endPan();
         if (this.isDragging) this.endTableDrag();
+        if (this._marquee) {
+            this._marquee.el.remove();
+            this._marquee = null;
+        }
 
         const ids = [...this._touchPointers.keys()].slice(0, 2);
         const { mid, distance } = this.getPinchMetrics(ids);
@@ -3725,6 +4017,19 @@ class ERDiagramApp {
                 e.preventDefault();
                 this.elements.keyboardHelp.classList.toggle('show');
                 break;
+            case 'ArrowLeft':
+            case 'ArrowRight':
+            case 'ArrowUp':
+            case 'ArrowDown': {
+                // Arrow keys nudge the selected tables (Shift: 10px)
+                if (this._selection.size === 0) break;
+                e.preventDefault();
+                const step = e.shiftKey ? 10 : 1;
+                const dx = { ArrowLeft: -step, ArrowRight: step }[e.key] || 0;
+                const dy = { ArrowUp: -step, ArrowDown: step }[e.key] || 0;
+                this.nudgeSelection(dx, dy);
+                break;
+            }
         }
     }
 
@@ -4007,12 +4312,16 @@ class ERDiagramApp {
 
     /**
      * Save the tables on screen as a view in the YAML, with their current positions:
-     * the tables shown in focus mode (group, table or view), otherwise the search matches.
+     * the given tables, else the tables shown in focus mode (group, table or view), otherwise
+     * the search matches.
+     * @param {string[]} [selected] - Tables to save, e.g. the selected tables
      */
-    saveCurrentView() {
+    saveCurrentView(selected = null) {
         if (!this.yamlData) return;
         let tables = [...this._searchMatches];
-        if (this._focusedGroup) {
+        if (selected) {
+            tables = selected;
+        } else if (this._focusedGroup) {
             // The renderer also holds stubs for outside tables; save just the group's own
             const groupTables = this.yamlData.groups[this._focusedGroup].tables || [];
             tables = groupTables.filter(t => this.yamlData.tables[t]);

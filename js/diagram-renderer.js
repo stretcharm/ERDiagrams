@@ -8,7 +8,7 @@ import {
     pickTextColor,
     tableForeignKeys,
 } from './utils.js?v=20261021-173';
-import { layoutEngine } from './layout-engine.js?v=20261021-173';
+import { layoutEngine } from './layout-engine.js?v=20261021-177';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));

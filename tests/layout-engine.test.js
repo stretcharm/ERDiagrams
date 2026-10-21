@@ -1,6 +1,11 @@
 // Test Suite for Layout Engine
 
-import { LayoutEngine } from '../js/layout-engine.js';
+import {
+    LayoutEngine,
+    alignPositions,
+    distributePositions,
+    tablesInBox,
+} from '../js/layout-engine.js';
 
 describe('LayoutEngine', () => {
     let engine;
@@ -1548,5 +1553,79 @@ describe('LayoutEngine', () => {
                 a.y + a.height > b.y;
             expect(overlap).toBe(false);
         });
+    });
+});
+
+describe('selection geometry', () => {
+    const rects = {
+        a: { x: 0, y: 0, width: 100, height: 50 },
+        b: { x: 150, y: 120, width: 60, height: 30 },
+        c: { x: 40, y: 300, width: 200, height: 100 },
+    };
+
+    test('alignPositions lines tables up on each edge of their bounding box', () => {
+        expect(alignPositions(rects, 'left')).toEqual({
+            a: { x: 0, y: 0 },
+            b: { x: 0, y: 120 },
+            c: { x: 0, y: 300 },
+        });
+        expect(alignPositions(rects, 'right')).toEqual({
+            a: { x: 140, y: 0 },
+            b: { x: 180, y: 120 },
+            c: { x: 40, y: 300 },
+        });
+        expect(alignPositions(rects, 'top')).toEqual({
+            a: { x: 0, y: 0 },
+            b: { x: 150, y: 0 },
+            c: { x: 40, y: 0 },
+        });
+        expect(alignPositions(rects, 'bottom')).toEqual({
+            a: { x: 0, y: 350 },
+            b: { x: 150, y: 370 },
+            c: { x: 40, y: 300 },
+        });
+    });
+
+    test('alignPositions centres tables on the middle of their bounding box', () => {
+        // Bounding box spans x 0..240 and y 0..400
+        expect(alignPositions(rects, 'centre')).toEqual({
+            a: { x: 70, y: 0 },
+            b: { x: 90, y: 120 },
+            c: { x: 20, y: 300 },
+        });
+        expect(alignPositions(rects, 'middle')).toEqual({
+            a: { x: 0, y: 175 },
+            b: { x: 150, y: 185 },
+            c: { x: 40, y: 150 },
+        });
+    });
+
+    test('distributePositions evens out the vertical gaps, keeping the outer tables', () => {
+        // Span 0..400, heights 180, so two gaps of 110
+        expect(distributePositions(rects, 'vertical')).toEqual({
+            a: { x: 0, y: 0 },
+            b: { x: 150, y: 160 },
+            c: { x: 40, y: 300 },
+        });
+    });
+
+    test('distributePositions orders tables by position, not by key', () => {
+        const row = {
+            far: { x: 500, y: 10, width: 100, height: 40 },
+            near: { x: 0, y: 20, width: 100, height: 40 },
+            mid: { x: 120, y: 30, width: 100, height: 40 },
+        };
+        // Span 0..600, widths 300, so two gaps of 150
+        expect(distributePositions(row, 'horizontal')).toEqual({
+            near: { x: 0, y: 20 },
+            mid: { x: 250, y: 30 },
+            far: { x: 500, y: 10 },
+        });
+    });
+
+    test('tablesInBox picks tables inside or crossing the box', () => {
+        expect(tablesInBox(rects, { x: -10, y: -10, width: 200, height: 140 })).toEqual(['a', 'b']);
+        expect(tablesInBox(rects, { x: 200, y: 200, width: 30, height: 50 })).toEqual([]);
+        expect(tablesInBox(rects, { x: 230, y: 390, width: 50, height: 50 })).toEqual(['c']);
     });
 });
