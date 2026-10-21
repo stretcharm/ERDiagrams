@@ -394,6 +394,17 @@ describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause
         expect(col(r, 't', 'b').default).toBe('');
     });
 
+    test('string defaults that look like expressions keep their quotes', () => {
+        const r = parse(
+            "CREATE TABLE t (a text DEFAULT 'NULL', b text DEFAULT 'now()', c text DEFAULT 'CURRENT_DATE', d text DEFAULT 'Pending (new)', e text DEFAULT 'abc');"
+        );
+        expect(col(r, 't', 'a').default).toBe("'NULL'");
+        expect(col(r, 't', 'b').default).toBe("'now()'");
+        expect(col(r, 't', 'c').default).toBe("'CURRENT_DATE'");
+        expect(col(r, 't', 'd').default).toBe("'Pending (new)'");
+        expect(col(r, 't', 'e').default).toBe('abc');
+    });
+
     test('toYAML emits default', () => {
         const parser = new SQLParser();
         const yaml = parser.toYAML(parser.parse(`CREATE TABLE t (a int DEFAULT 5);`));

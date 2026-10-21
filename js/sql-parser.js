@@ -348,8 +348,11 @@ export class SQLParser {
         // DEFAULT
         const defaultValue = this.extractDefault(def);
         if (defaultValue) {
-            column.default = defaultValue.replace(/^'(.*)'$/s, (_, text) =>
-                text.replace(/''/g, "'")
+            // Keep the quotes on strings that would otherwise read back as an expression
+            column.default = defaultValue.replace(/^'(.*)'$/s, (literal, text) =>
+                /^(null|current_\w+|localtime(stamp)?)$|\(/i.test(text)
+                    ? literal
+                    : text.replace(/''/g, "'")
             );
         }
 
