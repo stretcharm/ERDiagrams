@@ -475,14 +475,20 @@ function renameInFlowList(value, oldName, newName) {
 }
 
 /**
- * The block-style list of scalars under the `key:` line at `idx`.
+ * The block-style list of scalars under the `key:` line at `idx`, indented or with its dashes
+ * level with the key (`tables:\n- a`).
  * @returns {Array<{idx: number, m: Array}>|null} Its items, or null if one isn't a plain scalar
  */
 function blockNameItems(lines, idx) {
     const items = [];
-    const end = blockEnd(lines, idx, parseKey(lines[idx]).prefix.length);
-    for (let i = idx + 1; i < end; i++) {
+    const indent = parseKey(lines[idx]).prefix.length;
+    let itemIndent = null;
+    for (let i = idx + 1; i < lines.length; i++) {
         if (!isContent(lines[i])) continue;
+        const at = indentOf(lines[i]);
+        if (itemIndent === null) itemIndent = at;
+        const levelDash = itemIndent === indent && /^-(\s|$)/.test(lines[i].trim());
+        if (at < indent || (at === indent && !levelDash)) break;
         const m = lines[i].match(LIST_ITEM);
         if (!m) return null;
         items.push({ idx: i, m });

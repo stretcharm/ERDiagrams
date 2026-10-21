@@ -936,6 +936,16 @@ describe('moveTableToGroupYaml', () => {
         expect(load(out).groups.misc.tables).toEqual(['users']);
     });
 
+    test('reads lists with dashes level with `tables:`', () => {
+        const text = `groups:\n  g1:\n    name: G1\n    tables:\n    - users\n    - orders # o\n  g2:\n    name: G2\n    tables:\n    - tags\n${TABLES_ONLY}`;
+        const moved = moveTableToGroupYaml(text, 'users', 'g2');
+        expectSameEdit(text, moved, data => moveTableToGroupData(data, 'users', 'g2'));
+        expect(moved).toContain('    tables:\n    - orders # o\n  g2:\n');
+        expect(moved).toContain('    tables:\n    - tags\n    - users\n');
+        const ungrouped = moveTableToGroupYaml(text, 'orders', null);
+        expectSameEdit(text, ungrouped, data => moveTableToGroupData(data, 'orders', null));
+    });
+
     test('appends to a block list with its dash indentation and comments intact', () => {
         const out = moveTableToGroupYaml(SCHEMA, 'orders', 'misc');
         expectSameEdit(SCHEMA, out, data => moveTableToGroupData(data, 'orders', 'misc'));
