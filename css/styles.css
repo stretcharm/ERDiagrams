@@ -445,6 +445,7 @@ input:focus {
     display: none;
     width: 6px;
     cursor: col-resize;
+    touch-action: none;
     background: var(--border-color);
     flex-shrink: 0;
     z-index: 101;
@@ -810,6 +811,31 @@ input:focus {
     display: flex;
 }
 
+/* No hover on touch screens: keep the edit controls visible */
+@media (hover: none) {
+    .field-actions,
+    .table-actions {
+        display: flex;
+    }
+}
+
+/* Larger tap targets for finger input */
+@media (pointer: coarse) {
+    .table-control-btn {
+        min-width: 32px;
+        height: 32px;
+    }
+
+    .field-action-btn {
+        min-width: 28px;
+        height: 28px;
+    }
+
+    .editor-resize-handle {
+        width: 14px;
+    }
+}
+
 /* Rubber band drawn while dragging a new foreign key */
 .fk-drag-overlay {
     position: fixed;
@@ -916,6 +942,7 @@ input:focus {
     border-radius: 6px;
     cursor: crosshair;
     display: block;
+    touch-action: none;
 }
 
 .minimap-toggle-btn {

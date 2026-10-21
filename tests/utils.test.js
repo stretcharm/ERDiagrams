@@ -11,6 +11,7 @@ import {
     escapeHtml,
     patchTableViewYaml,
     zoomAnchoredPan,
+    pinchTransform,
     lintSchema,
     upsertView,
     replaceTopLevelYamlBlock,
@@ -735,6 +736,42 @@ describe('zoomAnchoredPan', () => {
             x: 10,
             y: 20,
         });
+    });
+});
+
+describe('pinchTransform', () => {
+    const pan = { x: 40, y: -20 };
+    const mid = { x: 300, y: 200 };
+
+    test('keeps the gesture midpoint fixed in world space when fingers spread', () => {
+        const world = { x: (mid.x - pan.x) / 1, y: (mid.y - pan.y) / 1 };
+        const next = pinchTransform(1, pan, mid, mid, 100, 200, 0.1, 3);
+        expect(next.zoom).toBeCloseTo(2);
+        expect(next.pan.x + world.x * next.zoom).toBeCloseTo(mid.x);
+        expect(next.pan.y + world.y * next.zoom).toBeCloseTo(mid.y);
+    });
+
+    test('zooms out when fingers move together', () => {
+        expect(pinchTransform(1, pan, mid, mid, 200, 100, 0.1, 3).zoom).toBeCloseTo(0.5);
+    });
+
+    test('clamps to the zoom limits', () => {
+        expect(pinchTransform(1, pan, mid, mid, 10, 1000, 0.1, 3).zoom).toBe(3);
+        expect(pinchTransform(1, pan, mid, mid, 1000, 10, 0.1, 3).zoom).toBe(0.1);
+    });
+
+    test('is a no-op when nothing moves', () => {
+        expect(pinchTransform(1.5, pan, mid, mid, 120, 120, 0.1, 3)).toEqual({
+            zoom: 1.5,
+            pan,
+        });
+    });
+
+    test('follows the midpoint when the fingers drag without spreading', () => {
+        const moved = { x: mid.x + 30, y: mid.y - 10 };
+        const next = pinchTransform(1, pan, mid, moved, 100, 100, 0.1, 3);
+        expect(next.zoom).toBe(1);
+        expect(next.pan).toEqual({ x: pan.x + 30, y: pan.y - 10 });
     });
 });
 

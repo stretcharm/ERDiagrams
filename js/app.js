@@ -10,6 +10,7 @@ import {
     patchTableViewYaml,
     clamp,
     zoomAnchoredPan,
+    pinchTransform,
     withAlpha,
     downloadFile,
     lintSchema,
@@ -21,11 +22,11 @@ import {
     getUrlParams,
     parseSourceUrl,
     fileNameFromUrl,
-} from './utils.js?v=20261020-178';
-import { stateManager } from './state.js?v=20261020-178';
-import { layoutEngine } from './layout-engine.js?v=20261020-178';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261020-168';
-import { exportManager } from './export.js?v=20261020-168';
+} from './utils.js?v=20261021-176';
+import { stateManager } from './state.js?v=20261021-176';
+import { layoutEngine } from './layout-engine.js?v=20261021-176';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261021-176';
+import { exportManager } from './export.js?v=20261021-176';
 import { sqlParser } from './sql-parser.js?v=20261021-1';
 import { mermaidConverter } from './mermaid.js?v=20261007-1';
 import { dbmlConverter } from './dbml.js?v=20261007-1';
@@ -89,6 +90,10 @@ class ERDiagramApp {
         this.dragOffset = { x: 0, y: 0 };
         this._dragRenderScheduled = false;
         this.isPanning = false;
+        this._panPointerId = null;
+        this._dragPointerId = null;
+        this._touchPointers = new Map();
+        this._pinch = null;
         this.spaceKeyDown = false;
         this.modalStack = [];
         this.panStart = { x: 0, y: 0 };
@@ -289,7 +294,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261020-178', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261021-176', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
@@ -556,9 +561,13 @@ class ERDiagramApp {
         });
 
         // Drag from a column's FK handle onto another column to add a foreign key
-        this.elements.canvas.addEventListener('mousedown', e => {
+        this.elements.canvas.addEventListener('pointerdown', e => {
             const handle = e.target.closest('.field-fk-handle');
             if (handle && e.button === 0) this.startForeignKeyDrag(e, handle);
+        });
+        // A mouse press on the handle must not focus it or start a text selection
+        this.elements.canvas.addEventListener('mousedown', e => {
+            if (e.target.closest('.field-fk-handle') && e.button === 0) e.preventDefault();
         });
 
         // Group focus button (delegated from canvas)
@@ -604,11 +613,21 @@ class ERDiagramApp {
         document.addEventListener('keydown', e => this.handleKeyboard(e));
         document.addEventListener('keyup', e => this.handleKeyboard(e));
 
-        // Pointer events for panning (mouse, touch, pen)
-        this.elements.viewport.addEventListener('pointerdown', e => this.startPan(e));
-        document.addEventListener('pointermove', e => this.handlePan(e));
-        document.addEventListener('pointerup', () => this.endPan());
-        document.addEventListener('pointercancel', () => this.endPan());
+        // Pointer events for panning (mouse, touch, pen) and two-finger pinch zoom
+        this.elements.viewport.addEventListener('pointerdown', e => {
+            this.trackPointerDown(e);
+            this.startPan(e);
+        });
+        document.addEventListener('pointermove', e => {
+            this.trackPointerMove(e);
+            this.handlePan(e);
+        });
+        const endPointer = e => {
+            this.endPan(e);
+            this.trackPointerEnd(e);
+        };
+        document.addEventListener('pointerup', endPointer);
+        document.addEventListener('pointercancel', endPointer);
         this.elements.viewport.addEventListener('wheel', e => this.handleWheel(e), {
             passive: false,
         });
@@ -1701,15 +1720,16 @@ class ERDiagramApp {
         const handle = this.elements.editorResizeHandle;
         if (!handle) return;
 
-        handle.addEventListener('mousedown', e => {
+        handle.addEventListener('pointerdown', e => {
             e.preventDefault();
             this._isResizing = true;
+            handle.setPointerCapture?.(e.pointerId);
             handle.classList.add('dragging');
             document.body.style.cursor = 'col-resize';
             document.body.style.userSelect = 'none';
         });
 
-        document.addEventListener('mousemove', e => {
+        document.addEventListener('pointermove', e => {
             if (!this._isResizing) return;
             const panel = this.elements.editorPanel;
             const containerRect = panel.parentElement.getBoundingClientRect();
@@ -1718,7 +1738,7 @@ class ERDiagramApp {
             panel.style.width = clamped + 'px';
         });
 
-        document.addEventListener('mouseup', () => {
+        const endResize = () => {
             if (this._isResizing) {
                 this._isResizing = false;
                 const handle = this.elements.editorResizeHandle;
@@ -1728,7 +1748,9 @@ class ERDiagramApp {
                 // Refresh visible set and relationships after resize
                 afterLayout(() => this.refreshViewport());
             }
-        });
+        };
+        document.addEventListener('pointerup', endResize);
+        document.addEventListener('pointercancel', endResize);
     }
 
     // ──────────────────────────────────────────────
@@ -1855,17 +1877,27 @@ class ERDiagramApp {
     makeDraggable() {
         const tables = this.elements.canvas.querySelectorAll('.table');
 
+        const isTableControl = e =>
+            e.target.closest('.table-view-toggle') ||
+            e.target.closest('.table-control-btn') ||
+            e.target.closest('.field-action-btn');
+
         tables.forEach(table => {
+            // A mouse press on the table must not focus it or start a text selection
             table.onmousedown = e => {
-                if (
-                    e.target.closest('.table-view-toggle') ||
-                    e.target.closest('.table-control-btn') ||
-                    e.target.closest('.field-action-btn')
-                )
-                    return;
+                if (isTableControl(e)) return;
+                e.preventDefault();
+            };
+
+            table.onpointerdown = e => {
+                if (isTableControl(e)) return;
+                // A second finger while a table is being dragged is a pinch, not another drag
+                if (this.isDragging && e.pointerType !== 'mouse') return;
 
                 this.isDragging = true;
                 this.dragElement = table;
+                this._dragPointerId = e.pointerId;
+                table.setPointerCapture?.(e.pointerId);
 
                 const canvasRect = this.elements.canvas.getBoundingClientRect();
                 const zoom = stateManager.get('zoom');
@@ -1882,7 +1914,6 @@ class ERDiagramApp {
                 };
 
                 table.classList.add('dragging');
-                e.preventDefault();
             };
         });
 
@@ -1892,8 +1923,10 @@ class ERDiagramApp {
 
         this._dragListenersBound = true;
 
-        document.addEventListener('mousemove', e => {
-            if (!this.isDragging || !this.dragElement) return;
+        document.addEventListener('pointermove', e => {
+            if (!this.isDragging || !this.dragElement || e.pointerId !== this._dragPointerId) {
+                return;
+            }
 
             const canvasRect = this.elements.canvas.getBoundingClientRect();
             const zoom = stateManager.get('zoom');
@@ -1911,7 +1944,7 @@ class ERDiagramApp {
             // Reroute only the dragged table's own connections, coalesced to
             // one redraw per animation frame, so dragging stays smooth on
             // large diagrams instead of fully re-routing every connection on
-            // every raw mousemove event.
+            // every raw pointermove event.
             if (!this._dragRenderScheduled) {
                 this._dragRenderScheduled = true;
                 requestAnimationFrame(() => {
@@ -1924,26 +1957,36 @@ class ERDiagramApp {
             }
         });
 
-        document.addEventListener('mouseup', () => {
-            if (this.isDragging && this.dragElement) {
-                this.dragElement.classList.remove('dragging');
-                this.isDragging = false;
-                this.dragElement = null;
+        const endDragFor = e => {
+            if (e.pointerId === this._dragPointerId) this.endTableDrag();
+        };
+        document.addEventListener('pointerup', endDragFor);
+        document.addEventListener('pointercancel', endDragFor);
+    }
 
-                // Save positions
-                this.saveTablePositions();
+    /**
+     * Finish dragging the current table and persist its position.
+     */
+    endTableDrag() {
+        if (this.isDragging && this.dragElement) {
+            this.dragElement.classList.remove('dragging');
+            this.isDragging = false;
+            this.dragElement = null;
+            this._dragPointerId = null;
 
-                // Full re-render so any connection whose route might now clip
-                // the moved table (only possible during the partial redraws
-                // above) is corrected once dragging actually stops.
-                afterLayout(() => {
-                    if (this.yamlData?.groups) {
-                        diagramRenderer.refitGroups(this.yamlData.groups);
-                    }
-                    this.redrawRelationships();
-                });
-            }
-        });
+            // Save positions
+            this.saveTablePositions();
+
+            // Full re-render so any connection whose route might now clip
+            // the moved table (only possible during the partial redraws
+            // above) is corrected once dragging actually stops.
+            afterLayout(() => {
+                if (this.yamlData?.groups) {
+                    diagramRenderer.refitGroups(this.yamlData.groups);
+                }
+                this.redrawRelationships();
+            });
+        }
     }
 
     /**
@@ -2091,16 +2134,19 @@ class ERDiagramApp {
         this._minimapCanvas = canvas;
         this._minimapCtx = canvas.getContext('2d');
 
-        canvas.addEventListener('mousedown', e => {
+        canvas.addEventListener('pointerdown', e => {
             this._minimapDragging = true;
+            canvas.setPointerCapture?.(e.pointerId);
             this._panToMinimapPoint(e);
         });
-        document.addEventListener('mousemove', e => {
+        document.addEventListener('pointermove', e => {
             if (this._minimapDragging) this._panToMinimapPoint(e);
         });
-        document.addEventListener('mouseup', () => {
+        const endMinimapDrag = () => {
             this._minimapDragging = false;
-        });
+        };
+        document.addEventListener('pointerup', endMinimapDrag);
+        document.addEventListener('pointercancel', endMinimapDrag);
 
         const toggleBtn = document.getElementById('minimapToggleBtn');
         if (toggleBtn) {
@@ -2818,12 +2864,12 @@ class ERDiagramApp {
     /**
      * Drag a rubber-band line from a column's FK handle; dropping it on another
      * column makes the source column a foreign key to it.
-     * @param {MouseEvent} e - mousedown on the handle
+     * @param {PointerEvent} e - pointerdown on the handle
      * @param {HTMLElement} handle - The FK handle button
      */
     startForeignKeyDrag(e, handle) {
-        e.preventDefault();
         e.stopPropagation();
+        handle.setPointerCapture?.(e.pointerId);
         const source = handle.closest('.field');
         const rect = handle.getBoundingClientRect();
         const x = rect.left + rect.width / 2;
@@ -2834,12 +2880,17 @@ class ERDiagramApp {
         document.body.appendChild(overlay);
 
         const move = ev => {
+            if (ev.pointerId !== e.pointerId) return;
             line.setAttribute('x2', ev.clientX);
             line.setAttribute('y2', ev.clientY);
         };
-        const up = ev => {
-            document.removeEventListener('mousemove', move);
+        const finish = (ev, drop) => {
+            if (ev.pointerId !== e.pointerId) return;
+            document.removeEventListener('pointermove', move);
+            document.removeEventListener('pointerup', up);
+            document.removeEventListener('pointercancel', cancel);
             overlay.remove();
+            if (!drop) return;
             const target = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.field');
             if (!target || target === source) return;
             this.addForeignKey(
@@ -2847,8 +2898,11 @@ class ERDiagramApp {
                 { table: target.dataset.table, column: target.dataset.field }
             );
         };
-        document.addEventListener('mousemove', move);
-        document.addEventListener('mouseup', up, { once: true });
+        const up = ev => finish(ev, true);
+        const cancel = ev => finish(ev, false);
+        document.addEventListener('pointermove', move);
+        document.addEventListener('pointerup', up);
+        document.addEventListener('pointercancel', cancel);
     }
 
     /**
@@ -3166,6 +3220,8 @@ class ERDiagramApp {
      * Start panning
      */
     startPan(e) {
+        if (this._pinch) return;
+
         const isMiddleClick = e.button === 1;
         const isPanModifier = this.spaceKeyDown;
         const isBackgroundTarget =
@@ -3182,9 +3238,20 @@ class ERDiagramApp {
             e.preventDefault();
         }
 
+        this.beginPan(e.pointerId, e.clientX, e.clientY);
+    }
+
+    /**
+     * Start a pan driven by one pointer.
+     * @param {number} pointerId - Pointer that drives the pan
+     * @param {number} x - Pointer clientX
+     * @param {number} y - Pointer clientY
+     */
+    beginPan(pointerId, x, y) {
         this.isPanning = true;
-        this.elements.viewport.setPointerCapture?.(e.pointerId);
-        this.panStart = { x: e.clientX, y: e.clientY };
+        this._panPointerId = pointerId;
+        this.elements.viewport.setPointerCapture?.(pointerId);
+        this.panStart = { x, y };
         this.panOrigin = { ...this.currentTransform };
         this.elements.viewport.classList.add('panning');
     }
@@ -3193,7 +3260,7 @@ class ERDiagramApp {
      * Handle panning
      */
     handlePan(e) {
-        if (!this.isPanning || this.isDragging) return;
+        if (!this.isPanning || this.isDragging || e.pointerId !== this._panPointerId) return;
 
         const zoom = stateManager.get('zoom');
         this.currentTransform = {
@@ -3214,13 +3281,109 @@ class ERDiagramApp {
 
     /**
      * End panning
+     * @param {PointerEvent} [e] - Releasing pointer; ignored unless it is the one driving the pan
      */
-    endPan() {
+    endPan(e) {
+        if (e && e.pointerId !== this._panPointerId) return;
         if (this.isPanning) {
             this.isPanning = false;
+            this._panPointerId = null;
             this.elements.viewport.classList.remove('panning');
             stateManager.setState({ pan: { ...this.currentTransform } });
         }
+    }
+
+    /**
+     * Track a non-mouse pointer pressed on the viewport; a second one starts a pinch.
+     * (Mouse is excluded: it can never be a second finger and must not leave stale entries.)
+     * @param {PointerEvent} e - pointerdown on the viewport
+     */
+    trackPointerDown(e) {
+        if (e.pointerType === 'mouse') return;
+        this._touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this._touchPointers.size === 2) this.startPinch();
+    }
+
+    /**
+     * Update a tracked pointer's position and apply the pinch if one is active.
+     * @param {PointerEvent} e - pointermove
+     */
+    trackPointerMove(e) {
+        const pointer = this._touchPointers.get(e.pointerId);
+        if (!pointer) return;
+        pointer.x = e.clientX;
+        pointer.y = e.clientY;
+        if (this._pinch) this.updatePinch();
+    }
+
+    /**
+     * Forget a lifted pointer. If it ended a pinch, re-pinch with two remaining
+     * fingers or resume panning with the last one from where it is now.
+     * @param {PointerEvent} e - pointerup / pointercancel
+     */
+    trackPointerEnd(e) {
+        if (!this._touchPointers.delete(e.pointerId)) return;
+        if (!this._pinch?.ids.includes(e.pointerId)) return;
+
+        this._pinch = null;
+        if (this._touchPointers.size >= 2) {
+            this.startPinch();
+        } else if (this._touchPointers.size === 1) {
+            const [id, pos] = [...this._touchPointers.entries()][0];
+            this.beginPan(id, pos.x, pos.y);
+        }
+    }
+
+    /**
+     * Midpoint (relative to the viewport) and distance of the two pinching fingers.
+     * @param {number[]} ids - Pointer ids of the pinching fingers
+     * @returns {{mid: {x: number, y: number}, distance: number}} Gesture metrics
+     */
+    getPinchMetrics(ids) {
+        const rect = this.elements.viewport.getBoundingClientRect();
+        const a = this._touchPointers.get(ids[0]);
+        const b = this._touchPointers.get(ids[1]);
+        return {
+            mid: { x: (a.x + b.x) / 2 - rect.left, y: (a.y + b.y) / 2 - rect.top },
+            distance: Math.hypot(a.x - b.x, a.y - b.y),
+        };
+    }
+
+    /**
+     * Begin a two-finger pinch, cancelling any one-finger pan or table drag.
+     */
+    startPinch() {
+        this.endPan();
+        if (this.isDragging) this.endTableDrag();
+
+        const ids = [...this._touchPointers.keys()].slice(0, 2);
+        const { mid, distance } = this.getPinchMetrics(ids);
+        this._pinch = {
+            ids,
+            startZoom: stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM,
+            startPan: { ...(this.currentTransform || stateManager.get('pan') || { x: 0, y: 0 }) },
+            startMid: mid,
+            startDistance: Math.max(distance, 1),
+        };
+    }
+
+    /**
+     * Apply the current pinch: zoom around the gesture midpoint, following it as it moves.
+     */
+    updatePinch() {
+        const pinch = this._pinch;
+        const { mid, distance } = this.getPinchMetrics(pinch.ids);
+        const next = pinchTransform(
+            pinch.startZoom,
+            pinch.startPan,
+            pinch.startMid,
+            mid,
+            pinch.startDistance,
+            distance,
+            CONFIG.CANVAS.MIN_ZOOM,
+            CONFIG.CANVAS.MAX_ZOOM
+        );
+        this.setViewTransform(next.zoom, next.pan);
     }
 
     /**

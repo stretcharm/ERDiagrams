@@ -1,6 +1,6 @@
 // State Management for ER Diagram Viewer
 
-import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261020-178';
+import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261021-176';
 import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20261006-4';
 
 /**
