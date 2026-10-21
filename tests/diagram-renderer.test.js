@@ -985,6 +985,37 @@ describe('DiagramRenderer', () => {
             ]);
             expect(email.querySelector('.field-fk-handle')).not.toBeNull();
         });
+
+        test('the table move-to-group control emits er:table-edit (#169)', () => {
+            const users = renderer.renderTable('users', tableData, { x: 0, y: 0 });
+            const events = [];
+            renderer.canvas.addEventListener('er:table-edit', e => events.push(e.detail));
+            users.querySelector('.table-group-btn').click();
+            expect(events).toEqual([{ action: 'group', tableName: 'users' }]);
+        });
+    });
+
+    describe('group edit controls (#169)', () => {
+        const bounds = { x: 0, y: 0, width: 300, height: 200 };
+
+        test('the group header has rename, colour and delete controls', () => {
+            const group = renderer.createGroupElement(
+                { name: 'Sales', color: '#FF6B6B', tables: ['a'] },
+                bounds
+            );
+            const actions = group.querySelector('.group-title .group-actions');
+            expect(actions.querySelector('.group-rename-btn').title).toBe('Rename group');
+            expect(actions.querySelector('.group-delete-btn')).not.toBeNull();
+            const color = actions.querySelector('input.group-color-input');
+            expect(color.type).toBe('color');
+            expect(color.value).toBe('#ff6b6b');
+        });
+
+        test('toHexColor expands short and rgb() colours, falling back for unknown ones', () => {
+            expect(renderer.toHexColor('#abc')).toBe('#aabbcc');
+            expect(renderer.toHexColor('rgb(1, 2, 255)')).toBe('#0102ff');
+            expect(renderer.toHexColor('not a colour')).toBe('#4a9eff');
+        });
     });
 
     describe('NOT NULL and default display (#172)', () => {

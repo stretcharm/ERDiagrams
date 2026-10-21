@@ -1,5 +1,6 @@
 // Surgical edits to a schema's YAML text — add, rename and delete tables and columns, set table
-// descriptions and foreign keys — so comments and formatting elsewhere survive. Each function
+// descriptions and foreign keys, add, rename, recolour and delete groups and move tables between
+// them — so comments and formatting elsewhere survive. Each function
 // returns null when the text has a shape it can't safely patch (flow style, missing table or
 // column); callers should then fall back to a full re-dump.
 
@@ -588,8 +589,8 @@ function editNameList(lines, entry, key, oldName, newName) {
     const { value } = parseKey(lines[idx]);
 
     if (value.startsWith('[')) {
-        if (!value.endsWith(']') || /[[\]{}]/.test(value.slice(1, -1))) return null;
-        const items = [...value.slice(1, -1).matchAll(FLOW_ITEM)].map(m => m[1].trim());
+        const items = flowListItems(value);
+        if (!items) return null;
         const next = items.flatMap(raw => {
             if (unquote(raw) !== oldName) return [raw];
             return newName === null ? [] : [yamlScalar(newName)];
@@ -599,16 +600,8 @@ function editNameList(lines, entry, key, oldName, newName) {
     }
     if (value !== '') return null;
 
-    const items = [];
-    for (let i = idx + 1; i < entry.end; i++) {
-        if (!isContent(lines[i])) continue;
-        const indent = indentOf(lines[i]);
-        const isDash = /^-(\s|$)/.test(lines[i].trim());
-        if (indent < entry.propIndent || (indent === entry.propIndent && !isDash)) break;
-        const m = lines[i].match(LIST_ITEM);
-        if (!m) return null;
-        items.push({ idx: i, m });
-    }
+    const items = blockNameItems(lines, idx);
+    if (!items) return null;
     const hits = items.filter(item => unquote(item.m[2]) === oldName);
     if (newName !== null) {
         hits.forEach(({ idx: i, m }) => {
@@ -873,4 +866,273 @@ export function deleteTableData(data, tableName) {
         }
     });
     if (removed && Object.keys(data.views).length === 0) delete data.views;
+}
+
+// Start of the comment lines directly above line `idx`, at its indent
+function commentsAbove(lines, idx) {
+    let start = idx;
+    while (
+        start > 0 &&
+        /^\s*#/.test(lines[start - 1]) &&
+        indentOf(lines[start - 1]) === indentOf(lines[idx])
+    ) {
+        start--;
+    }
+    return start;
+}
+
+// After lines were removed at `start`, don't leave a blank line first, after another, or
+// straight after a key less indented than `indent`
+function dropExtraBlank(lines, start, indent) {
+    const prev = lines[start - 1];
+    if (
+        lines[start]?.trim() === '' &&
+        (prev === undefined || prev.trim() === '' || indentOf(prev) < indent)
+    ) {
+        lines.splice(start, 1);
+    }
+}
+
+// A block-style group under the top-level `groups:` key
+function findGroup(lines, groupKey) {
+    const block = listEntries(lines, 'groups');
+    if (!block || block.flow) return null;
+    const entry = block.entries.find(e => e.name === groupKey);
+    return entry && entry.value === '' && entry.propIndent >= 0 ? entry : null;
+}
+
+/**
+ * Append a group to the end of `groups:`, indented like the last group, with its tables as a
+ * block list if that group's are, else as `[a, b]`. Without a `groups:` key one is written
+ * before `tables:` (and before any comment above `tables:` that doesn't start the file).
+ * @param {string} text - YAML source
+ * @param {string} groupKey - New group key
+ * @param {{name: string, color?: string, tables: string[]}} group - Its name, colour and tables
+ * @returns {string|null} Patched YAML, or null if it can't be patched
+ */
+export function addGroupYaml(text, groupKey, group) {
+    const { eol, lines } = split(text);
+    const block = listEntries(lines, 'groups');
+    if (block?.flow || block?.entries.some(e => e.name === groupKey)) return null;
+    const lastGroup = block?.entries.filter(e => e.value === '' && e.propIndent >= 0).pop();
+    const model = lastGroup || listTables(lines)[0];
+    if (!model || model.propIndent < 0) return null;
+
+    const p = pad(model.propIndent);
+    const out = [
+        `${pad(model.indent)}${yamlScalar(groupKey)}:`,
+        `${p}name: ${yamlScalar(group.name)}`,
+    ];
+    if (group.color) out.push(`${p}color: ${yamlScalar(group.color)}`);
+    const listIdx = lastGroup
+        ? mappingKeys(lines, model.start + 1, model.end, model.propIndent).tables
+        : undefined;
+    const modelItems =
+        listIdx !== undefined && parseKey(lines[listIdx]).value === ''
+            ? blockNameItems(lines, listIdx)
+            : null;
+    const scalars = group.tables.map(yamlScalar);
+    if (modelItems?.length > 0 && scalars.length > 0) {
+        out.push(`${p}tables:`, ...scalars.map(s => `${modelItems[0].m[1]}${s}`));
+    } else {
+        out.push(`${p}tables: [${scalars.join(', ')}]`);
+    }
+
+    if (block) {
+        // Separate it by a blank line if the last group is
+        const above = lastGroup ? commentsAbove(lines, lastGroup.start) : 0;
+        if (above > block.idx + 1 && lines[above - 1].trim() === '') out.unshift('');
+        lines.splice(block.end, 0, ...out);
+    } else {
+        const tablesIdx = listEntries(lines, 'tables').idx;
+        const above = commentsAbove(lines, tablesIdx);
+        lines.splice(above > 0 ? above : tablesIdx, 0, 'groups:', ...out, '');
+    }
+    return lines.join(eol);
+}
+
+// Set a group's `key`, keeping its comment; a new key goes after `afterKey`, else first
+function setGroupKey(text, groupKey, key, value, afterKey) {
+    const { eol, lines } = split(text);
+    const entry = findGroup(lines, groupKey);
+    if (!entry) return null;
+    const keys = mappingKeys(lines, entry.start + 1, entry.end, entry.propIndent);
+    const scalar = yamlScalar(value);
+    const idx = keys[key];
+    if (idx !== undefined) {
+        // Replaces a multi-line value too
+        const p = parseKey(lines[idx]);
+        const end = blockEnd(lines, idx, entry.propIndent);
+        lines.splice(idx, end - idx, `${p.prefix}${p.rawKey}: ${scalar}${p.comment}`);
+    } else {
+        const after = keys[afterKey];
+        const at = after === undefined ? entry.start + 1 : blockEnd(lines, after, entry.propIndent);
+        lines.splice(at, 0, `${pad(entry.propIndent)}${key}: ${scalar}`);
+    }
+    return lines.join(eol);
+}
+
+/**
+ * Set a group's display `name` (its key is unchanged).
+ * @param {string} text - YAML source
+ * @param {string} groupKey - Group key under `groups:`
+ * @param {string} name - New display name
+ * @returns {string|null} Patched YAML, or null if it can't be patched
+ */
+export function setGroupNameYaml(text, groupKey, name) {
+    return setGroupKey(text, groupKey, 'name', name, null);
+}
+
+/**
+ * Set a group's `color`; a new one is written after its `name`.
+ * @param {string} text - YAML source
+ * @param {string} groupKey - Group key under `groups:`
+ * @param {string} color - CSS colour, e.g. '#4a9eff'
+ * @returns {string|null} Patched YAML, or null if it can't be patched
+ */
+export function setGroupColorYaml(text, groupKey, color) {
+    return setGroupKey(text, groupKey, 'color', color, 'name');
+}
+
+/**
+ * Remove a group and the comment lines directly above it; its tables stay, ungrouped.
+ * Removing the last group removes the `groups:` key too.
+ * @param {string} text - YAML source
+ * @param {string} groupKey - Group key to remove
+ * @returns {string|null} Patched YAML, or null if it can't be patched
+ */
+export function deleteGroupYaml(text, groupKey) {
+    const { eol, lines } = split(text);
+    const block = listEntries(lines, 'groups');
+    const entry = block && !block.flow && block.entries.find(e => e.name === groupKey);
+    if (!entry) return null;
+    const [start, end, indent] =
+        block.entries.length === 1
+            ? [block.idx, block.end, 0]
+            : [commentsAbove(lines, entry.start), entry.end, entry.indent];
+    lines.splice(start, end - start);
+    dropExtraBlank(lines, start, indent);
+    return lines.join(eol);
+}
+
+/**
+ * Take a table out of every group's `tables` and, unless groupKey is null, append it to that
+ * group's. A list left empty is written `[]`.
+ * @param {string} text - YAML source
+ * @param {string} tableName - Table key
+ * @param {string|null} groupKey - Group to move it into; null just ungroups it
+ * @returns {string|null} Patched YAML, or null if it can't be patched
+ */
+export function moveTableToGroupYaml(text, tableName, groupKey) {
+    const { eol, lines } = split(text);
+    const block = listEntries(lines, 'groups');
+    if (!block) return groupKey === null ? text : null;
+    if (block.flow) return null;
+    const mentions = entry => lines.slice(entry.start, entry.end).some(l => l.includes(tableName));
+    // Bottom-up, so removing lines leaves the entries above where they were
+    for (const entry of [...block.entries].reverse()) {
+        if (entry.value !== '' || entry.propIndent < 0) {
+            if (mentions(entry)) return null;
+            continue;
+        }
+        if (!editNameList(lines, entry, 'tables', tableName, null)) return null;
+    }
+    if (groupKey === null) return lines.join(eol);
+
+    const entry = findGroup(lines, groupKey);
+    const idx = entry
+        ? mappingKeys(lines, entry.start + 1, entry.end, entry.propIndent).tables
+        : undefined;
+    if (idx === undefined) return null;
+    const { value } = parseKey(lines[idx]);
+    let items = null;
+    if (value === '') items = blockNameItems(lines, idx);
+    else if (value.startsWith('[')) items = flowListItems(value);
+    if (!items) return null;
+    const scalar = yamlScalar(tableName);
+    if (value === '' && items.length > 0) {
+        lines.splice(items[items.length - 1].idx + 1, 0, `${items[0].m[1]}${scalar}`);
+    } else {
+        setValue(lines, idx, `[${[...items, scalar].join(', ')}]`);
+    }
+    return lines.join(eol);
+}
+
+/**
+ * The parsed-data side of addGroupYaml: add a group, creating `groups` just before `tables`
+ * if there is none. Edits `data` in place.
+ * @param {Object} data - Parsed schema
+ * @param {string} groupKey - New group key
+ * @param {{name: string, color?: string, tables: string[]}} group - The group
+ */
+export function addGroupData(data, groupKey, group) {
+    const entry = { name: group.name };
+    if (group.color) entry.color = group.color;
+    entry.tables = [...group.tables];
+    if ('groups' in data) {
+        data.groups = { ...data.groups, [groupKey]: entry };
+        return;
+    }
+    const keys = Object.entries(data);
+    keys.splice(
+        keys.findIndex(([key]) => key === 'tables'),
+        0,
+        ['groups', { [groupKey]: entry }]
+    );
+    Object.keys(data).forEach(key => delete data[key]);
+    Object.assign(data, Object.fromEntries(keys));
+}
+
+/**
+ * The parsed-data side of setGroupNameYaml. Edits `data` in place.
+ * @param {Object} data - Parsed schema
+ * @param {string} groupKey - Group key
+ * @param {string} name - New display name
+ */
+export function setGroupNameData(data, groupKey, name) {
+    const group = data.groups[groupKey];
+    if ('name' in group) group.name = name;
+    else data.groups[groupKey] = { name, ...group };
+}
+
+/**
+ * The parsed-data side of setGroupColorYaml: a new colour goes after the name. Edits `data`
+ * in place.
+ * @param {Object} data - Parsed schema
+ * @param {string} groupKey - Group key
+ * @param {string} color - CSS colour
+ */
+export function setGroupColorData(data, groupKey, color) {
+    const group = data.groups[groupKey];
+    if ('color' in group) {
+        group.color = color;
+        return;
+    }
+    const entries = Object.entries(group);
+    entries.splice(entries.findIndex(([key]) => key === 'name') + 1, 0, ['color', color]);
+    data.groups[groupKey] = Object.fromEntries(entries);
+}
+
+/**
+ * The parsed-data side of deleteGroupYaml: remove a group, and `groups` once empty. Edits
+ * `data` in place.
+ * @param {Object} data - Parsed schema
+ * @param {string} groupKey - Group key to remove
+ */
+export function deleteGroupData(data, groupKey) {
+    delete data.groups[groupKey];
+    if (Object.keys(data.groups).length === 0) delete data.groups;
+}
+
+/**
+ * The parsed-data side of moveTableToGroupYaml. Edits `data` in place.
+ * @param {Object} data - Parsed schema
+ * @param {string} tableName - Table key
+ * @param {string|null} groupKey - Group to move it into; null just ungroups it
+ */
+export function moveTableToGroupData(data, tableName, groupKey) {
+    Object.values(data.groups || {}).forEach(group => {
+        if (Array.isArray(group?.tables)) group.tables = group.tables.filter(t => t !== tableName);
+    });
+    if (groupKey !== null) data.groups[groupKey].tables.push(tableName);
 }

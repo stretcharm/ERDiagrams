@@ -26,8 +26,8 @@ import {
 } from './utils.js?v=20261021-173';
 import { stateManager } from './state.js?v=20261021-173';
 import { layoutEngine } from './layout-engine.js?v=20261021-173';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261021-173';
-import { exportManager } from './export.js?v=20261021-173';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261021-169';
+import { exportManager } from './export.js?v=20261021-169';
 import { sqlParser } from './sql-parser.js?v=20261021-173';
 import { mermaidConverter } from './mermaid.js?v=20261021-173';
 import { dbmlConverter } from './dbml.js?v=20261021-173';
@@ -45,20 +45,42 @@ import {
 } from './schema-diff.js?v=20261021-173';
 import {
     addColumnYaml,
+    addGroupData,
+    addGroupYaml,
     addTableYaml,
     deleteColumnYaml,
+    deleteGroupData,
+    deleteGroupYaml,
     deleteTableData,
     deleteTableYaml,
+    moveTableToGroupData,
+    moveTableToGroupYaml,
     renameColumnData,
     renameColumnYaml,
     renameTableData,
     renameTableYaml,
     setForeignKeyYaml,
+    setGroupColorData,
+    setGroupColorYaml,
+    setGroupNameData,
+    setGroupNameYaml,
     setTableDescriptionYaml,
-} from './yaml-edit.js?v=20261021-173';
+} from './yaml-edit.js?v=20261021-169';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
+
+// Colours given to new groups, in order, skipping any an existing group already uses
+const NEW_GROUP_COLORS = [
+    '#4a9eff',
+    '#ff6b6b',
+    '#4caf50',
+    '#ffb74d',
+    '#ab47bc',
+    '#26c6da',
+    '#ec407a',
+    '#8d6e63',
+];
 
 // File types the open-file picker offers (each is routed by detectSchemaFormat)
 const OPEN_FILE_EXTENSIONS = ['.yml', '.yaml', '.sql', '.dbml', '.mmd', '.mermaid'];
@@ -239,6 +261,7 @@ class ERDiagramApp {
             searchResultCount: document.getElementById('searchResultCount'),
             searchNeighboursBtn: document.getElementById('searchNeighboursBtn'),
             searchFocusBtn: document.getElementById('searchFocusBtn'),
+            searchGroupBtn: document.getElementById('searchGroupBtn'),
             viewSelect: document.getElementById('viewSelect'),
             saveViewBtn: document.getElementById('saveViewBtn'),
             deleteViewBtn: document.getElementById('deleteViewBtn'),
@@ -612,6 +635,21 @@ class ERDiagramApp {
             if (groupEl) this.fitToGroup(groupEl.getAttribute('data-group-key'));
         });
 
+        // Rename / delete buttons and colour picker inside group title bars
+        this.elements.canvas.addEventListener('click', e => {
+            const btn = e.target.closest('.group-rename-btn, .group-delete-btn');
+            const groupKey = btn?.closest('[data-group-key]')?.getAttribute('data-group-key');
+            if (!groupKey) return;
+            e.stopPropagation();
+            const action = btn.classList.contains('group-rename-btn') ? 'rename' : 'delete';
+            this.applyGroupEdit(action, groupKey);
+        });
+        this.elements.canvas.addEventListener('change', e => {
+            if (!e.target.matches('.group-color-input')) return;
+            const groupKey = e.target.closest('[data-group-key]')?.getAttribute('data-group-key');
+            if (groupKey) this.applyGroupEdit('color', groupKey, e.target.value);
+        });
+
         // Keyboard shortcuts and pan modifier key state
         document.addEventListener('keydown', e => this.handleKeyboard(e));
         document.addEventListener('keyup', e => this.handleKeyboard(e));
@@ -789,6 +827,10 @@ class ERDiagramApp {
                 if (tableName) this.enterTableFocusMode(tableName);
             });
         }
+
+        this.elements.searchGroupBtn.addEventListener('click', () =>
+            this.assignTablesToGroup([...this._searchMatches])
+        );
 
         // Saved views
         this.elements.viewSelect.addEventListener('change', e => {
@@ -2875,7 +2917,182 @@ class ERDiagramApp {
                     ? `Updated the description of ${tableName}`
                     : `Removed the description of ${tableName}`
             );
+        } else if (action === 'group') {
+            this.assignTablesToGroup([tableName]);
         }
+    }
+
+    /**
+     * Rename, recolour or delete a group from its title bar. Renaming changes the display
+     * `name` only: the key, which collapsed state and focus mode use, is kept.
+     * @param {'rename'|'color'|'delete'} action - Edit to make
+     * @param {string} groupKey - Group key under `groups:`
+     * @param {string} [value] - New colour, for 'color'
+     */
+    applyGroupEdit(action, groupKey, value) {
+        const group = this.yamlData?.groups?.[groupKey];
+        if (!group) return;
+        const label = group.name || groupKey;
+
+        if (action === 'rename') {
+            const name = window.prompt(`Rename group "${label}" to:`, label)?.trim();
+            if (!name || name === group.name) return;
+            this.commitSchemaEdit(
+                data => setGroupNameData(data, groupKey, name),
+                text => setGroupNameYaml(text, groupKey, name),
+                `Renamed group "${label}" to "${name}"`
+            );
+        } else if (action === 'color') {
+            if (value.toLowerCase() === (group.color || '').toLowerCase()) return;
+            this.commitSchemaEdit(
+                data => setGroupColorData(data, groupKey, value),
+                text => setGroupColorYaml(text, groupKey, value),
+                `Changed the colour of "${label}"`
+            );
+        } else if (action === 'delete') {
+            if (
+                !window.confirm(
+                    `Delete group "${label}" from the YAML? Its tables stay on the diagram, ungrouped.`
+                )
+            ) {
+                return;
+            }
+            const deleted = this.commitSchemaEdit(
+                data => deleteGroupData(data, groupKey),
+                text => deleteGroupYaml(text, groupKey),
+                `Deleted group "${label}"`
+            );
+            // A later group with the same key shouldn't start collapsed
+            const collapsed = { ...(stateManager.get('collapsedGroups') || {}) };
+            if (deleted && groupKey in collapsed) {
+                delete collapsed[groupKey];
+                stateManager.setState({ collapsedGroups: collapsed }, undefined, false);
+            }
+        }
+    }
+
+    /**
+     * Move tables to the group named in a prompt: an existing group (matched by name, ignoring
+     * case, or by key), a new group (created with the next unused colour), or — left blank —
+     * none. One edit and one undo step however many tables move.
+     * @param {string[]} tables - Table keys: one table's, or the search matches
+     */
+    assignTablesToGroup(tables) {
+        if (!this.yamlData || tables.length === 0) return;
+        if (this._focusedGroup || this._focusedTable || this._focusedView) {
+            showToast('Leave focus mode to change groups', 'info');
+            return;
+        }
+        const groups = this.yamlData.groups || {};
+        const groupsOf = table =>
+            Object.keys(groups).filter(k => groups[k].tables?.includes(table));
+        const what = tables.length === 1 ? tables[0] : `${tables.length} tables`;
+        const current = tables.length === 1 ? groupsOf(tables[0])[0] : undefined;
+        const names = Object.entries(groups).map(([key, group]) => group.name || key);
+        const input = window.prompt(
+            `Move ${what} to which group?` +
+                (names.length > 0 ? `\nGroups: ${names.join(', ')}` : '') +
+                '\nA new name creates a group; leave blank to ungroup.',
+            current ? groups[current].name || current : ''
+        );
+        if (input === null) return;
+        const name = input.trim();
+        const target = name
+            ? Object.keys(groups).find(
+                  key =>
+                      key === name || (groups[key].name || key).toLowerCase() === name.toLowerCase()
+              )
+            : null;
+        const moving = tables.filter(table => {
+            const inGroups = groupsOf(table);
+            if (!name) return inGroups.length > 0;
+            return !target || inGroups.length !== 1 || inGroups[0] !== target;
+        });
+        if (moving.length === 0) {
+            showToast(name ? `Already in "${name}"` : `${what} is not in a group`, 'info');
+            return;
+        }
+
+        // An empty group isn't drawn, so say so rather than have it vanish silently
+        const emptied = Object.keys(groups)
+            .filter(k => k !== target && groups[k].tables?.length > 0)
+            .filter(k => groups[k].tables.every(t => moving.includes(t)))
+            .map(k => `"${groups[k].name || k}"`);
+        const note = emptied.length > 0 ? ` (${emptied.join(', ')} now empty)` : '';
+        const moveAll = (text, groupKey) =>
+            moving.reduce((t, table) => t && moveTableToGroupYaml(t, table, groupKey), text);
+        // One table moved on its own is placed beside its new group, or out of its old box
+        const position = tables.length === 1 ? this._groupMovePosition(tables[0], target) : null;
+        const editPositions = position
+            ? positions => {
+                  positions[tables[0]] = position;
+              }
+            : null;
+
+        if (name && !target) {
+            const base =
+                name
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, '_')
+                    .replace(/^_+|_+$/g, '') || 'group';
+            let key = base;
+            for (let i = 2; key in groups; i++) key = `${base}_${i}`;
+            const used = new Set(Object.values(groups).map(g => (g.color || '').toLowerCase()));
+            const color =
+                NEW_GROUP_COLORS.find(c => !used.has(c)) ||
+                NEW_GROUP_COLORS[Object.keys(groups).length % NEW_GROUP_COLORS.length];
+            const group = { name, color, tables: moving };
+            this.commitSchemaEdit(
+                data => {
+                    moving.forEach(table => moveTableToGroupData(data, table, null));
+                    addGroupData(data, key, group);
+                },
+                text => {
+                    const ungrouped = moveAll(text, null);
+                    return ungrouped && addGroupYaml(ungrouped, key, group);
+                },
+                `Created group "${name}"${note}`,
+                editPositions
+            );
+            return;
+        }
+        this.commitSchemaEdit(
+            data => moving.forEach(table => moveTableToGroupData(data, table, target)),
+            text => moveAll(text, target),
+            (target ? `Moved ${what} to "${groups[target].name || target}"` : `Ungrouped ${what}`) +
+                note,
+            editPositions
+        );
+    }
+
+    /**
+     * Where a table moving between groups goes: below the other tables of the group it joins,
+     * else below the box of the group it leaves, so no box stretches across the diagram to
+     * reach it or still covers it.
+     * @param {string} tableName - Table that moves
+     * @param {string|null} toKey - Group it joins, if an existing one
+     * @returns {{x: number, y: number}|null} null to leave it where it is
+     */
+    _groupMovePosition(tableName, toKey) {
+        const gap = 40;
+        const groups = this.yamlData.groups || {};
+        const rects = (toKey ? groups[toKey].tables : [])
+            .filter(t => t !== tableName)
+            .map(t => diagramRenderer.getTableRect(t))
+            .filter(Boolean);
+        if (rects.length > 0) {
+            return {
+                x: Math.round(Math.min(...rects.map(r => r.x))),
+                y: Math.round(Math.max(...rects.map(r => r.y + r.height)) + gap),
+            };
+        }
+        const fromKey = Object.keys(groups).find(k => groups[k].tables?.includes(tableName));
+        const box = fromKey && diagramRenderer.tableGroups.get(fromKey);
+        if (!box || box.collapsed) return null;
+        return {
+            x: box.element.offsetLeft,
+            y: box.element.offsetTop + box.element.offsetHeight + gap,
+        };
     }
 
     /**
@@ -2971,7 +3188,8 @@ class ERDiagramApp {
      * @param {Function} patch - (yamlText) => patched text, or null if it can't be patched
      * @param {string} message - Success toast
      * @param {Function} [editPositions] - Adjusts the table positions map (keyed by the old
-     *     table names) for an added, renamed or deleted table
+     *     table names) for an added, renamed, deleted or regrouped table
+     * @returns {boolean} Whether the edit was made
      */
     commitSchemaEdit(mutate, patch, message, editPositions = null) {
         // Don't overwrite editor text that hasn't been loaded yet
@@ -2981,14 +3199,14 @@ class ERDiagramApp {
                 (stateManager.get('yamlData') || '').trim()
         ) {
             showToast('Apply or fix the YAML editor changes before editing the diagram', 'warning');
-            return;
+            return false;
         }
         const next = deepClone(this.yamlData);
         mutate(next);
         const validation = validateYAML(next);
         if (!validation.valid) {
             showToast(validation.errors[0], 'error');
-            return;
+            return false;
         }
 
         // Patch the loaded text, not the modal/editor box, which may hold unloaded pasted text
@@ -3029,6 +3247,7 @@ class ERDiagramApp {
             this.redrawRelationships();
         });
         showToast(message, 'success', 2000);
+        return true;
     }
 
     /**
@@ -4430,6 +4649,7 @@ class ERDiagramApp {
         this.elements.clearSearchBtn.style.display = 'inline-flex';
         this.elements.searchNeighboursBtn.style.display = count > 0 ? 'inline-flex' : 'none';
         this.elements.searchFocusBtn.style.display = count > 0 ? 'inline-flex' : 'none';
+        this.elements.searchGroupBtn.style.display = count > 0 ? 'inline-flex' : 'none';
 
         if (count > 0) {
             this.focusSearchMatch(0);
@@ -4527,6 +4747,7 @@ class ERDiagramApp {
         this.elements.searchNeighboursBtn.style.display = 'none';
         this.elements.searchNeighboursBtn.classList.remove('active');
         this.elements.searchFocusBtn.style.display = 'none';
+        this.elements.searchGroupBtn.style.display = 'none';
 
         this._searchMatches = [];
         this._searchColumnMatches = {};

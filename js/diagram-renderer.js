@@ -4,6 +4,7 @@ import { CONFIG } from './config.js?v=20261006-4';
 import {
     createSVGElement,
     rectanglesOverlap,
+    parseColor,
     pickTextColor,
     tableForeignKeys,
 } from './utils.js?v=20261021-173';
@@ -725,6 +726,37 @@ export class DiagramRenderer {
         fitBtn.style.color = title.style.color;
         title.appendChild(fitBtn);
 
+        // Group edit controls, shown on hover/focus; the app writes them to the YAML
+        const actions = document.createElement('span');
+        actions.className = 'group-actions';
+        const renameBtn = document.createElement('button');
+        renameBtn.className = 'group-rename-btn';
+        renameBtn.type = 'button';
+        renameBtn.textContent = '✎';
+        renameBtn.title = 'Rename group';
+        renameBtn.setAttribute('aria-label', `Rename group ${groupData.name}`);
+        actions.appendChild(renameBtn);
+
+        const colorInput = document.createElement('input');
+        colorInput.className = 'group-color-input';
+        colorInput.type = 'color';
+        colorInput.value = this.toHexColor(titleColor);
+        colorInput.title = 'Change group colour';
+        colorInput.setAttribute('aria-label', `Change colour of group ${groupData.name}`);
+        actions.appendChild(colorInput);
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.className = 'group-delete-btn';
+        deleteBtn.type = 'button';
+        deleteBtn.textContent = '×';
+        deleteBtn.title = 'Delete group (its tables stay)';
+        deleteBtn.setAttribute('aria-label', `Delete group ${groupData.name}`);
+        actions.appendChild(deleteBtn);
+        actions.querySelectorAll('button').forEach(btn => {
+            btn.style.color = title.style.color;
+        });
+        title.appendChild(actions);
+
         group.appendChild(title);
 
         return group;
@@ -919,6 +951,7 @@ export class DiagramRenderer {
         [
             ['table-rename-btn', '✎', 'Rename table', 'rename'],
             ['table-description-btn', '¶', 'Edit table description', 'description'],
+            ['table-group-btn', '▣', 'Move table to a group', 'group'],
             ['table-delete-btn', '×', 'Delete table', 'delete'],
         ].forEach(([className, text, title, action]) => {
             const btn = document.createElement('button');
@@ -3010,12 +3043,27 @@ export class DiagramRenderer {
      * @returns {string} Readable text color
      */
     getContrastingTextColor(color) {
-        let resolved = color;
+        return pickTextColor(this.resolveCssVar(color));
+    }
+
+    /**
+     * A colour as `#rrggbb`, the only form `<input type="color">` accepts.
+     * @param {string} color - CSS colour or `var(--name)`
+     * @returns {string} Hex colour; the accent blue if it can't be read
+     */
+    toHexColor(color) {
+        const rgb = parseColor(this.resolveCssVar(color));
+        if (!rgb) return '#4a9eff';
+        return `#${[rgb.r, rgb.g, rgb.b].map(v => v.toString(16).padStart(2, '0')).join('')}`;
+    }
+
+    // The value of a `var(--name)` colour on the root element; any other colour as given
+    resolveCssVar(color) {
         const varMatch = /^var\(\s*(--[\w-]+)/.exec((color || '').trim());
         if (varMatch && typeof document !== 'undefined') {
-            resolved = getComputedStyle(document.documentElement).getPropertyValue(varMatch[1]);
+            return getComputedStyle(document.documentElement).getPropertyValue(varMatch[1]);
         }
-        return pickTextColor(resolved);
+        return color;
     }
 }
 
