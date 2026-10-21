@@ -980,6 +980,11 @@ class ERDiagramApp {
         const text = await this.fetchSourceText(url);
         if (text === null) return;
 
+        // Fetched once; a reload must not fetch it again and ask to replace the diagram
+        const pageUrl = new URL(window.location.href);
+        pageUrl.searchParams.delete('src');
+        window.history.replaceState(window.history.state, '', pageUrl);
+
         this._confirmReplaceSaved = true;
         try {
             await this.openText(text, fileNameFromUrl(url) || host);
@@ -1276,6 +1281,10 @@ class ERDiagramApp {
 
             // A ?src= load must not silently replace a different saved diagram
             if (this._confirmReplaceSaved && !this.confirmReplaceSavedDiagram(yamlText)) {
+                // An importer may have opened its modal to show parse errors
+                this.hideSQLModal();
+                this.hideMermaidModal();
+                this.hideDBMLModal();
                 showToast('Kept your saved diagram', 'info');
                 return false;
             }
@@ -1903,9 +1912,7 @@ class ERDiagramApp {
                 break;
             case 'sql':
                 this.elements.sqlInput.value = content;
-                if (await this.importSQL()) {
-                    showToast(`Imported SQL from ${name}`, 'success');
-                }
+                await this.importSQL();
                 break;
             default:
                 this.elements.yamlInput.value = content;
@@ -3645,9 +3652,6 @@ class ERDiagramApp {
             return;
         }
 
-        // Don't handle shortcuts when typing in input fields
-        if (typingInField) return;
-
         // Only handle on keydown from here on
         if (e.type !== 'keydown') return;
 
@@ -3655,12 +3659,16 @@ class ERDiagramApp {
         const anyModalOpen = document.querySelector('.modal.show');
         if (anyModalOpen && e.key !== 'Escape') return;
 
-        // Ctrl+S: save YAML (write back to the opened file, else download)
-        if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+        // Ctrl+S: save YAML (write back to the opened file, else download). Also while
+        // typing, so it works from the YAML editor
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
             e.preventDefault();
             this.saveYaml();
             return;
         }
+
+        // Don't handle shortcuts when typing in input fields
+        if (typingInField) return;
 
         // Ctrl+Z: undo, Ctrl+Y / Ctrl+Shift+Z: redo
         if (e.ctrlKey || e.metaKey) {
