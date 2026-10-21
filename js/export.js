@@ -1,7 +1,11 @@
 // Export functionality for ER Diagram Viewer
 
-import { showToast, downloadFile, tableForeignKeys } from './utils.js?v=20261021-173';
-import { diagramRenderer } from './diagram-renderer.js?v=20261021-177';
+import { showToast, downloadFile, tableForeignKeys, tableIndexes } from './utils.js?v=20261021-174';
+import { diagramRenderer } from './diagram-renderer.js?v=20261021-174';
+
+// Whether the columns lead one of the indexes, so that index also serves them
+const leadsIndex = (columns, indexes) =>
+    indexes.some(ix => columns.every((c, i) => ix.columns[i] === c));
 
 // Run bytes through a Compression/DecompressionStream and collect the output
 async function pipeThrough(bytes, stream) {
@@ -452,6 +456,7 @@ export class ExportManager {
     generateSQL(tables, dialect) {
         const statements = [];
         const foreignKeys = [];
+        const indexes = [];
         const commentStatements = [];
         const mssql = dialect === 'sqlserver';
 
@@ -580,6 +585,8 @@ export class ExportManager {
                     }
                 });
 
+            tableIndexes(table).forEach(index => indexes.push({ table: tableName, index }));
+
             createTable += columns.join(',\n');
 
             // Add primary key constraint
@@ -639,10 +646,16 @@ export class ExportManager {
             if (mssql) statements.push('GO\n');
         }
 
-        // Add indexes
+        // Add indexes; an FK whose columns lead one of the table's own indexes needs no other
+        const covered = (table, columns) =>
+            leadsIndex(
+                columns,
+                indexes.filter(ix => ix.table === table).map(ix => ix.index)
+            );
         statements.push('\n-- Indexes for Foreign Keys\n');
         foreignKeys.forEach(fk => {
             const columns = fk.columns || [fk.column];
+            if (covered(fk.table, columns)) return;
             const indexName = this.generateName('idx', fk.table, columns.join('_'));
             const indexColumns = columns.map(c => this.quoteIdentifier(c, dialect)).join(', ');
             const createIndex = `CREATE INDEX ${this.quoteIdentifier(indexName, dialect)} ON ${this.quoteIdentifier(fk.table, dialect)} (${indexColumns});`;
@@ -650,7 +663,62 @@ export class ExportManager {
         });
         if (mssql && foreignKeys.length > 0) statements.push('GO');
 
+        if (indexes.length > 0) {
+            statements.push('\n-- Indexes\n');
+            indexes.forEach(({ table, index }) => {
+                statements.push(this.createIndexStatement(table, index, dialect));
+            });
+            if (mssql) statements.push('GO');
+        }
+
         return statements.join('\n');
+    }
+
+    /**
+     * Name of a table's index: its own `name`, else one generated from its columns
+     * @param {string} table - Table name
+     * @param {{columns: string[], unique?: boolean, name?: string}} index - indexes entry
+     * @returns {string} Index name
+     */
+    indexName(table, index) {
+        const prefix = index.unique ? 'uq' : 'idx';
+        return index.name || this.generateName(prefix, table, index.columns.join('_'));
+    }
+
+    /**
+     * Build a CREATE [UNIQUE] INDEX statement for a table's `indexes` entry
+     * @param {string} table - Table name
+     * @param {{columns: string[], unique?: boolean, name?: string}} index - indexes entry
+     * @param {string} dialect - SQL dialect
+     * @returns {string} Statement
+     */
+    createIndexStatement(table, index, dialect) {
+        const q = id => this.quoteIdentifier(id, dialect);
+        const columns = index.columns.map(q).join(', ');
+        return `CREATE ${index.unique ? 'UNIQUE ' : ''}INDEX ${q(this.indexName(table, index))} ON ${q(table)} (${columns});`;
+    }
+
+    /**
+     * Every index generateSQL creates for one table: its `indexes` entries, then one per
+     * foreign key whose columns don't lead one of those
+     * @param {string} tableName - Table name
+     * @param {Object} table - Table data
+     * @returns {Array<{name: string, columns: string[], unique: boolean}>} Indexes
+     */
+    tableIndexSet(tableName, table) {
+        const own = tableIndexes(table).map(ix => ({
+            name: this.indexName(tableName, ix),
+            columns: ix.columns,
+            unique: ix.unique === true,
+        }));
+        const fkIndexes = tableForeignKeys(table)
+            .filter(fk => !leadsIndex(fk.columns, own))
+            .map(fk => ({
+                name: this.generateName('idx', tableName, fk.columns.join('_')),
+                columns: fk.columns,
+                unique: false,
+            }));
+        return [...own, ...fkIndexes];
     }
 
     /**

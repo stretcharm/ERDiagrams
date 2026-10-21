@@ -56,6 +56,9 @@ const VALID_CARDINALITIES = new Set(['one-to-one', 'one-to-many', 'many-to-one',
 
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+const isNameList = value =>
+    Array.isArray(value) && value.length > 0 && value.every(v => typeof v === 'string' && v !== '');
+
 /**
  * Look up the table and column a foreign key points at.
  * @param {Object} tables - The model's tables map
@@ -124,10 +127,6 @@ function validateTableForeignKeys(tables, tableName, table, errors, warnings) {
         errors.push(`"foreign_keys" in table "${tableName}" must be a list`);
         return;
     }
-    const isNameList = value =>
-        Array.isArray(value) &&
-        value.length > 0 &&
-        value.every(v => typeof v === 'string' && v !== '');
     const ownColumns = new Set(table.columns.filter(isPlainObject).map(c => c.name));
 
     table.foreign_keys.forEach((fk, index) => {
@@ -174,6 +173,78 @@ function validateTableForeignKeys(tables, tableName, table, errors, warnings) {
         if (fk.cardinality && !VALID_CARDINALITIES.has(fk.cardinality)) {
             warnings.push(
                 `Invalid cardinality "${fk.cardinality}" in ${where} — expected one of: ${[...VALID_CARDINALITIES].join(', ')}`
+            );
+        }
+    });
+}
+
+/**
+ * A table's `indexes` entries that have a non-empty `columns` list; validateYAML
+ * reports the others.
+ * @param {Object} table - One table's data
+ * @returns {Array<{columns: string[], unique?: boolean, name?: string}>}
+ */
+export function tableIndexes(table) {
+    return (Array.isArray(table?.indexes) ? table.indexes : []).filter(
+        ix => isPlainObject(ix) && Array.isArray(ix.columns) && ix.columns.length > 0
+    );
+}
+
+/**
+ * Check a table's `indexes` list: each entry names existing columns of the table, with an
+ * optional boolean `unique` and string `name`.
+ * @param {string} tableName - Table holding the list
+ * @param {Object} table - The table's data
+ * @param {string[]} errors - Collects errors
+ */
+function validateTableIndexes(tableName, table, errors) {
+    if (table.indexes === undefined || table.indexes === null) return;
+    if (!Array.isArray(table.indexes)) {
+        errors.push(`"indexes" in table "${tableName}" must be a list`);
+        return;
+    }
+    const ownColumns = new Set(table.columns.filter(isPlainObject).map(c => c.name));
+    table.indexes.forEach((ix, index) => {
+        const label = `Index ${index + 1} in "indexes" of table "${tableName}"`;
+        if (!isPlainObject(ix)) {
+            errors.push(`${label} must be an object`);
+            return;
+        }
+        if (!isNameList(ix.columns)) {
+            errors.push(`${label} must have a non-empty "columns" list of column names`);
+        } else {
+            ix.columns
+                .filter(name => !ownColumns.has(name))
+                .forEach(name => {
+                    errors.push(`${label} lists non-existent column "${name}"`);
+                });
+        }
+        if (ix.unique !== undefined && typeof ix.unique !== 'boolean') {
+            errors.push(`${label} has a "unique" that is not true or false`);
+        }
+        if (ix.name !== undefined && (typeof ix.name !== 'string' || ix.name === '')) {
+            errors.push(`${label} has a "name" that is not a non-empty string`);
+        }
+    });
+}
+
+/**
+ * Warn about an index name used more than once: PostgreSQL and SQLite index names are
+ * unique per schema, so SQL export for them would fail.
+ * @param {Object} tables - The model's tables map
+ * @param {string[]} warnings - Collects warnings
+ */
+function warnDuplicateIndexNames(tables, warnings) {
+    const owners = new Map();
+    Object.entries(tables).forEach(([tableName, table]) => {
+        tableIndexes(table)
+            .filter(ix => typeof ix.name === 'string' && ix.name !== '')
+            .forEach(ix => owners.set(ix.name, [...(owners.get(ix.name) || []), tableName]));
+    });
+    owners.forEach((names, indexName) => {
+        if (names.length > 1) {
+            warnings.push(
+                `Index name "${indexName}" is used more than once (${names.join(', ')}); PostgreSQL and SQLite need index names to be unique`
             );
         }
     });
@@ -290,7 +361,9 @@ export function validateYAML(data) {
         }
 
         validateTableForeignKeys(data.tables, tableName, table, errors, warnings);
+        validateTableIndexes(tableName, table, errors);
     });
+    warnDuplicateIndexNames(data.tables, warnings);
 
     // Validate groups if they exist
     if (data.groups && !isPlainObject(data.groups)) {

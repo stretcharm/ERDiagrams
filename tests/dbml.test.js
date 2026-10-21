@@ -471,3 +471,102 @@ describe('DbmlConverter', () => {
         });
     });
 });
+
+describe('DbmlConverter - indexes (#174)', () => {
+    const converter = new DbmlConverter();
+
+    test('reads indexes blocks into the table indexes list', () => {
+        const r = converter.parse(`
+            Table person {
+                id int
+                first_name varchar
+                "last name" varchar
+                indexes {
+                    id [pk]
+                    ("last name", first_name) [name: 'ix_person_name', note: 'a, b']
+                    first_name [unique]
+                    (first_name, id) [unique, name: "uq_first"]
+                    first_name
+                }
+            }`);
+        expect(r.errors).toEqual([]);
+        expect(r.warnings).toEqual([]);
+        expect(r.tables.person.columns[0].primary_key).toBe(true);
+        expect(r.tables.person.indexes).toEqual([
+            { columns: ['last name', 'first_name'], name: 'ix_person_name' },
+            { columns: ['first_name'], unique: true },
+            { columns: ['first_name', 'id'], unique: true, name: 'uq_first' },
+            { columns: ['first_name'] },
+        ]);
+        expect(validateYAML({ tables: r.tables }).valid).toBe(true);
+    });
+
+    test('skips expression indexes and unknown columns with a warning', () => {
+        const r = converter.parse(`
+            Table t {
+                a int
+                indexes {
+                    \`lower(a)\`
+                    (a, b) [unique]
+                }
+            }`);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.t.indexes).toBeUndefined();
+        expect(r.warnings).toEqual([
+            'Index "`lower(a)`" skipped: expression indexes are not supported',
+            'Index "(a, b) [unique]" skipped: unknown column "b"',
+        ]);
+    });
+
+    test('writes indexes after a composite primary key and round-trips them', () => {
+        const tables = {
+            lines: {
+                columns: [
+                    { name: 'order_id', type: 'INTEGER', primary_key: true },
+                    { name: 'line no', type: 'INTEGER', primary_key: true },
+                    { name: 'sku', type: 'TEXT' },
+                ],
+                indexes: [
+                    { columns: ['sku'] },
+                    { columns: ['sku', 'line no'], unique: true, name: "uq_sku's" },
+                ],
+            },
+        };
+        const { text, warnings } = converter.toDbml({ tables });
+        expect(warnings).toEqual([]);
+        expect(text).toContain(
+            '    indexes {\n' +
+                '        (order_id, "line no") [pk]\n' +
+                '        sku\n' +
+                `        (sku, "line no") [unique, name: 'uq_sku\\'s']\n` +
+                '    }'
+        );
+        const r = converter.parse(text);
+        expect(r.errors).toEqual([]);
+        expect(r.tables).toEqual(tables);
+    });
+});
+
+describe('DbmlConverter - quoted index settings and names (#174)', () => {
+    const converter = new DbmlConverter();
+
+    test('respects quotes in settings and column names', () => {
+        const r = converter.parse(`
+            Table t {
+                "a, b" int
+                c int
+                indexes {
+                    c [name: 'ix[1]']
+                    ("a, b", c) [unique, name: "ix, 2", note: 'x] y']
+                    ( c , "a, b" )[ name: 'ix3' ] // comment
+                }
+            }`);
+        expect(r.errors).toEqual([]);
+        expect(r.warnings).toEqual([]);
+        expect(r.tables.t.indexes).toEqual([
+            { columns: ['c'], name: 'ix[1]' },
+            { columns: ['a, b', 'c'], unique: true, name: 'ix, 2' },
+            { columns: ['c', 'a, b'], name: 'ix3' },
+        ]);
+    });
+});

@@ -145,6 +145,7 @@ tables:
 | `view`         | object | Per-table display overrides (see below)                                                               |
 | `columns`      | list   | Ordered list of column definitions                                                                    |
 | `foreign_keys` | list   | Composite (multi-column) foreign keys (see [Composite Keys](#composite-keys))                         |
+| `indexes`      | list   | Indexes, unique or not, over one or more columns (see [Indexes](#indexes))                            |
 
 ---
 
@@ -262,6 +263,48 @@ reads a multi-column `FOREIGN KEY` constraint into this list; DBML reads and wri
 `Ref: shipments.(order_id, line_no) > order_lines.(order_id, line_no)`. Mermaid and PlantUML have
 no composite keys, so their export writes one relationship labelled with all the columns.
 
+### Indexes
+
+A table's indexes go in its table-level `indexes` list. Use it for non-unique indexes and for
+unique constraints over several columns; a single-column unique constraint can stay as
+`unique: true` on the column.
+
+```yaml
+tables:
+    person:
+        columns:
+            - name: id
+              type: INT
+              primary_key: true
+            - name: first_name
+              type: VARCHAR(50)
+            - name: last_name
+              type: VARCHAR(50)
+            - name: email
+              type: VARCHAR(255)
+        indexes:
+            - { columns: [last_name, first_name], name: ix_person_name }
+            - columns: [email, last_name] # columns in this table, in index order (required)
+              unique: true # (optional) unique index; default false
+              name: uq_person_email # (optional) index name
+```
+
+| Field     | Type    | Description                                                                         |
+| --------- | ------- | ----------------------------------------------------------------------------------- |
+| `columns` | list    | Column names in this table, in index order **(required)**                           |
+| `unique`  | boolean | The combination of the columns is unique                                            |
+| `name`    | string  | Index name; SQL export generates `idx_<table>_<columns>` (`uq_` if unique) if unset |
+
+Indexed columns show an `IX` badge in detailed view (hover it for the indexes). SQL export emits
+each entry as `CREATE [UNIQUE] INDEX` (and skips its own foreign key index when an entry already
+starts with the foreign key's columns); SQL import reads `CREATE [UNIQUE] INDEX` (named or not),
+MySQL `KEY` / `INDEX` lines, `ALTER TABLE ... ADD INDEX` and multi-column `UNIQUE` constraints into
+this list (a MySQL prefix length such as `name(10)` is dropped; expression and partial `WHERE`
+indexes are skipped with an error, MySQL `FULLTEXT` / `SPATIAL` indexes silently); DBML reads and
+writes it as an
+`indexes { (a, b) [unique, name: 'ix'] }` block. The data dictionary lists each table's indexes,
+and schema diff reports added and removed indexes. Mermaid and PlantUML export leave them out.
+
 ### Editing tables and columns on the diagram
 
 Tables and columns can be edited on the diagram and the changes are written back to the YAML:
@@ -274,8 +317,8 @@ Tables and columns can be edited on the diagram and the changes are written back
   views (a view left with no tables is removed); it is refused while another table has a foreign
   key to it — delete or change those foreign keys first.
 - **+** in a table header adds a column (enter its name and type, e.g. `email VARCHAR(255)`);
-  hovering a column shows **✎** (rename — foreign keys that reference it are renamed too), **×**
-  (delete) and **⇢** — drag it onto another column to make the column a foreign key to that one,
+  hovering a column shows **✎** (rename — foreign keys and indexes that name it are renamed too), **×**
+  (delete; refused while an index uses the column) and **⇢** — drag it onto another column to make the column a foreign key to that one,
   then choose the cardinality.
 - Hovering a group box shows **✎** (rename — only the group's `name` changes; its key is kept, so
   a collapsed group stays collapsed), a colour swatch (pick a new `color`) and **×** (delete the
@@ -306,6 +349,7 @@ Errors stop the diagram loading; warnings are shown but the diagram still render
 - A column is not a mapping, or is missing `name` or `type`; duplicate column names within a table
 - A `foreign_key` is not a mapping, is missing `table` or `column`, or references a table or column that does not exist
 - `foreign_keys` is not a list, or an entry is not a mapping, has a missing/empty `columns` list or `references` mapping, lists a column the table does not have, references a table or column that does not exist, or has a different number of `columns` and `references.columns`
+- `indexes` is not a list, or an entry is not a mapping, has a missing/empty `columns` list, lists a column the table does not have, has a `unique` that is not `true`/`false`, or has a `name` that is not a non-empty string
 - `groups` is not a mapping, or a group is not a mapping, is missing `name`, or has a missing/invalid `tables` list
 - A group lists a table that does not exist
 - `views` is not a mapping, or a view is not a mapping, has a non-string `name`, has a missing/empty `tables` list, or has `positions` that are not a mapping of `{ x, y }` numbers
@@ -316,6 +360,7 @@ Errors stop the diagram loading; warnings are shown but the diagram still render
 - Invalid `cardinality` value
 - A table is listed in more than one group (the first group owns it)
 - A view lists a table that does not exist
+- An index `name` is used more than once (PostgreSQL and SQLite need index names to be unique across the schema, so SQL export for them would fail)
 
 ---
 

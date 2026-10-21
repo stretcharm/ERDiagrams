@@ -246,12 +246,15 @@ export function deleteColumnYaml(text, tableName, columnName) {
         }
         if (lists.some(list => !list || list.includes(columnName))) return null;
     }
+    const indexes = indexEntries(lines, tableName, columnName);
+    if (!indexes || indexes.some(entry => entry.names.includes(columnName))) return null;
     lines.splice(item.start, item.end - item.start);
     return lines.join(eol);
 }
 
 /**
- * Rename a column and every foreign key that names it, composite ones included.
+ * Rename a column and every foreign key that names it, composite ones included, and the
+ * column in its table's indexes.
  * @param {string} text - YAML source
  * @param {string} tableName - Table key under `tables:`
  * @param {string} oldName - Current column name
@@ -306,12 +309,69 @@ export function renameColumnYaml(text, tableName, oldName, newName) {
             return null;
         }
     }
+    if (!renameInIndexes(lines, tableName, oldName, newName)) return null;
     return lines.join(eol);
 }
 
 /**
+ * A table's readable `indexes` entries, written as block mappings (`- columns: [a, b]`) or
+ * one-line flow mappings (`- { columns: [a, b] }`), each with the column names it lists.
+ * @param {string[]} lines - YAML lines
+ * @param {string} tableName - Table key under `tables:`
+ * @param {string} name - Column name the caller is looking for
+ * @returns {Array<{names: string[], columnsIdx?: number, start?: number, m?: Array,
+ *     pairs?: Array}>|null} null if a part that can't be read names the column
+ */
+function indexEntries(lines, tableName, name) {
+    const table = listTables(lines).find(t => t.name === tableName);
+    const idx = mappingKeys(lines, table.start + 1, table.end, table.propIndent).indexes;
+    if (idx === undefined) return [];
+    // The name as a whole word, so renaming `id` isn't stopped by `user_id`
+    const word = new RegExp(`(?<!\\w)${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\w)`);
+    const mentions = (from, to) => lines.slice(from, to).some(line => word.test(line));
+    const list = parseKey(lines[idx]).value === '' ? blockListItems(lines, idx, table) : null;
+    if (!list) return mentions(idx, blockEnd(lines, idx, table.propIndent)) ? null : [];
+    const entries = [];
+    for (const item of list.items) {
+        if (item.keys.columns !== undefined) {
+            const names = readNameList(lines, item.keys.columns);
+            if (names) entries.push({ names, columnsIdx: item.keys.columns });
+            else if (mentions(item.start, item.end)) return null;
+            continue;
+        }
+        const m = lines[item.start].match(/^(\s*-\s+)(\{.*\})(\s+#.*)?$/);
+        const pairs = m && parseFlowMap(m[2]);
+        const pair = pairs?.find(([key]) => key === 'columns');
+        const names = pair && flowListItems(pair[1])?.map(unquote);
+        if (names) entries.push({ names, start: item.start, m, pairs });
+        else if (mentions(item.start, item.end)) return null;
+    }
+    return entries;
+}
+
+/**
+ * Rename a column in its table's `indexes` entries. Edits `lines` in place, without
+ * changing the line count.
+ * @returns {boolean} false if it can't be patched
+ */
+function renameInIndexes(lines, tableName, oldName, newName) {
+    const entries = indexEntries(lines, tableName, oldName);
+    if (!entries) return false;
+    for (const entry of entries.filter(e => e.names.includes(oldName))) {
+        if (entry.columnsIdx !== undefined) {
+            if (!renameInNameList(lines, entry.columnsIdx, oldName, newName)) return false;
+            continue;
+        }
+        const pair = entry.pairs.find(([key]) => key === 'columns');
+        pair[1] = renameInFlowList(pair[1], oldName, newName);
+        lines[entry.start] = `${entry.m[1]}${formatFlowMap(entry.pairs)}${entry.m[3] || ''}`;
+    }
+    return true;
+}
+
+/**
  * The parsed-data side of renameColumnYaml: rename a column and every foreign key that names
- * it, composite ones included. Edits `data` in place.
+ * it, composite ones included, and the column in its table's indexes. Edits `data` in place.
  * @param {Object} data - Parsed schema
  * @param {string} tableName - Table holding the column
  * @param {string} oldName - Current column name
@@ -321,6 +381,10 @@ export function renameColumnData(data, tableName, oldName, newName) {
     const renameIn = list => list.map(name => (name === oldName ? newName : name));
     const column = (data.tables[tableName].columns || []).find(c => c?.name === oldName);
     if (column) column.name = newName;
+    const indexes = data.tables[tableName].indexes;
+    (Array.isArray(indexes) ? indexes : []).forEach(ix => {
+        if (Array.isArray(ix?.columns)) ix.columns = renameIn(ix.columns);
+    });
     Object.entries(data.tables).forEach(([name, table]) => {
         (table?.columns || []).forEach(col => {
             const fk = col?.foreign_key;

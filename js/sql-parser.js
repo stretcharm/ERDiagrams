@@ -83,6 +83,7 @@ export class SQLParser {
         // Apply deferred key constraints, then foreign keys (an FK without a column list
         // resolves to a primary key that may have been added by ALTER TABLE)
         this.applyPendingKeys(errors);
+        this.applyPendingIndexes(errors);
         this.applyPendingForeignKeys(errors);
 
         return {
@@ -235,13 +236,14 @@ export class SQLParser {
             // Table-level UNIQUE
             if (
                 new RegExp(
-                    `^${CONSTRAINT_PREFIX}UNIQUE(\\s+(KEY|INDEX|(NON)?CLUSTERED)(\\s+[^\\s(]+)?)?(\\s+NULLS\\s+(NOT\\s+)?DISTINCT)?\\s*\\(`,
+                    `^${CONSTRAINT_PREFIX}UNIQUE(\\s+(KEY|INDEX|(NON)?CLUSTERED)(\\s+[^\\s(]+)?)?(\\s+USING\\s+\\w+)?(\\s+NULLS\\s+(NOT\\s+)?DISTINCT)?\\s*\\(`,
                     'i'
                 ).test(trimmed)
             ) {
-                // A composite UNIQUE makes the combination unique, not each column
+                // A composite UNIQUE makes the combination unique, not each column: a unique index
                 const uniqCols = this.extractColumnList(trimmed);
                 if (uniqCols.length === 1) tableUniqueConstraints.push(...uniqCols);
+                else this.pushIndex(trimmed, tableName, uniqCols, true);
                 continue;
             }
 
@@ -260,6 +262,10 @@ export class SQLParser {
                     'i'
                 ).test(trimmed)
             ) {
+                // FULLTEXT / SPATIAL indexes have no equivalent in the schema
+                if (/^(KEY|INDEX)\b/i.test(trimmed)) {
+                    this.pushIndex(trimmed, tableName, this.extractColumnList(trimmed), false);
+                }
                 continue;
             }
 
@@ -470,18 +476,28 @@ export class SQLParser {
             // ADD CONSTRAINT ... FOREIGN KEY
             this.parseTableForeignKey(clause, tableName);
 
-            // ADD [CONSTRAINT x] PRIMARY KEY (...) / UNIQUE (...)
+            // ADD [CONSTRAINT x] PRIMARY KEY (...) / UNIQUE [KEY|INDEX] [name] (...), and
+            // MySQL's ADD KEY|INDEX [name] (...)
             const keyMatch = clause.match(
                 new RegExp(
-                    `\\bADD\\s+${CONSTRAINT_PREFIX}(PRIMARY\\s+KEY|UNIQUE)(?:\\s+(?:NON)?CLUSTERED)?\\s*\\(([^)]+)\\)`,
+                    `\\bADD\\s+(?:CONSTRAINT\\s+(${ID_PART})\\s+)?(PRIMARY\\s+KEY|UNIQUE(?:\\s+(?:KEY|INDEX))?|KEY|INDEX)\\b(?:\\s+(?:NON)?CLUSTERED)?(?:\\s+(?!USING\\b)(${ID_PART}))?(?:\\s+USING\\s+\\w+)?\\s*\\((?=\\s*[A-Za-z_\`"[])`,
                     'i'
                 )
             );
             if (keyMatch) {
+                const kind = /^PRIMARY/i.test(keyMatch[2])
+                    ? 'primary_key'
+                    : /^UNIQUE/i.test(keyMatch[2])
+                      ? 'unique'
+                      : 'index';
+                const name = keyMatch[1] || keyMatch[3];
                 this.pendingKeys.push({
                     tableName,
-                    kind: /^PRIMARY/i.test(keyMatch[1]) ? 'primary_key' : 'unique',
-                    columns: this.extractColumnList(`(${keyMatch[2]})`),
+                    kind,
+                    columns: this.extractColumnList(
+                        clause.slice(keyMatch.index + keyMatch[0].length - 1)
+                    ),
+                    name: name && this.unquote(name),
                 });
             }
         }
@@ -496,20 +512,84 @@ export class SQLParser {
      * @param {string} stmt
      */
     parseCreateIndex(stmt) {
+        // The index name is optional in PostgreSQL (CREATE INDEX ON t (a))
         const match = stmt.match(
             new RegExp(
-                `CREATE\\s+(UNIQUE\\s+)?(?:(?:NON)?CLUSTERED\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${ID_PART})\\s+ON\\s+(${ID})\\s*\\(([^)]+)\\)`,
+                `CREATE\\s+(UNIQUE\\s+)?(?:(?:NON)?CLUSTERED\\s+)?INDEX\\s+(?:CONCURRENTLY\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:(?!ON\\b)(${ID})\\s+)?ON\\s+(?:ONLY\\s+)?(${ID})\\s*(?:USING\\s+\\w+\\s*)?\\(`,
                 'i'
             )
         );
         if (!match) return;
 
         const isUnique = !!match[1];
-        const indexName = this.unquote(match[2]);
+        const indexName = match[2] ? this.tableNameOf(match[2]) : undefined;
         const tableName = this.tableNameOf(match[3]);
-        const columns = this.extractColumnList(`(${match[4]})`);
+        const list = stmt.slice(match.index + match[0].length - 1);
+        const columns = this.extractColumnList(list);
+        // A partial index (WHERE ...) is stricter than the schema could say
+        const close = this.findClosingParen(list, 0);
+        const unsupported =
+            close !== -1 && /\bWHERE\b/i.test(list.slice(close + 1))
+                ? 'partial indexes (WHERE) are not supported'
+                : undefined;
 
+        this.pendingIndexes.push({ indexName, tableName, columns, isUnique, unsupported });
+    }
+
+    /**
+     * Queue a table-level index or composite UNIQUE from CREATE TABLE, named after its
+     * CONSTRAINT name or MySQL's `[UNIQUE] KEY|INDEX name (...)`.
+     * @param {string} def - Constraint text
+     * @param {string} tableName
+     * @param {string[]} columns
+     * @param {boolean} isUnique
+     */
+    pushIndex(def, tableName, columns, isUnique) {
+        const named =
+            def.match(new RegExp(`^CONSTRAINT\\s+(${ID_PART})`, 'i')) ||
+            def.match(
+                new RegExp(
+                    `^(?:UNIQUE\\s+)?(?:KEY|INDEX)\\s+(?!USING\\b)(${ID_PART})\\s*(?:USING\\s+\\w+\\s*)?\\(`,
+                    'i'
+                )
+            );
+        const indexName = named ? this.unquote(named[1]) : undefined;
         this.pendingIndexes.push({ indexName, tableName, columns, isUnique });
+    }
+
+    /**
+     * Add the queued indexes to their tables' `indexes` lists. A partial index, or one on an
+     * expression rather than columns, is skipped.
+     * @param {string[]} errors
+     */
+    applyPendingIndexes(errors) {
+        for (const ix of this.pendingIndexes) {
+            const label = ix.indexName ? `Index "${ix.indexName}"` : 'Index';
+            const table = this.tables[ix.tableName];
+            if (!table) {
+                errors.push(`${label} references unknown table "${ix.tableName}"`);
+                continue;
+            }
+            if (ix.unsupported) {
+                errors.push(`${label} on "${ix.tableName}" skipped: ${ix.unsupported}`);
+                continue;
+            }
+            const cols = ix.columns.map(name =>
+                table.columns.find(c => c.name.toLowerCase() === name.toLowerCase())
+            );
+            const missing = ix.columns.find((_, i) => !cols[i]);
+            if (missing !== undefined) {
+                errors.push(
+                    `${label} on "${ix.tableName}" skipped: no column "${missing}" (expression indexes are not supported)`
+                );
+                continue;
+            }
+            const entry = { columns: cols.map(c => c.name) };
+            if (ix.isUnique) entry.unique = true;
+            if (ix.indexName) entry.name = ix.indexName;
+            if (!table.indexes) table.indexes = [];
+            table.indexes.push(entry);
+        }
     }
 
     // ──────────────────────────────────────────────
@@ -606,7 +686,7 @@ export class SQLParser {
     }
 
     /**
-     * Apply primary key / unique constraints that were declared via ALTER TABLE.
+     * Apply primary key / unique constraints and indexes that were declared via ALTER TABLE.
      * @param {string[]} errors
      */
     applyPendingKeys(errors) {
@@ -616,8 +696,16 @@ export class SQLParser {
                 errors.push(`ALTER TABLE references unknown table "${key.tableName}"`);
                 continue;
             }
-            // A composite UNIQUE makes the combination unique, not each column
-            if (key.kind === 'unique' && key.columns.length > 1) continue;
+            // An index, or a composite UNIQUE (the combination is unique, not each column)
+            if (key.kind === 'index' || (key.kind === 'unique' && key.columns.length > 1)) {
+                this.pendingIndexes.push({
+                    indexName: key.name,
+                    tableName: key.tableName,
+                    columns: key.columns,
+                    isUnique: key.kind === 'unique',
+                });
+                continue;
+            }
             for (const columnName of key.columns) {
                 const col = table.columns.find(
                     c => c.name.toLowerCase() === columnName.toLowerCase()
@@ -823,12 +911,14 @@ export class SQLParser {
      * @returns {string[]}
      */
     extractColumnList(text) {
-        const match = text.match(/\(([^)]+)\)/);
-        if (!match) return [];
-        // First identifier of each item, so "id ASC" → id
-        return match[1].split(',').map(c => {
-            const id = c.trim().match(new RegExp(`^${ID_PART}`));
-            return this.unquote(id ? id[0] : c);
+        const open = text.indexOf('(');
+        const close = open === -1 ? -1 : this.findClosingParen(text, open);
+        if (close === -1) return [];
+        // First identifier of each item, so "id ASC" → id and a MySQL prefix "name(10)" → name;
+        // an expression such as lower(email) is kept whole, so it names no column
+        return this.splitTopLevel(text.slice(open + 1, close), ',').map(c => {
+            const id = c.trim().match(new RegExp(`^(${ID_PART})(\\s*\\(\\s*\\d+\\s*\\))?(\\s|$)`));
+            return this.unquote(id ? id[1] : c);
         });
     }
 
@@ -968,6 +1058,14 @@ export class SQLParser {
                     lines.push(`        cardinality: "${fk.cardinality || 'many-to-one'}"`);
                     if (fk.on_delete) lines.push(`        on_delete: ${fk.on_delete}`);
                     if (fk.on_update) lines.push(`        on_update: ${fk.on_update}`);
+                }
+            }
+            if (tableData.indexes?.length) {
+                lines.push(`    indexes:`);
+                for (const ix of tableData.indexes) {
+                    lines.push(`      - columns: ${list(ix.columns)}`);
+                    if (ix.unique) lines.push(`        unique: true`);
+                    if (ix.name) lines.push(`        name: ${this.yamlScalar(ix.name)}`);
                 }
             }
             lines.push('');
