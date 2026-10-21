@@ -2223,3 +2223,66 @@ export class LayoutEngine {
 
 // Create singleton instance
 export const layoutEngine = new LayoutEngine();
+
+/**
+ * Line tables up on one edge or centre line of their combined bounding box.
+ * @param {Object} rects - Map of table name to {x, y, width, height}
+ * @param {'left'|'centre'|'right'|'top'|'middle'|'bottom'} edge - Edge to align to
+ *        ('centre' is the vertical centre line, 'middle' the horizontal one)
+ * @returns {Object} Map of table name to new {x, y}
+ */
+export function alignPositions(rects, edge) {
+    const list = Object.values(rects);
+    const left = Math.min(...list.map(r => r.x));
+    const right = Math.max(...list.map(r => r.x + r.width));
+    const top = Math.min(...list.map(r => r.y));
+    const bottom = Math.max(...list.map(r => r.y + r.height));
+    const place = {
+        left: r => ({ x: left, y: r.y }),
+        centre: r => ({ x: Math.round((left + right - r.width) / 2), y: r.y }),
+        right: r => ({ x: right - r.width, y: r.y }),
+        top: r => ({ x: r.x, y: top }),
+        middle: r => ({ x: r.x, y: Math.round((top + bottom - r.height) / 2) }),
+        bottom: r => ({ x: r.x, y: bottom - r.height }),
+    }[edge];
+    const positions = {};
+    Object.entries(rects).forEach(([name, rect]) => {
+        positions[name] = place(rect);
+    });
+    return positions;
+}
+
+/**
+ * Space tables so the gaps between them are equal along one axis, keeping the
+ * first and last table (by position on that axis) where they are.
+ * @param {Object} rects - Map of table name to {x, y, width, height}
+ * @param {'horizontal'|'vertical'} axis - Axis to distribute along
+ * @returns {Object} Map of table name to new {x, y}
+ */
+export function distributePositions(rects, axis) {
+    const [pos, size] = axis === 'horizontal' ? ['x', 'width'] : ['y', 'height'];
+    const sorted = Object.entries(rects).sort(([, a], [, b]) => a[pos] - b[pos]);
+    const first = sorted[0][1];
+    const last = sorted[sorted.length - 1][1];
+    const span = last[pos] + last[size] - first[pos];
+    const used = sorted.reduce((sum, [, r]) => sum + r[size], 0);
+    const gap = sorted.length > 1 ? (span - used) / (sorted.length - 1) : 0;
+
+    const positions = {};
+    let next = first[pos];
+    sorted.forEach(([name, rect]) => {
+        positions[name] = { x: rect.x, y: rect.y, [pos]: Math.round(next) };
+        next += rect[size] + gap;
+    });
+    return positions;
+}
+
+/**
+ * Tables whose rect overlaps a (rubber-band) box; touching it is enough.
+ * @param {Object} rects - Map of table name to {x, y, width, height}
+ * @param {Object} box - Box {x, y, width, height}, in the same coordinates
+ * @returns {string[]} Names of the tables inside or crossing the box
+ */
+export function tablesInBox(rects, box) {
+    return Object.keys(rects).filter(name => rectanglesOverlap(rects[name], box));
+}

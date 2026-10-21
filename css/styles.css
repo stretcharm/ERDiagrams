@@ -576,6 +576,20 @@ input:focus {
     z-index: 1000;
 }
 
+.table.selected {
+    outline: 3px dashed var(--accent-color);
+    outline-offset: 3px;
+}
+
+/* Rubber-band selection box (Shift/Ctrl+drag on the canvas) */
+.selection-marquee {
+    position: absolute;
+    border: 1px dashed var(--accent-color);
+    background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+    pointer-events: none;
+    z-index: 10;
+}
+
 .table-header {
     background: var(--accent-color);
     color: var(--accent-contrast);
