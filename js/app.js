@@ -340,12 +340,13 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261021-174', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261021-37', {
                 type: 'module',
             });
-            this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
+            this._layoutWorker.onmessage = ({ data: { id, positions, fallback } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;
+                if (fallback && !isStale) this._warnElkFallback(fallback);
                 const resolve = this._pendingLayouts.get(id);
                 if (resolve) {
                     this._pendingLayouts.delete(id);
@@ -358,7 +359,7 @@ class ERDiagramApp {
                 // Resolve any in-flight requests synchronously so callers awaiting
                 // _calculatePositionsAsync never hang forever
                 for (const [id, resolve] of this._pendingLayouts) {
-                    resolve(layoutEngine.calculatePositions(...this._pendingLayoutArgs.get(id)));
+                    resolve(this._calculatePositionsSync(...this._pendingLayoutArgs.get(id)));
                 }
                 this._pendingLayouts.clear();
                 this._pendingLayoutArgs.clear();
@@ -368,9 +369,28 @@ class ERDiagramApp {
         }
     }
 
+    _warnElkFallback(reason) {
+        console.warn(`ELK layout unavailable, used Hierarchical instead: ${reason}`);
+        showToast('ELK layout unavailable, used Hierarchical instead', 'warning');
+    }
+
+    // ELK only runs in the layout worker; on the main thread use Hierarchical
+    _calculatePositionsSync(tableNames, tablesData, groups) {
+        if (layoutEngine.layoutType !== 'elk') {
+            return layoutEngine.calculatePositions(tableNames, tablesData, groups);
+        }
+        this._warnElkFallback('layout worker not available');
+        layoutEngine.setLayoutType('hierarchical');
+        try {
+            return layoutEngine.calculatePositions(tableNames, tablesData, groups);
+        } finally {
+            layoutEngine.setLayoutType('elk');
+        }
+    }
+
     _calculatePositionsAsync(tableNames, tablesData, groups) {
         if (!this._layoutWorker) {
-            return Promise.resolve(layoutEngine.calculatePositions(tableNames, tablesData, groups));
+            return Promise.resolve(this._calculatePositionsSync(tableNames, tablesData, groups));
         }
         const id = ++this._layoutRequestId;
         return new Promise(resolve => {

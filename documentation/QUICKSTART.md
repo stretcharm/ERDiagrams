@@ -170,6 +170,7 @@ Once you're comfortable with the basics:
     - Grid (default)
     - Circular
     - Hierarchical
+    - Hierarchical (ELK): layered layout from the Eclipse Layout Kernel, loaded on first use
 
 3. **Explore export options**:
     - PNG for presentations
