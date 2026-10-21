@@ -795,6 +795,21 @@ input:focus {
     cursor: crosshair;
 }
 
+/* Table edit controls, shown just above the table on hover/focus */
+.table-actions {
+    position: absolute;
+    bottom: 100%;
+    right: 0.4rem;
+    display: none;
+    gap: 0.15rem;
+    padding-bottom: 2px;
+}
+
+.table:hover .table-actions,
+.table:focus-within .table-actions {
+    display: flex;
+}
+
 /* Rubber band drawn while dragging a new foreign key */
 .fk-drag-overlay {
     position: fixed;

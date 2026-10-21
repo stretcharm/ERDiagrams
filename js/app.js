@@ -24,8 +24,8 @@ import {
 } from './utils.js?v=20261020-178';
 import { stateManager } from './state.js?v=20261020-178';
 import { layoutEngine } from './layout-engine.js?v=20261020-178';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261020-178';
-import { exportManager } from './export.js?v=20261020-178';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261020-168';
+import { exportManager } from './export.js?v=20261020-168';
 import { sqlParser } from './sql-parser.js?v=20261021-1';
 import { mermaidConverter } from './mermaid.js?v=20261007-1';
 import { dbmlConverter } from './dbml.js?v=20261007-1';
@@ -42,10 +42,16 @@ import {
 } from './schema-diff.js?v=20261020-172';
 import {
     addColumnYaml,
+    addTableYaml,
     deleteColumnYaml,
+    deleteTableData,
+    deleteTableYaml,
     renameColumnYaml,
+    renameTableData,
+    renameTableYaml,
     setForeignKeyYaml,
-} from './yaml-edit.js?v=20261007-1';
+    setTableDescriptionYaml,
+} from './yaml-edit.js?v=20261020-168';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -533,6 +539,20 @@ class ERDiagramApp {
         // Column add/rename/delete emitted by renderer
         this.elements.canvas.addEventListener('er:column-edit', event => {
             this.applyColumnEdit(event.detail);
+        });
+
+        // Table rename/delete/description emitted by renderer
+        this.elements.canvas.addEventListener('er:table-edit', event => {
+            this.applyTableEdit(event.detail);
+        });
+
+        // Double-click empty canvas to add a table there
+        this.elements.viewport.addEventListener('dblclick', e => {
+            const isBackground =
+                e.target === this.elements.viewport ||
+                e.target === this.elements.canvas ||
+                e.target.id === 'connections';
+            if (isBackground) this.addTableAt(e);
         });
 
         // Drag from a column's FK handle onto another column to add a foreign key
@@ -2667,6 +2687,135 @@ class ERDiagramApp {
     }
 
     /**
+     * Add a table with an `id` primary key where empty canvas was double-clicked.
+     * @param {MouseEvent} e - dblclick on the canvas background
+     */
+    addTableAt(e) {
+        if (!this.yamlData?.tables) {
+            showToast('Load a diagram before adding tables', 'info');
+            return;
+        }
+        if (this._focusedGroup || this._focusedTable || this._focusedView) {
+            showToast('Leave focus mode to add a table', 'info');
+            return;
+        }
+        const rect = this.elements.viewport.getBoundingClientRect();
+        const zoom = stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM;
+        const pan = this.currentTransform || { x: 0, y: 0 };
+        const position = {
+            x: Math.round((e.clientX - rect.left - pan.x) / zoom),
+            y: Math.round((e.clientY - rect.top - pan.y) / zoom),
+        };
+
+        const name = window.prompt('New table name:', '')?.trim();
+        if (!name) return;
+        if (this.yamlData.tables[name]) {
+            showToast(`A table named ${name} already exists`, 'warning');
+            return;
+        }
+        const column = { name: 'id', type: 'INTEGER', primary_key: true };
+        this.commitSchemaEdit(
+            data => {
+                data.tables[name] = { columns: [{ ...column }] };
+            },
+            text => addTableYaml(text, name, column),
+            `Added table ${name}`,
+            positions => {
+                positions[name] = position;
+            }
+        );
+    }
+
+    /**
+     * Rename or delete a table, or edit its description, from the table header.
+     * @param {Object} detail - {action: 'rename'|'delete'|'description', tableName}
+     */
+    applyTableEdit(detail) {
+        const { action, tableName } = detail || {};
+        const table = this.yamlData?.tables?.[tableName];
+        if (!table) return;
+        // Search matches would point at a table that is gone
+        const clearStaleSearch = () => {
+            if (this._searchMatches.includes(tableName)) this.clearSearch();
+        };
+
+        if (action === 'rename') {
+            const newName = window.prompt(`Rename table ${tableName} to:`, tableName)?.trim();
+            if (!newName || newName === tableName) return;
+            if (this.yamlData.tables[newName]) {
+                showToast(`A table named ${newName} already exists`, 'warning');
+                return;
+            }
+            clearStaleSearch();
+            this.commitSchemaEdit(
+                data => renameTableData(data, tableName, newName),
+                text => renameTableYaml(text, tableName, newName),
+                `Renamed table ${tableName} to ${newName}`,
+                positions => {
+                    if (positions[tableName]) positions[newName] = positions[tableName];
+                    delete positions[tableName];
+                }
+            );
+        } else if (action === 'delete') {
+            const references = Object.entries(this.yamlData.tables).flatMap(([name, t]) =>
+                name === tableName
+                    ? []
+                    : (t.columns || [])
+                          .filter(column => column?.foreign_key?.table === tableName)
+                          .map(column => `${name}.${column.name}`)
+            );
+            if (references.length > 0) {
+                showToast(
+                    `Can't delete ${tableName}: referenced by ${references.join(', ')}`,
+                    'warning',
+                    6000
+                );
+                return;
+            }
+            if (
+                !window.confirm(
+                    `Delete table ${tableName} from the YAML? It is also removed from any groups and saved views.`
+                )
+            ) {
+                return;
+            }
+            clearStaleSearch();
+            this.commitSchemaEdit(
+                data => deleteTableData(data, tableName),
+                text => deleteTableYaml(text, tableName),
+                `Deleted table ${tableName}`,
+                positions => {
+                    delete positions[tableName];
+                }
+            );
+        } else if (action === 'description') {
+            const input = window.prompt(
+                `Description for ${tableName} (blank removes it):`,
+                table.description || ''
+            );
+            if (input === null) return;
+            const description = input.trim();
+            if (description === (table.description || '')) return;
+            this.commitSchemaEdit(
+                data => {
+                    if (!description) {
+                        delete data.tables[tableName].description;
+                    } else if ('description' in data.tables[tableName]) {
+                        data.tables[tableName].description = description;
+                    } else {
+                        // Written as the table's first key, as in the YAML
+                        data.tables[tableName] = { description, ...data.tables[tableName] };
+                    }
+                },
+                text => setTableDescriptionYaml(text, tableName, description),
+                description
+                    ? `Updated the description of ${tableName}`
+                    : `Removed the description of ${tableName}`
+            );
+        }
+    }
+
+    /**
      * Drag a rubber-band line from a column's FK handle; dropping it on another
      * column makes the source column a foreign key to it.
      * @param {MouseEvent} e - mousedown on the handle
@@ -2750,8 +2899,10 @@ class ERDiagramApp {
      * @param {Function} mutate - Changes the model copy
      * @param {Function} patch - (yamlText) => patched text, or null if it can't be patched
      * @param {string} message - Success toast
+     * @param {Function} [editPositions] - Adjusts the table positions map (keyed by the old
+     *     table names) for an added, renamed or deleted table
      */
-    commitSchemaEdit(mutate, patch, message) {
+    commitSchemaEdit(mutate, patch, message, editPositions = null) {
         // Don't overwrite editor text that hasn't been loaded yet
         if (
             this.editorOpen &&
@@ -2783,6 +2934,16 @@ class ERDiagramApp {
                 'Could not edit the YAML in place; comments and formatting were reset',
                 'warning'
             );
+        }
+
+        if (editPositions) {
+            // Positions are still keyed by the old names here; same sources as the re-render
+            const wasFocused = this._dropFocusMode();
+            const live = wasFocused ? {} : this.getCurrentTablePositions();
+            const positions =
+                Object.keys(live).length > 0 ? live : stateManager.get('tablePositions') || {};
+            editPositions(positions);
+            stateManager.setState({ tablePositions: positions }, undefined, false);
         }
 
         this.yamlData = next;
