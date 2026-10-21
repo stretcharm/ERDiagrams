@@ -139,3 +139,45 @@ describe('DataDictionaryGenerator', () => {
         }
     });
 });
+
+describe('DataDictionaryGenerator composite foreign keys (#173)', () => {
+    const compositeSchema = {
+        tables: {
+            order_lines: {
+                columns: [
+                    { name: 'order_id', type: 'INT', primary_key: true },
+                    { name: 'line_no', type: 'INT', primary_key: true },
+                ],
+            },
+            shipments: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'order_id', type: 'INT' },
+                    { name: 'line_no', type: 'INT' },
+                ],
+                foreign_keys: [
+                    {
+                        columns: ['order_id', 'line_no'],
+                        references: { table: 'order_lines', columns: ['order_id', 'line_no'] },
+                        cardinality: 'many-to-one',
+                        on_delete: 'CASCADE',
+                    },
+                ],
+            },
+        },
+    };
+
+    test('marks each composite FK column as FK with the column it references', () => {
+        const md = new DataDictionaryGenerator().toMarkdown(compositeSchema).text;
+        expect(md).toContain(
+            '| order\\_id | INT | FK | Yes |  | order\\_lines.order\\_id (many-to-one, composite) |  |'
+        );
+        expect(md).toContain(
+            '| line\\_no | INT | FK | Yes |  | order\\_lines.line\\_no (many-to-one, composite) |  |'
+        );
+        const html = new DataDictionaryGenerator().toHtml(compositeSchema).text;
+        expect(html).toContain(
+            '<td><a href="#table-order-lines">order_lines.line_no (many-to-one, composite)</a></td>'
+        );
+    });
+});

@@ -18,6 +18,7 @@ import {
     searchTables,
     parseSourceUrl,
     fileNameFromUrl,
+    tableForeignKeys,
 } from '../js/utils.js';
 import jsyaml from 'js-yaml';
 
@@ -295,7 +296,7 @@ describe('Utility Functions', () => {
             expect(result.warnings.some(w => w.includes('no primary key'))).toBe(true);
         });
 
-        test('should warn when table has multiple primary keys', () => {
+        test('treats several primary_key columns as one composite key, without a warning', () => {
             const data = {
                 tables: {
                     users: {
@@ -308,7 +309,7 @@ describe('Utility Functions', () => {
             };
             const result = validateYAML(data);
             expect(result.valid).toBe(true);
-            expect(result.warnings.some(w => w.includes('primary key columns'))).toBe(true);
+            expect(result.warnings).toEqual([]);
         });
 
         test('should warn when a table belongs to multiple groups', () => {
@@ -1073,5 +1074,181 @@ describe('fileNameFromUrl', () => {
 
     test('returns an empty string for an invalid URL', () => {
         expect(fileNameFromUrl('nope')).toBe('');
+    });
+});
+
+describe('composite foreign keys (#173)', () => {
+    const schema = () => ({
+        tables: {
+            order_lines: {
+                columns: [
+                    { name: 'order_id', type: 'INT', primary_key: true },
+                    { name: 'line_no', type: 'INT', primary_key: true },
+                ],
+            },
+            shipments: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'order_id', type: 'INT' },
+                    { name: 'line_no', type: 'INT' },
+                ],
+                foreign_keys: [
+                    {
+                        columns: ['order_id', 'line_no'],
+                        references: { table: 'order_lines', columns: ['order_id', 'line_no'] },
+                        cardinality: 'many-to-one',
+                        on_delete: 'CASCADE',
+                    },
+                ],
+            },
+        },
+    });
+
+    describe('tableForeignKeys', () => {
+        test('lists column-level and table-level FKs in one shape', () => {
+            const table = schema().tables.shipments;
+            table.columns.push({
+                name: 'carrier_id',
+                type: 'INT',
+                foreign_key: { table: 'carriers', column: 'id', cardinality: 'one-to-one' },
+            });
+            expect(tableForeignKeys(table)).toEqual([
+                {
+                    columns: ['carrier_id'],
+                    refTable: 'carriers',
+                    refColumns: ['id'],
+                    cardinality: 'one-to-one',
+                    on_delete: undefined,
+                    on_update: undefined,
+                    tableLevel: false,
+                },
+                {
+                    columns: ['order_id', 'line_no'],
+                    refTable: 'order_lines',
+                    refColumns: ['order_id', 'line_no'],
+                    cardinality: 'many-to-one',
+                    on_delete: 'CASCADE',
+                    on_update: undefined,
+                    tableLevel: true,
+                },
+            ]);
+        });
+
+        test('skips malformed entries and tolerates missing tables', () => {
+            expect(tableForeignKeys(undefined)).toEqual([]);
+            expect(
+                tableForeignKeys({
+                    columns: [{ name: 'a', foreign_key: 'x' }],
+                    foreign_keys: [null, { columns: [] }, { columns: ['a'] }],
+                })
+            ).toEqual([]);
+        });
+    });
+
+    describe('validateYAML', () => {
+        test('accepts a composite FK onto a composite primary key', () => {
+            const result = validateYAML(schema());
+            expect(result.errors).toEqual([]);
+            expect(result.warnings).toEqual([]);
+        });
+
+        test('reports mismatched column counts', () => {
+            const data = schema();
+            data.tables.shipments.foreign_keys[0].references.columns = ['order_id'];
+            const { valid, errors } = validateYAML(data);
+            expect(valid).toBe(false);
+            expect(errors).toEqual([
+                'Foreign key 1 in "foreign_keys" of table "shipments" has 2 column(s) but references 1',
+            ]);
+        });
+
+        test('reports missing referenced table, referenced columns and own columns', () => {
+            const missingTable = schema();
+            missingTable.tables.shipments.foreign_keys[0].references.table = 'nope';
+            expect(validateYAML(missingTable).errors).toEqual([
+                'Foreign key 1 in "foreign_keys" of table "shipments" references non-existent table "nope"',
+            ]);
+
+            const missingColumns = schema();
+            missingColumns.tables.shipments.foreign_keys[0].columns = ['order_id', 'line'];
+            missingColumns.tables.shipments.foreign_keys[0].references.columns = [
+                'order_id',
+                'line',
+            ];
+            expect(validateYAML(missingColumns).errors).toEqual([
+                'Foreign key 1 in "foreign_keys" of table "shipments" lists non-existent column "line"',
+                'Foreign key 1 in "foreign_keys" of table "shipments" references non-existent column "line" on table "order_lines"',
+            ]);
+        });
+
+        test('reports malformed lists and entries', () => {
+            const notList = schema();
+            notList.tables.shipments.foreign_keys = { columns: ['order_id'] };
+            expect(validateYAML(notList).errors).toEqual([
+                '"foreign_keys" in table "shipments" must be a list',
+            ]);
+
+            const badEntry = schema();
+            badEntry.tables.shipments.foreign_keys = ['x', { columns: 'order_id' }];
+            expect(validateYAML(badEntry).errors).toEqual([
+                'Foreign key 1 in "foreign_keys" of table "shipments" must be an object',
+                'Foreign key 2 in "foreign_keys" of table "shipments" must have a non-empty "columns" list of column names',
+                'Foreign key 2 in "foreign_keys" of table "shipments" is missing a "references" mapping with table and columns',
+            ]);
+        });
+
+        test('warns about an invalid cardinality', () => {
+            const data = schema();
+            data.tables.shipments.foreign_keys[0].cardinality = 'lots';
+            const { valid, warnings } = validateYAML(data);
+            expect(valid).toBe(true);
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]).toMatch(/^Invalid cardinality "lots" in foreign key 1/);
+        });
+    });
+
+    describe('lintSchema', () => {
+        test('a composite FK links its tables and has no findings when clean', () => {
+            expect(lintSchema(schema())).toEqual([]);
+        });
+
+        test('checks each column pair for a missing target or a type mismatch', () => {
+            const data = schema();
+            data.tables.shipments.columns[2].type = 'VARCHAR(10)';
+            data.tables.order_lines.columns.pop();
+            data.tables.order_lines.columns.push({ name: 'line', type: 'INT' });
+            const findings = lintSchema(data).filter(f => f.code.startsWith('fk-'));
+            expect(findings).toEqual([
+                {
+                    severity: 'error',
+                    code: 'fk-missing-column',
+                    table: 'shipments',
+                    column: 'line_no',
+                    message:
+                        'shipments.line_no references missing column "line_no" on table "order_lines"',
+                },
+            ]);
+
+            const mismatch = schema();
+            mismatch.tables.shipments.columns[2].type = 'VARCHAR(10)';
+            expect(lintSchema(mismatch).map(f => [f.code, f.column])).toEqual([
+                ['fk-type-mismatch', 'line_no'],
+            ]);
+        });
+
+        test('reports a composite FK to a missing table once', () => {
+            const data = schema();
+            data.tables.shipments.foreign_keys[0].references.table = 'gone';
+            const missing = lintSchema(data).filter(f => f.code === 'fk-missing-table');
+            expect(missing).toEqual([
+                {
+                    severity: 'error',
+                    code: 'fk-missing-table',
+                    table: 'shipments',
+                    column: 'order_id',
+                    message: 'shipments (order_id, line_no) references missing table "gone"',
+                },
+            ]);
+        });
     });
 });

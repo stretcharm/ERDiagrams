@@ -1023,6 +1023,96 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('composite foreign keys (#173)', () => {
+        const tables = {
+            order_lines: {
+                columns: [
+                    { name: 'order_id', type: 'INT', primary_key: true },
+                    { name: 'line_no', type: 'INT', primary_key: true },
+                ],
+            },
+            shipments: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'note', type: 'TEXT' },
+                    { name: 'order_id', type: 'INT' },
+                    { name: 'line_no', type: 'INT' },
+                    { name: 'carrier_id', type: 'INT', foreign_key: { table: 'order_lines' } },
+                ],
+                foreign_keys: [
+                    {
+                        columns: ['order_id', 'line_no'],
+                        references: { table: 'order_lines', columns: ['order_id', 'line_no'] },
+                        cardinality: 'one-to-one',
+                    },
+                ],
+            },
+        };
+
+        beforeEach(() => {
+            renderer.canvas = document.createElement('div');
+            renderer.svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        });
+
+        test('a composite FK is one relationship anchored at its first column pair', () => {
+            renderer.extractRelationships(tables);
+            expect(renderer.relationships).toEqual([
+                {
+                    from: 'shipments',
+                    to: 'order_lines',
+                    fromField: 'carrier_id',
+                    toField: undefined,
+                    cardinality: 'many-to-one',
+                },
+                {
+                    from: 'shipments',
+                    to: 'order_lines',
+                    fromField: 'order_id',
+                    toField: 'order_id',
+                    cardinality: 'one-to-one',
+                },
+            ]);
+        });
+
+        test('draws one connector per FK, a composite FK included', () => {
+            renderer.extractRelationships(tables);
+            Object.entries(tables).forEach(([name, data]) => {
+                const element = renderer.renderTable(name, data, { x: 0, y: 0 });
+                renderer.tables.set(name, { element });
+            });
+
+            renderer.renderRelationships('straight', false);
+
+            const paths = [...renderer.svgLayer.querySelectorAll('path.connection-line')];
+            expect(paths).toHaveLength(2);
+            expect(paths[1].getAttribute('data-from-field')).toBe('order_id');
+            expect(paths[1].getAttribute('data-to-field')).toBe('order_id');
+        });
+
+        test('marks composite FK columns with the FK icon', () => {
+            const el = renderer.renderTable('shipments', tables.shipments, { x: 0, y: 0 });
+            const icon = name => el.querySelector(`[data-field="${name}"] .fk-icon`);
+            expect(icon('order_id').title).toBe('Foreign Key (composite) -> order_lines.order_id');
+            expect(icon('line_no').title).toBe('Foreign Key (composite) -> order_lines.line_no');
+            expect(icon('note')).toBeNull();
+            expect(icon('carrier_id')).not.toBeNull();
+        });
+
+        test('key-ref-only mode keeps composite FK columns', () => {
+            const { visibleColumns } = renderer.filterColumns(
+                tables.shipments.columns,
+                'key-ref-only',
+                renderer.compositeFkColumns(tables.shipments)
+            );
+            expect(visibleColumns.map(c => c.name)).toEqual([
+                'id',
+                'order_id',
+                'line_no',
+                'carrier_id',
+            ]);
+        });
+    });
+
     describe('virtualized edges with one unmounted endpoint (#79)', () => {
         const mkEl = (left, top, name) => {
             const el = document.createElement('div');

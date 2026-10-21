@@ -70,6 +70,115 @@ function resolveFkTarget(tables, fk) {
     return refColumn ? { refColumn } : { missing: 'column' };
 }
 
+/**
+ * Every foreign key of one table in a common shape: each column's `foreign_key`
+ * mapping, then each entry of the table-level (composite) `foreign_keys` list.
+ * Non-object entries, and table-level entries without a `columns` list or a
+ * `references` mapping, are skipped; validateYAML reports those.
+ * @param {Object} table - One table's data
+ * @returns {Array<{columns: string[], refTable: string, refColumns: string[],
+ *     cardinality?: string, on_delete?: string, on_update?: string, tableLevel: boolean}>}
+ */
+export function tableForeignKeys(table) {
+    const fks = [];
+    (Array.isArray(table?.columns) ? table.columns : []).forEach(column => {
+        const fk = column?.foreign_key;
+        if (!isPlainObject(fk)) return;
+        fks.push({
+            columns: [column.name],
+            refTable: fk.table,
+            refColumns: [fk.column],
+            cardinality: fk.cardinality,
+            on_delete: fk.on_delete,
+            on_update: fk.on_update,
+            tableLevel: false,
+        });
+    });
+    (Array.isArray(table?.foreign_keys) ? table.foreign_keys : []).forEach(fk => {
+        if (!isPlainObject(fk) || !Array.isArray(fk.columns) || !fk.columns.length) return;
+        if (!isPlainObject(fk.references)) return;
+        fks.push({
+            columns: fk.columns,
+            refTable: fk.references.table,
+            refColumns: Array.isArray(fk.references.columns) ? fk.references.columns : [],
+            cardinality: fk.cardinality,
+            on_delete: fk.on_delete,
+            on_update: fk.on_update,
+            tableLevel: true,
+        });
+    });
+    return fks;
+}
+
+/**
+ * Check a table's table-level `foreign_keys` list.
+ * @param {Object} tables - The model's tables map
+ * @param {string} tableName - Table holding the list
+ * @param {Object} table - The table's data
+ * @param {string[]} errors - Collects errors
+ * @param {string[]} warnings - Collects warnings
+ */
+function validateTableForeignKeys(tables, tableName, table, errors, warnings) {
+    if (table.foreign_keys === undefined || table.foreign_keys === null) return;
+    if (!Array.isArray(table.foreign_keys)) {
+        errors.push(`"foreign_keys" in table "${tableName}" must be a list`);
+        return;
+    }
+    const isNameList = value =>
+        Array.isArray(value) &&
+        value.length > 0 &&
+        value.every(v => typeof v === 'string' && v !== '');
+    const ownColumns = new Set(table.columns.filter(isPlainObject).map(c => c.name));
+
+    table.foreign_keys.forEach((fk, index) => {
+        const label = `Foreign key ${index + 1} in "foreign_keys" of table "${tableName}"`;
+        const where = `foreign key ${index + 1} in "foreign_keys" of table "${tableName}"`;
+        if (!isPlainObject(fk)) {
+            errors.push(`${label} must be an object`);
+            return;
+        }
+        if (!isNameList(fk.columns)) {
+            errors.push(`${label} must have a non-empty "columns" list of column names`);
+        } else {
+            fk.columns
+                .filter(name => !ownColumns.has(name))
+                .forEach(name => {
+                    errors.push(`${label} lists non-existent column "${name}"`);
+                });
+        }
+        const ref = fk.references;
+        if (!isPlainObject(ref)) {
+            errors.push(`${label} is missing a "references" mapping with table and columns`);
+        } else {
+            if (!ref.table) {
+                errors.push(`${label} is missing table reference`);
+            } else if (!Object.prototype.hasOwnProperty.call(tables, ref.table)) {
+                errors.push(`${label} references non-existent table "${ref.table}"`);
+            } else if (isNameList(ref.columns)) {
+                ref.columns
+                    .filter(column => resolveFkTarget(tables, { table: ref.table, column }).missing)
+                    .forEach(column => {
+                        errors.push(
+                            `${label} references non-existent column "${column}" on table "${ref.table}"`
+                        );
+                    });
+            }
+            if (!isNameList(ref.columns)) {
+                errors.push(`${label} must have a non-empty "references.columns" list`);
+            } else if (isNameList(fk.columns) && fk.columns.length !== ref.columns.length) {
+                errors.push(
+                    `${label} has ${fk.columns.length} column(s) but references ${ref.columns.length}`
+                );
+            }
+        }
+        if (fk.cardinality && !VALID_CARDINALITIES.has(fk.cardinality)) {
+            warnings.push(
+                `Invalid cardinality "${fk.cardinality}" in ${where} — expected one of: ${[...VALID_CARDINALITIES].join(', ')}`
+            );
+        }
+    });
+}
+
 export function validateYAML(data) {
     const errors = [];
     const warnings = [];
@@ -175,11 +284,12 @@ export function validateYAML(data) {
             }
         });
 
+        // Several primary_key columns together form one composite primary key
         if (pkCount === 0) {
             warnings.push(`Table "${tableName}" has no primary key column`);
-        } else if (pkCount > 1) {
-            warnings.push(`Table "${tableName}" has ${pkCount} primary key columns`);
         }
+
+        validateTableForeignKeys(data.tables, tableName, table, errors, warnings);
     });
 
     // Validate groups if they exist
@@ -324,8 +434,8 @@ function typeFamily(type) {
  * Codes: fk-missing-table, fk-missing-column (error); no-primary-key, fk-type-mismatch
  * (warning); orphan-table (info) — a table with no FK to or from another table
  * (a self-reference alone still counts as orphan).
- * Malformed input (non-object tables/columns, FKs without table or column) is
- * validateYAML's job and is skipped here.
+ * Malformed input (non-object tables/columns, FKs without table or column, composite
+ * FKs whose column counts differ) is validateYAML's job and is skipped here.
  * @param {Object} data - Parsed YAML data
  * @returns {Array<{severity: string, code: string, table: string, column?: string, message: string}>}
  */
@@ -346,49 +456,60 @@ export function lintSchema(data) {
             });
         }
 
-        columns.forEach(column => {
-            const fk = column.foreign_key;
-            if (!isPlainObject(fk) || !fk.table || !fk.column) return;
-            const source = `${tableName}.${column.name}`;
-            const target = resolveFkTarget(tables, fk);
+        // Single-column and composite FKs alike; a composite one is checked column pair by pair
+        tableForeignKeys(table).forEach(fk => {
+            const refTable = fk.refTable;
+            if (!refTable || fk.refColumns.length !== fk.columns.length) return;
+            if (fk.refColumns.some(c => !c)) return;
 
-            if (target.missing === 'table') {
+            if (!Object.prototype.hasOwnProperty.call(tables, refTable)) {
+                const source =
+                    fk.columns.length === 1
+                        ? `${tableName}.${fk.columns[0]}`
+                        : `${tableName} (${fk.columns.join(', ')})`;
                 findings.push({
                     severity: 'error',
                     code: 'fk-missing-table',
                     table: tableName,
-                    column: column.name,
-                    message: `${source} references missing table "${fk.table}"`,
+                    column: fk.columns[0],
+                    message: `${source} references missing table "${refTable}"`,
                 });
                 return;
             }
 
-            if (fk.table !== tableName) {
+            if (refTable !== tableName) {
                 linked.add(tableName);
-                linked.add(fk.table);
+                linked.add(refTable);
             }
 
-            if (target.missing === 'column') {
-                findings.push({
-                    severity: 'error',
-                    code: 'fk-missing-column',
-                    table: tableName,
-                    column: column.name,
-                    message: `${source} references missing column "${fk.column}" on table "${fk.table}"`,
-                });
-                return;
-            }
+            fk.columns.forEach((columnName, i) => {
+                const refColumnName = fk.refColumns[i];
+                const source = `${tableName}.${columnName}`;
+                const target = resolveFkTarget(tables, { table: refTable, column: refColumnName });
 
-            const refType = target.refColumn.type;
-            if (column.type && refType && typeFamily(column.type) !== typeFamily(refType)) {
-                findings.push({
-                    severity: 'warning',
-                    code: 'fk-type-mismatch',
-                    table: tableName,
-                    column: column.name,
-                    message: `${source} (${column.type}) doesn't match ${fk.table}.${fk.column} (${refType})`,
-                });
-            }
+                if (target.missing === 'column') {
+                    findings.push({
+                        severity: 'error',
+                        code: 'fk-missing-column',
+                        table: tableName,
+                        column: columnName,
+                        message: `${source} references missing column "${refColumnName}" on table "${refTable}"`,
+                    });
+                    return;
+                }
+
+                const column = columns.find(c => c.name === columnName);
+                const refType = target.refColumn.type;
+                if (column?.type && refType && typeFamily(column.type) !== typeFamily(refType)) {
+                    findings.push({
+                        severity: 'warning',
+                        code: 'fk-type-mismatch',
+                        table: tableName,
+                        column: columnName,
+                        message: `${source} (${column.type}) doesn't match ${refTable}.${refColumnName} (${refType})`,
+                    });
+                }
+            });
         });
     });
 

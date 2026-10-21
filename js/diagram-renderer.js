@@ -1,8 +1,13 @@
 // Diagram Renderer for ER Diagram Viewer
 
 import { CONFIG } from './config.js?v=20261006-4';
-import { createSVGElement, rectanglesOverlap, pickTextColor } from './utils.js?v=20261021-176';
-import { layoutEngine } from './layout-engine.js?v=20261021-176';
+import {
+    createSVGElement,
+    rectanglesOverlap,
+    pickTextColor,
+    tableForeignKeys,
+} from './utils.js?v=20261021-173';
+import { layoutEngine } from './layout-engine.js?v=20261021-173';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -436,9 +441,10 @@ export class DiagramRenderer {
      * Filter table columns according to display mode
      * @param {Array} columns - Source columns
      * @param {string} columnMode - all | key-ref-only
+     * @param {Map} [compositeFkColumns] - Columns in a table-level (composite) FK, which count as FK columns
      * @returns {Object} Filter result
      */
-    filterColumns(columns, columnMode) {
+    filterColumns(columns, columnMode, compositeFkColumns = new Map()) {
         if (columnMode !== 'key-ref-only') {
             return {
                 visibleColumns: columns,
@@ -446,7 +452,10 @@ export class DiagramRenderer {
             };
         }
 
-        const visibleColumns = columns.filter(column => column.primary_key || column.foreign_key);
+        const visibleColumns = columns.filter(
+            column =>
+                column.primary_key || column.foreign_key || compositeFkColumns.has(column.name)
+        );
         return {
             visibleColumns,
             hiddenByModeCount: Math.max(0, columns.length - visibleColumns.length),
@@ -460,22 +469,36 @@ export class DiagramRenderer {
     extractRelationships(tables) {
         this.relationships = [];
 
+        // One connector per FK; a composite FK is anchored at its first column pair
         Object.keys(tables).forEach(tableName => {
-            const tableData = tables[tableName];
-            if (tableData.columns) {
-                tableData.columns.forEach(column => {
-                    if (column.foreign_key) {
-                        this.relationships.push({
-                            from: tableName,
-                            to: column.foreign_key.table,
-                            fromField: column.name,
-                            toField: column.foreign_key.column,
-                            cardinality: column.foreign_key.cardinality || 'many-to-one',
-                        });
-                    }
+            tableForeignKeys(tables[tableName]).forEach(fk => {
+                this.relationships.push({
+                    from: tableName,
+                    to: fk.refTable,
+                    fromField: fk.columns[0],
+                    toField: fk.refColumns[0],
+                    cardinality: fk.cardinality || 'many-to-one',
                 });
-            }
+            });
         });
+    }
+
+    /**
+     * Columns that take part in a table-level (composite) FK, each mapped to the
+     * "table.column" it references, for the FK icon and key-ref-only filtering.
+     * @param {Object} tableData - Table data
+     * @returns {Map<string, string>} Column name → referenced "table.column"
+     */
+    compositeFkColumns(tableData) {
+        const map = new Map();
+        tableForeignKeys(tableData)
+            .filter(fk => fk.tableLevel)
+            .forEach(fk => {
+                fk.columns.forEach((name, i) => {
+                    map.set(name, `${fk.refTable}.${fk.refColumns[i]}`);
+                });
+            });
+        return map;
     }
 
     /**
@@ -716,9 +739,11 @@ export class DiagramRenderer {
     renderTable(tableName, tableData, position) {
         const viewSettings = this.resolveTableViewSettings(tableData);
         const sourceColumns = tableData.columns || [];
+        const compositeFkColumns = this.compositeFkColumns(tableData);
         const { visibleColumns, hiddenByModeCount } = this.filterColumns(
             sourceColumns,
-            viewSettings.columnMode
+            viewSettings.columnMode,
+            compositeFkColumns
         );
 
         const table = document.createElement('div');
@@ -923,7 +948,11 @@ export class DiagramRenderer {
 
         if (visibleColumns.length > 0) {
             visibleColumns.forEach(column => {
-                const field = this.createFieldElement(column, tableName);
+                const field = this.createFieldElement(
+                    column,
+                    tableName,
+                    compositeFkColumns.get(column.name)
+                );
                 body.appendChild(field);
             });
         }
@@ -1172,9 +1201,11 @@ export class DiagramRenderer {
      * Create field element
      * @param {Object} column - Column data
      * @param {string} tableName - Table name
+     * @param {string} [compositeFkTarget] - "table.column" this column references through a
+     *     table-level (composite) FK, if any
      * @returns {HTMLElement} Field element
      */
-    createFieldElement(column, tableName) {
+    createFieldElement(column, tableName, compositeFkTarget) {
         const field = document.createElement('div');
         field.className = 'field';
         field.setAttribute('data-field', column.name);
@@ -1193,10 +1224,12 @@ export class DiagramRenderer {
             nameSpan.appendChild(pkIcon);
         }
 
-        if (column.foreign_key) {
+        if (column.foreign_key || compositeFkTarget) {
             const fkIcon = document.createElement('span');
             fkIcon.className = 'fk-icon';
-            fkIcon.title = `Foreign Key -> ${column.foreign_key.table}.${column.foreign_key.column}`;
+            fkIcon.title = column.foreign_key
+                ? `Foreign Key -> ${column.foreign_key.table}.${column.foreign_key.column}`
+                : `Foreign Key (composite) -> ${compositeFkTarget}`;
             nameSpan.appendChild(fkIcon);
         }
 

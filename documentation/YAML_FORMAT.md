@@ -139,11 +139,12 @@ tables:
 
 ### Table-level Fields
 
-| Field         | Type   | Description                                                                                           |
-| ------------- | ------ | ----------------------------------------------------------------------------------------------------- |
-| `description` | string | Short description shown below the table name in the header; SQL export emits it as a database comment |
-| `view`        | object | Per-table display overrides (see below)                                                               |
-| `columns`     | list   | Ordered list of column definitions                                                                    |
+| Field          | Type   | Description                                                                                           |
+| -------------- | ------ | ----------------------------------------------------------------------------------------------------- |
+| `description`  | string | Short description shown below the table name in the header; SQL export emits it as a database comment |
+| `view`         | object | Per-table display overrides (see below)                                                               |
+| `columns`      | list   | Ordered list of column definitions                                                                    |
+| `foreign_keys` | list   | Composite (multi-column) foreign keys (see [Composite Keys](#composite-keys))                         |
 
 ---
 
@@ -177,7 +178,7 @@ Each item in the `columns` list may contain:
 | ---------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`           | string  | Column name **(required)**                                                                                                                                                                                                                                                                                                                                                                                |
 | `type`           | string  | SQL type string e.g. `INT`, `VARCHAR(255)`, `TIMESTAMP` **(required)**                                                                                                                                                                                                                                                                                                                                    |
-| `primary_key`    | boolean | Marks the column as a primary key (`true`/`false`)                                                                                                                                                                                                                                                                                                                                                        |
+| `primary_key`    | boolean | Marks the column as a primary key (`true`/`false`). Several `primary_key` columns in one table form a single composite primary key (see [Composite Keys](#composite-keys))                                                                                                                                                                                                                                |
 | `auto_increment` | boolean | Column value is auto-incremented by the database                                                                                                                                                                                                                                                                                                                                                          |
 | `unique`         | boolean | Column has a unique constraint                                                                                                                                                                                                                                                                                                                                                                            |
 | `not_null`       | boolean | Column is `NOT NULL`. Written by SQL import (omitted for primary keys). Shown as an `NN` badge in detailed view (not on primary keys, which are implicitly `NOT NULL`); emitted as `NOT NULL` by SQL export; read from and written to DBML as `not null`. Columns without it are not marked                                                                                                               |
@@ -205,6 +206,61 @@ foreign_key:
 | `on_update`   | string | e.g. `CASCADE`, `SET NULL`, `RESTRICT`, `NO ACTION`        | `ON UPDATE` action. Same behaviour as `on_delete`                                                                |
 
 A foreign key may point at its own table (self-reference, e.g. `parent_id` -> `id`); it is drawn as a loop on the table's right edge.
+
+### Composite Keys
+
+**Composite primary key** — mark every column of the key with `primary_key: true`. The columns
+together form one primary key: SQL export emits a single `PRIMARY KEY (a, b)` constraint and DBML
+export an `indexes { (a, b) [pk] }` block.
+
+**Composite foreign key** — a foreign key over several columns goes in the table-level
+`foreign_keys` list rather than on a column, so it is one relationship:
+
+```yaml
+tables:
+    order_lines:
+        columns:
+            - name: order_id
+              type: INT
+              primary_key: true
+            - name: line_no
+              type: INT
+              primary_key: true
+
+    shipments:
+        columns:
+            - name: id
+              type: INT
+              primary_key: true
+            - name: order_id
+              type: INT
+            - name: line_no
+              type: INT
+        foreign_keys:
+            - columns: [order_id, line_no] # columns in this table (required)
+              references: # (required)
+                  table: order_lines # key of the referenced table
+                  columns: [order_id, line_no] # referenced columns, in the same order
+              cardinality: many-to-one # (optional) same values as foreign_key
+              on_delete: CASCADE # (optional)
+              on_update: NO ACTION # (optional)
+```
+
+| Field                | Type   | Description                                                                                                 |
+| -------------------- | ------ | ----------------------------------------------------------------------------------------------------------- |
+| `columns`            | list   | Column names in this table, in key order                                                                    |
+| `references.table`   | string | Key of the target table under `tables:`                                                                     |
+| `references.columns` | list   | Columns in the target table; the nth column here pairs with the nth entry of `columns`, so the counts match |
+| `cardinality`        | string | As for `foreign_key`                                                                                        |
+| `on_delete`          | string | As for `foreign_key`                                                                                        |
+| `on_update`          | string | As for `foreign_key`                                                                                        |
+
+The diagram draws one connector per composite foreign key, anchored at its first column pair,
+and shows the FK icon on each of its columns. SQL export emits one
+`FOREIGN KEY (a, b) REFERENCES t (x, y)` constraint (and one index over the columns); SQL import
+reads a multi-column `FOREIGN KEY` constraint into this list; DBML reads and writes it as
+`Ref: shipments.(order_id, line_no) > order_lines.(order_id, line_no)`. Mermaid and PlantUML have
+no composite keys, so their export writes one relationship labelled with all the columns.
 
 ### Editing tables and columns on the diagram
 
@@ -238,13 +294,14 @@ Errors stop the diagram loading; warnings are shown but the diagram still render
 - A table is not a mapping, or has a missing/empty `columns` list
 - A column is not a mapping, or is missing `name` or `type`; duplicate column names within a table
 - A `foreign_key` is not a mapping, is missing `table` or `column`, or references a table or column that does not exist
+- `foreign_keys` is not a list, or an entry is not a mapping, has a missing/empty `columns` list or `references` mapping, lists a column the table does not have, references a table or column that does not exist, or has a different number of `columns` and `references.columns`
 - `groups` is not a mapping, or a group is not a mapping, is missing `name`, or has a missing/invalid `tables` list
 - A group lists a table that does not exist
 - `views` is not a mapping, or a view is not a mapping, has a non-string `name`, has a missing/empty `tables` list, or has `positions` that are not a mapping of `{ x, y }` numbers
 
 **Warnings**
 
-- A table has no primary key column, or more than one
+- A table has no primary key column (several `primary_key` columns are one composite key, not a warning)
 - Invalid `cardinality` value
 - A table is listed in more than one group (the first group owns it)
 - A view lists a table that does not exist

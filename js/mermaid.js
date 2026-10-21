@@ -3,6 +3,8 @@
 // Mermaid erDiagram text. Mermaid can't represent everything in the schema,
 // so both directions return warnings describing what was dropped or altered.
 
+import { tableForeignKeys } from './utils.js?v=20261021-173';
+
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
 // Cardinality tokens: symbol markers plus Mermaid's word/numeric aliases
@@ -30,6 +32,7 @@ export class MermaidConverter {
         const lost = new Set();
         const altered = [];
         const retargeted = [];
+        const composite = [];
         const lines = ['erDiagram'];
         const relationships = [];
 
@@ -43,6 +46,8 @@ export class MermaidConverter {
             if (table.view) lost.add('per-table view overrides');
 
             lines.push(`    ${entity} {`);
+            const compositeFks = tableForeignKeys(table).filter(fk => fk.tableLevel);
+            const compositeColumns = new Set(compositeFks.flatMap(fk => fk.columns));
             for (const col of table.columns || []) {
                 const type = this.sanitiseToken(String(col.type || 'unknown'));
                 const name = this.sanitiseToken(String(col.name));
@@ -52,7 +57,7 @@ export class MermaidConverter {
 
                 const keys = [];
                 if (col.primary_key) keys.push('PK');
-                if (col.foreign_key) keys.push('FK');
+                if (col.foreign_key || compositeColumns.has(col.name)) keys.push('FK');
                 if (col.unique) keys.push('UK');
 
                 let line = `        ${type} ${name}`;
@@ -85,6 +90,19 @@ export class MermaidConverter {
                 }
             }
             lines.push('    }');
+
+            // Mermaid has no composite keys: one relationship labelled with all the columns
+            for (const fk of compositeFks) {
+                if (!fk.refTable) continue;
+                if (fk.on_delete || fk.on_update) lost.add('on_delete/on_update');
+                const marker =
+                    CARDINALITY_TO_MERMAID[fk.cardinality] || CARDINALITY_TO_MERMAID['many-to-one'];
+                const label = fk.columns.map(c => this.sanitiseToken(String(c))).join(', ');
+                relationships.push(
+                    `    ${this.entityName(fk.refTable)} ${marker} ${entity} : "${label}"`
+                );
+                composite.push(`${tableName} (${fk.columns.join(', ')}) → ${fk.refTable}`);
+            }
         }
 
         const text = [...lines, ...relationships].join('\n') + '\n';
@@ -98,6 +116,11 @@ export class MermaidConverter {
         if (retargeted.length) {
             warnings.push(
                 `Mermaid can't record which column an FK references; on re-import these will point at the parent's primary key: ${retargeted.join(', ')}`
+            );
+        }
+        if (composite.length) {
+            warnings.push(
+                `Mermaid has no composite foreign keys; each was written as one relationship and won't re-import as composite: ${composite.join(', ')}`
             );
         }
         return { text, warnings };

@@ -3,6 +3,7 @@
 jest.mock('../js/utils.js', () => ({
     showToast: jest.fn(),
     downloadFile: jest.fn(),
+    tableForeignKeys: jest.requireActual('../js/utils.js').tableForeignKeys,
 }));
 
 jest.mock('../js/diagram-renderer.js', () => ({
@@ -546,5 +547,100 @@ describe('ExportManager.generateSQL NOT NULL and DEFAULT (#172)', () => {
             expect.objectContaining({ status: 'active', count: 0 })
         );
         db.close();
+    });
+});
+
+describe('ExportManager.generateSQL composite keys (#173)', () => {
+    const exportManager = new ExportManager();
+    const tables = {
+        order_lines: {
+            columns: [
+                { name: 'order_id', type: 'INTEGER', primary_key: true },
+                { name: 'line_no', type: 'INTEGER', primary_key: true },
+            ],
+        },
+        shipments: {
+            columns: [
+                { name: 'id', type: 'INTEGER', primary_key: true },
+                { name: 'order_id', type: 'INTEGER' },
+                { name: 'line_no', type: 'INTEGER' },
+            ],
+            foreign_keys: [
+                {
+                    columns: ['order_id', 'line_no'],
+                    references: { table: 'order_lines', columns: ['order_id', 'line_no'] },
+                    cardinality: 'many-to-one',
+                    on_delete: 'CASCADE',
+                },
+            ],
+        },
+    };
+
+    test('emits a composite PRIMARY KEY', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        expect(sql).toContain('PRIMARY KEY ("order_id", "line_no")');
+    });
+
+    test('emits one composite FOREIGN KEY constraint and index', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        expect(sql.match(/FOREIGN KEY/g)).toHaveLength(1);
+        expect(sql).toContain(
+            'ALTER TABLE "shipments"\n  ADD CONSTRAINT "fk_shipments_order_id_line_no"\n' +
+                '  FOREIGN KEY ("order_id", "line_no")\n' +
+                '  REFERENCES "order_lines" ("order_id", "line_no")\n' +
+                '  ON DELETE CASCADE;'
+        );
+        expect(sql).toContain(
+            'CREATE INDEX "idx_shipments_order_id_line_no" ON "shipments" ("order_id", "line_no");'
+        );
+    });
+
+    test('one-to-one composite FK gets a composite UNIQUE unless it is the primary key', () => {
+        const oneToOne = JSON.parse(JSON.stringify(tables));
+        oneToOne.shipments.foreign_keys[0].cardinality = 'one-to-one';
+        expect(exportManager.generateSQL(oneToOne, 'postgresql')).toContain(
+            'UNIQUE ("order_id", "line_no")'
+        );
+
+        const asPk = JSON.parse(JSON.stringify(oneToOne));
+        asPk.shipments.columns = asPk.shipments.columns
+            .filter(c => c.name !== 'id')
+            .map(c => ({ ...c, primary_key: true }));
+        expect(exportManager.generateSQL(asPk, 'postgresql')).not.toContain('UNIQUE');
+    });
+
+    test('SQLite puts the composite FK inline and enforces it in node:sqlite', () => {
+        const sql = exportManager.generateSQL(tables, 'sqlite');
+        expect(sql).not.toContain('ALTER TABLE');
+        expect(sql).toMatch(
+            /FOREIGN KEY \("order_id", "line_no"\)\n *REFERENCES "order_lines" \("order_id", "line_no"\)/
+        );
+
+        const sqlite =
+            globalThis.process.getBuiltinModule &&
+            globalThis.process.getBuiltinModule('node:sqlite');
+        if (!sqlite) return; // node:sqlite unavailable
+        const db = new sqlite.DatabaseSync(':memory:');
+        db.exec('PRAGMA foreign_keys = ON;');
+        db.exec(sql);
+        db.exec('INSERT INTO order_lines VALUES (1, 1);');
+        db.exec('INSERT INTO shipments VALUES (1, 1, 1);');
+        expect(() => db.exec('INSERT INTO shipments VALUES (2, 1, 2);')).toThrow(/FOREIGN KEY/);
+        db.close();
+    });
+
+    test('round-trips a composite FK through SQL import -> SQL export', () => {
+        const ddl = exportManager.generateSQL(tables, 'mysql');
+        const { tables: imported, errors } = new SQLParser().parse(ddl);
+        expect(errors).toEqual([]);
+        expect(imported.shipments.foreign_keys).toEqual([
+            {
+                columns: ['order_id', 'line_no'],
+                references: { table: 'order_lines', columns: ['order_id', 'line_no'] },
+                cardinality: 'many-to-one',
+                on_delete: 'CASCADE',
+            },
+        ]);
+        expect(imported.order_lines.columns.filter(c => c.primary_key)).toHaveLength(2);
     });
 });

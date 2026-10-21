@@ -418,6 +418,24 @@ describe('LayoutEngine', () => {
             expect(visible.map(c => c.name)).toEqual(['id', 'user_id']);
         });
 
+        test('key-ref-only keeps columns of a table-level composite FK (#173)', () => {
+            engine.setRenderSettings({ columnDisplayMode: 'key-ref-only' });
+            const tableData = {
+                columns: [
+                    { name: 'id', primary_key: true },
+                    { name: 'a' },
+                    { name: 'b' },
+                    { name: 'c' },
+                ],
+                foreign_keys: [
+                    { columns: ['a', 'b'], references: { table: 't', columns: ['x', 'y'] } },
+                ],
+            };
+
+            const visible = engine.getVisibleColumnsForLayout(tableData);
+            expect(visible.map(c => c.name)).toEqual(['id', 'a', 'b']);
+        });
+
         test('per-table view.column_mode overrides the global setting', () => {
             engine.setRenderSettings({ columnDisplayMode: 'all' });
             const tableData = {
@@ -666,6 +684,40 @@ describe('LayoutEngine', () => {
         test('treats edge direction as irrelevant for connectivity', () => {
             const components = engine._connectedComponents(['a', 'b'], [{ from: 'b', to: 'a' }]);
             expect(components).toHaveLength(1);
+        });
+    });
+
+    describe('composite foreign keys (#173)', () => {
+        const tablesData = {
+            parent: { columns: [{ name: 'x' }, { name: 'y' }] },
+            child: {
+                columns: [
+                    { name: 'x' },
+                    { name: 'y' },
+                    { name: 'o_id', foreign_key: { table: 'other' } },
+                ],
+                foreign_keys: [
+                    { columns: ['x', 'y'], references: { table: 'parent', columns: ['x', 'y'] } },
+                ],
+            },
+            other: { columns: [{ name: 'id' }] },
+        };
+
+        test('a table-level composite FK yields one edge to its target', () => {
+            expect(engine._extractFkEdges(['parent', 'child', 'other'], tablesData)).toEqual([
+                { from: 'child', to: 'other' },
+                { from: 'child', to: 'parent' },
+            ]);
+        });
+
+        test('a composite FK counts as a cross-group connection', () => {
+            const groupedTables = { g1: ['child'], g2: ['other'], g3: ['parent'], g4: [] };
+            const onlyComposite = {
+                ...tablesData,
+                child: { ...tablesData.child, columns: [{ name: 'x' }, { name: 'y' }] },
+            };
+            const ordered = engine._sortGroupsByConnectivity(groupedTables, onlyComposite);
+            expect(Math.abs(ordered.indexOf('g1') - ordered.indexOf('g3'))).toBe(1);
         });
     });
 

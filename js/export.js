@@ -1,7 +1,7 @@
 // Export functionality for ER Diagram Viewer
 
-import { showToast, downloadFile } from './utils.js?v=20261021-176';
-import { diagramRenderer } from './diagram-renderer.js?v=20261021-176';
+import { showToast, downloadFile, tableForeignKeys } from './utils.js?v=20261021-173';
+import { diagramRenderer } from './diagram-renderer.js?v=20261021-173';
 
 // Run bytes through a Compression/DecompressionStream and collect the output
 async function pipeThrough(bytes, stream) {
@@ -551,12 +551,45 @@ export class ExportManager {
                 });
             }
 
+            // Table-level (composite) foreign keys: one constraint over all their columns
+            const tableConstraints = [];
+            tableForeignKeys(table)
+                .filter(fk => fk.tableLevel)
+                .forEach(fk => {
+                    const entry = {
+                        table: tableName,
+                        columns: fk.columns,
+                        refTable: fk.refTable,
+                        refColumns: fk.refColumns,
+                        onDelete: fk.on_delete,
+                        onUpdate: fk.on_update,
+                    };
+                    foreignKeys.push(entry);
+                    if (dialect === 'sqlite') inlineForeignKeys.push(entry);
+                    // one-to-one: the column combination is unique, unless it is the whole PK
+                    const isPk =
+                        fk.columns.length === primaryKeys.length &&
+                        fk.columns.every(c => primaryKeys.includes(c));
+                    if (fk.cardinality === 'one-to-one' && !isPk) {
+                        const cols = fk.columns.map(c => this.quoteIdentifier(c, dialect));
+                        tableConstraints.push(`UNIQUE (${cols.join(', ')})`);
+                    }
+                    if (fk.cardinality === 'many-to-many') {
+                        const note = `${tableName} (${fk.columns.join(', ')}) is many-to-many; a foreign key cannot model it (use a junction table)`;
+                        statements.push(`-- WARNING: ${note.replace(/[\r\n]+/g, ' ')}`);
+                    }
+                });
+
             createTable += columns.join(',\n');
 
             // Add primary key constraint
             if (primaryKeys.length > 0 && !inlinePk) {
                 createTable += `,\n  PRIMARY KEY (${primaryKeys.map(pk => this.quoteIdentifier(pk, dialect)).join(', ')})`;
             }
+
+            tableConstraints.forEach(constraint => {
+                createTable += `,\n  ${constraint}`;
+            });
 
             // SQLite cannot ALTER TABLE ADD CONSTRAINT, so its FKs go inline
             inlineForeignKeys.forEach(fk => {
@@ -609,7 +642,10 @@ export class ExportManager {
         // Add indexes
         statements.push('\n-- Indexes for Foreign Keys\n');
         foreignKeys.forEach(fk => {
-            const createIndex = `CREATE INDEX ${this.quoteIdentifier(this.generateName('idx', fk.table, fk.column), dialect)} ON ${this.quoteIdentifier(fk.table, dialect)} (${this.quoteIdentifier(fk.column, dialect)});`;
+            const columns = fk.columns || [fk.column];
+            const indexName = this.generateName('idx', fk.table, columns.join('_'));
+            const indexColumns = columns.map(c => this.quoteIdentifier(c, dialect)).join(', ');
+            const createIndex = `CREATE INDEX ${this.quoteIdentifier(indexName, dialect)} ON ${this.quoteIdentifier(fk.table, dialect)} (${indexColumns});`;
             statements.push(createIndex);
         });
         if (mssql && foreignKeys.length > 0) statements.push('GO');
@@ -793,15 +829,19 @@ export class ExportManager {
 
     /**
      * Build a named FOREIGN KEY constraint clause
-     * @param {Object} fk - Foreign key entry
+     * @param {Object} fk - Foreign key entry: { table, column, refTable, refColumn }, or
+     *     { table, columns, refTable, refColumns } for a composite key
      * @param {string} dialect - SQL dialect
      * @returns {string} Constraint clause
      */
     foreignKeyClause(fk, dialect) {
         const q = id => this.quoteIdentifier(id, dialect);
-        let clause = `CONSTRAINT ${q(this.generateName('fk', fk.table, fk.column))}
-  FOREIGN KEY (${q(fk.column)})
-  REFERENCES ${q(fk.refTable)} (${q(fk.refColumn)})`;
+        // A composite key ({ columns, refColumns }) is named after all its columns
+        const columns = fk.columns || [fk.column];
+        const refColumns = fk.refColumns || [fk.refColumn];
+        let clause = `CONSTRAINT ${q(this.generateName('fk', fk.table, columns.join('_')))}
+  FOREIGN KEY (${columns.map(q).join(', ')})
+  REFERENCES ${q(fk.refTable)} (${refColumns.map(q).join(', ')})`;
         if (fk.onDelete) clause += `\n  ON DELETE ${fk.onDelete}`;
         if (fk.onUpdate) clause += `\n  ON UPDATE ${fk.onUpdate}`;
         return clause;

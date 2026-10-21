@@ -7,6 +7,7 @@ import {
     hasChanges,
     diffMarks,
     describeChange,
+    describeForeignKey,
     detectSchemaFormat,
     generateMigrationSQL,
 } from '../js/schema-diff.js';
@@ -15,6 +16,7 @@ import { ExportManager } from '../js/export.js';
 jest.mock('../js/utils.js', () => ({
     showToast: jest.fn(),
     downloadFile: jest.fn(),
+    tableForeignKeys: jest.requireActual('../js/utils.js').tableForeignKeys,
 }));
 
 jest.mock('../js/diagram-renderer.js', () => ({
@@ -423,5 +425,99 @@ describe('review fixes', () => {
         );
         expect(out.indexOf('DROP CONSTRAINT')).toBeGreaterThan(-1);
         expect(out.indexOf('DROP TABLE "parent"')).toBeGreaterThan(out.indexOf('DROP CONSTRAINT'));
+    });
+});
+
+describe('composite foreign keys (#173)', () => {
+    const base = {
+        tables: {
+            lines: {
+                columns: [
+                    { name: 'order_id', type: 'INT', primary_key: true },
+                    { name: 'line_no', type: 'INT', primary_key: true },
+                ],
+            },
+            notes: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'order_id', type: 'INT' },
+                    { name: 'line_no', type: 'INT' },
+                ],
+            },
+        },
+    };
+    const compositeFk = {
+        columns: ['order_id', 'line_no'],
+        references: { table: 'lines', columns: ['order_id', 'line_no'] },
+        cardinality: 'many-to-one',
+    };
+    const withFk = fk => {
+        const data = clone(base);
+        data.tables.notes.foreign_keys = [fk];
+        return data;
+    };
+
+    test('reports an added composite FK on the table', () => {
+        const [entry] = diffSchemas(base, withFk(compositeFk)).changedTables;
+        expect(entry.name).toBe('notes');
+        expect(entry.changedColumns).toEqual([]);
+        expect(entry.addedForeignKeys).toEqual([
+            {
+                columns: ['order_id', 'line_no'],
+                table: 'lines',
+                refColumns: ['order_id', 'line_no'],
+                cardinality: 'many-to-one',
+                on_delete: null,
+                on_update: null,
+            },
+        ]);
+        expect(entry.removedForeignKeys).toEqual([]);
+        expect(describeForeignKey(entry.addedForeignKeys[0])).toBe(
+            '(order_id, line_no) → lines (order_id, line_no) (many-to-one)'
+        );
+    });
+
+    test('an unchanged composite FK is no change; action case is ignored', () => {
+        const a = withFk({ ...compositeFk, on_delete: 'cascade' });
+        const b = withFk({ ...compositeFk, on_delete: 'CASCADE' });
+        expect(hasChanges(diffSchemas(a, b))).toBe(false);
+    });
+
+    test('a changed composite FK is removed and added, and the migration drops then adds it', () => {
+        const next = withFk({ ...compositeFk, on_delete: 'CASCADE' });
+        const diff = diffSchemas(withFk(compositeFk), next);
+        const [entry] = diff.changedTables;
+        expect(entry.removedForeignKeys).toHaveLength(1);
+        expect(entry.addedForeignKeys[0].on_delete).toBe('CASCADE');
+
+        const out = generateMigrationSQL(diff, next.tables, 'postgresql', sql);
+        const drop = 'ALTER TABLE "notes" DROP CONSTRAINT "fk_notes_order_id_line_no";';
+        const add =
+            'ALTER TABLE "notes"\n  ADD CONSTRAINT "fk_notes_order_id_line_no"\n' +
+            '  FOREIGN KEY ("order_id", "line_no")\n' +
+            '  REFERENCES "lines" ("order_id", "line_no")\n  ON DELETE CASCADE;';
+        expect(out).toContain(drop);
+        expect(out).toContain(add);
+        expect(out.indexOf(drop)).toBeLessThan(out.indexOf(add));
+
+        const mysql = generateMigrationSQL(diff, next.tables, 'mysql', sql);
+        expect(mysql).toContain('DROP FOREIGN KEY `fk_notes_order_id_line_no`;');
+        expect(generateMigrationSQL(diff, next.tables, 'sqlite', sql)).toContain(
+            '-- SQLite: adding the FK on (order_id, line_no) requires rebuilding the table'
+        );
+    });
+
+    test('a removed composite FK is dropped before its columns', () => {
+        const next = clone(base);
+        next.tables.notes.columns = next.tables.notes.columns.slice(0, 1);
+        const out = generateMigrationSQL(
+            diffSchemas(withFk(compositeFk), next),
+            next.tables,
+            'postgresql',
+            sql
+        );
+        const drop = out.indexOf('DROP CONSTRAINT "fk_notes_order_id_line_no"');
+        expect(drop).toBeGreaterThan(-1);
+        expect(drop).toBeLessThan(out.indexOf('DROP COLUMN "order_id"'));
     });
 });

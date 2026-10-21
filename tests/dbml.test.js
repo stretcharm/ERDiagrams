@@ -149,9 +149,68 @@ describe('DbmlConverter', () => {
                 Ref { c.(x, y) > a.(x, y) }`);
             expect(r.errors).toEqual([]);
             expect(r.warnings).toEqual([]);
-            expect(col(r, 'b', 'x').foreign_key).toMatchObject({ table: 'a', column: 'x' });
-            expect(col(r, 'b', 'y').foreign_key).toMatchObject({ table: 'a', column: 'y' });
-            expect(col(r, 'c', 'y').foreign_key.table).toBe('a');
+            // A composite ref is one table-level foreign_keys entry (#173)
+            expect(r.tables.b.foreign_keys).toEqual([
+                {
+                    columns: ['x', 'y'],
+                    references: { table: 'a', columns: ['x', 'y'] },
+                    cardinality: 'many-to-one',
+                },
+            ]);
+            expect(col(r, 'b', 'x').foreign_key).toBeUndefined();
+            expect(r.tables.c.foreign_keys[0].references.table).toBe('a');
+        });
+
+        test('composite ref keeps referential actions and swaps sides for < (#173)', () => {
+            const r = converter.parse(`
+                Table a { x int\n y int }
+                Table b { x int\n y int }
+                Ref: a.(x, y) < b.(x, y) [delete: cascade, update: set null]`);
+            expect(r.errors).toEqual([]);
+            expect(r.tables.b.foreign_keys).toEqual([
+                {
+                    columns: ['x', 'y'],
+                    references: { table: 'a', columns: ['x', 'y'] },
+                    cardinality: 'many-to-one',
+                    on_delete: 'CASCADE',
+                    on_update: 'SET NULL',
+                },
+            ]);
+            expect(r.tables.a.foreign_keys).toBeUndefined();
+        });
+
+        test('composite ref with an unknown column is skipped with a warning (#173)', () => {
+            const r = converter.parse(`
+                Table a { x int\n y int }
+                Table b { x int\n y int }
+                Ref: b.(x, z) > a.(x, y)`);
+            expect(r.warnings).toEqual(['Ref b.x,z > a.x,y skipped: unknown column "z"']);
+            expect(r.tables.b.foreign_keys).toBeUndefined();
+        });
+
+        test('reads primary keys from an indexes block (#173)', () => {
+            const r = converter.parse(`
+                Table t {
+                    a int
+                    "b c" int
+                    d int
+                    indexes {
+                        (a, "b c") [pk]
+                        d [unique]
+                        (a, d) [name: 'ix']
+                    }
+                }
+                Table u {
+                    id int
+                    indexes { id [pk] }
+                }`);
+            expect(r.errors).toEqual([]);
+            expect(r.warnings).toEqual([]);
+            expect(r.tables.t.columns.filter(c => c.primary_key).map(c => c.name)).toEqual([
+                'a',
+                'b c',
+            ]);
+            expect(col(r, 'u', 'id').primary_key).toBe(true);
         });
 
         test('puts the FK on the many side for <', () => {
@@ -234,6 +293,54 @@ describe('DbmlConverter', () => {
             expect(converter.parse('Table a { id int }\nRef: a > a.id').errors[0]).toMatch(
                 /table\.column/
             );
+        });
+    });
+
+    describe('composite keys (#173)', () => {
+        const data = {
+            tables: {
+                order_lines: {
+                    columns: [
+                        { name: 'order_id', type: 'INTEGER', primary_key: true },
+                        { name: 'line no', type: 'INTEGER', primary_key: true },
+                    ],
+                },
+                shipments: {
+                    columns: [
+                        { name: 'id', type: 'INTEGER', primary_key: true },
+                        { name: 'order_id', type: 'INTEGER' },
+                        { name: 'line_no', type: 'INTEGER' },
+                    ],
+                    foreign_keys: [
+                        {
+                            columns: ['order_id', 'line_no'],
+                            references: { table: 'order_lines', columns: ['order_id', 'line no'] },
+                            cardinality: 'one-to-one',
+                            on_delete: 'CASCADE',
+                        },
+                    ],
+                },
+            },
+        };
+
+        test('writes a composite PK as an indexes block and a composite FK as one ref', () => {
+            const { text, warnings } = converter.toDbml(data);
+            expect(warnings).toEqual([]);
+            expect(text).toContain('    order_id INTEGER\n');
+            expect(text).toContain('    indexes {\n        (order_id, "line no") [pk]\n    }');
+            expect(text).toContain('    id INTEGER [pk]\n');
+            expect(text).toContain(
+                'Ref: shipments.(order_id, line_no) - order_lines.(order_id, "line no") [delete: cascade]'
+            );
+            expect(text.match(/^Ref:/gm)).toHaveLength(1);
+        });
+
+        test('round-trips composite keys', () => {
+            const r = converter.parse(converter.toDbml(data).text);
+            expect(r.errors).toEqual([]);
+            expect(r.warnings).toEqual([]);
+            expect(r.tables).toEqual(data.tables);
+            expect(validateYAML({ tables: r.tables }).valid).toBe(true);
         });
     });
 
