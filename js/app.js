@@ -18,11 +18,14 @@ import {
     searchTables,
     deepClone,
     createSVGElement,
-} from './utils.js?v=20261020-171';
-import { stateManager } from './state.js?v=20261020-171';
-import { layoutEngine } from './layout-engine.js?v=20261020-36';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261020-172';
-import { exportManager } from './export.js?v=20261020-172';
+    getUrlParams,
+    parseSourceUrl,
+    fileNameFromUrl,
+} from './utils.js?v=20261020-178';
+import { stateManager } from './state.js?v=20261020-178';
+import { layoutEngine } from './layout-engine.js?v=20261020-178';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261020-178';
+import { exportManager } from './export.js?v=20261020-178';
 import { sqlParser } from './sql-parser.js?v=20261021-1';
 import { mermaidConverter } from './mermaid.js?v=20261007-1';
 import { dbmlConverter } from './dbml.js?v=20261007-1';
@@ -49,6 +52,10 @@ const MAX_SHARE_URL_LENGTH = 8192;
 
 // File types the open-file picker offers (each is routed by detectSchemaFormat)
 const OPEN_FILE_EXTENSIONS = ['.yml', '.yaml', '.sql', '.dbml', '.mmd', '.mermaid'];
+
+// Loading a schema from a ?src= URL: give up after this long, and refuse bigger responses
+const SRC_FETCH_TIMEOUT_MS = 10000;
+const SRC_MAX_BYTES = 2 * 1024 * 1024;
 
 // Elements that can take focus inside a modal
 const MODAL_FOCUSABLE =
@@ -100,6 +107,8 @@ class ERDiagramApp {
         this._joinPathActive = false;
         // Base ("old") tables loaded into the schema diff panel, or null
         this._diffBase = null;
+        // Set while a ?src= load runs: loadYAMLText then asks before replacing the saved diagram
+        this._confirmReplaceSaved = false;
 
         // Focus/solo mode state
         this._focusedGroup = null;
@@ -143,6 +152,9 @@ class ERDiagramApp {
 
         // Check for URL data
         await this.checkURLData();
+
+        // Then a ?src= URL (a share link in the fragment wins, as it is an explicit snapshot)
+        if (!this.yamlData) await this.loadFromSourceParam();
 
         // Restore the saved diagram, or load sample data when nothing is saved
         if (!this.yamlData) {
@@ -271,7 +283,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261020-36', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261020-178', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
@@ -863,6 +875,81 @@ class ERDiagramApp {
     }
 
     /**
+     * Load the schema named by the ?src= URL parameter, if any. Failures are reported in a
+     * toast and leave the saved diagram (or the sample) to load as usual.
+     *
+     * The fetched text goes through the normal importers. The saved diagram is only
+     * replaced after the user agrees (see loadYAMLText); declining keeps it.
+     */
+    async loadFromSourceParam() {
+        const raw = getUrlParams().src;
+        if (raw === undefined) return;
+
+        const { url, error } = parseSourceUrl(raw);
+        if (!url) {
+            showToast(`Could not load ?src=: ${error}`, 'error', 6000);
+            return;
+        }
+        const host = new URL(url).host;
+
+        showToast(`Loading diagram from ${host}...`, 'info');
+        const text = await this.fetchSourceText(url);
+        if (text === null) return;
+
+        this._confirmReplaceSaved = true;
+        try {
+            await this.openText(text, fileNameFromUrl(url) || host);
+        } finally {
+            this._confirmReplaceSaved = false;
+        }
+    }
+
+    /**
+     * Fetch schema text from an https URL, with a timeout and a size cap. Shows an error
+     * toast and returns null on failure.
+     * @param {string} url - A URL accepted by parseSourceUrl
+     * @returns {Promise<string|null>}
+     */
+    async fetchSourceText(url) {
+        const host = new URL(url).host;
+        const fail = reason => {
+            showToast(`Could not load ${host}: ${reason}`, 'error', 8000);
+            return null;
+        };
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), SRC_FETCH_TIMEOUT_MS);
+        try {
+            const response = await fetch(url, {
+                signal: controller.signal,
+                credentials: 'omit',
+                referrerPolicy: 'no-referrer',
+            });
+            if (!response.ok) {
+                return fail(`the server answered ${response.status} ${response.statusText}`.trim());
+            }
+            if (response.url && parseSourceUrl(response.url).url === null) {
+                return fail('it redirected to a URL that is not https');
+            }
+            const declared = Number(response.headers.get('content-length'));
+            if (declared > SRC_MAX_BYTES) return fail('the file is larger than 2 MB');
+            const text = await response.text();
+            if (text.length > SRC_MAX_BYTES) return fail('the file is larger than 2 MB');
+            return text;
+        } catch (error) {
+            if (error.name === 'AbortError') {
+                return fail(`no response within ${SRC_FETCH_TIMEOUT_MS / 1000} seconds`);
+            }
+            // fetch() reports CORS blocks and network failures alike as a TypeError
+            return fail(
+                'the request failed. The server may be unreachable or may not allow requests from this site (CORS).'
+            );
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    /**
      * Handle state changes
      */
     handleStateChange(state, updates) {
@@ -1068,6 +1155,20 @@ class ERDiagramApp {
     }
 
     /**
+     * Ask before incoming text replaces the saved diagram. No question is asked when
+     * nothing is saved, the saved diagram is the untouched sample, or it is identical.
+     * @param {string} incomingYaml
+     * @returns {boolean} Whether loading may go ahead
+     */
+    confirmReplaceSavedDiagram(incomingYaml) {
+        const saved = (stateManager.get('yamlData') || '').trim();
+        if (!saved || saved === incomingYaml.trim() || saved === SAMPLE_DATA.trim()) return true;
+        return window.confirm(
+            'This link loads a diagram from another source. Replace the diagram saved in this browser?'
+        );
+    }
+
+    /**
      * Load YAML text into the diagram (core method).
      * Updates editor panel if open.
      * @param {string} yamlText
@@ -1086,6 +1187,12 @@ class ERDiagramApp {
                 showToast('Invalid YAML: ' + validation.errors[0], 'error');
                 console.error('Validation errors:', validation.errors);
                 this.setEditorStatus('error', validation.errors[0]);
+                return false;
+            }
+
+            // A ?src= load must not silently replace a different saved diagram
+            if (this._confirmReplaceSaved && !this.confirmReplaceSavedDiagram(yamlText)) {
+                showToast('Kept your saved diagram', 'info');
                 return false;
             }
 
@@ -1685,10 +1792,20 @@ class ERDiagramApp {
      * @param {FileSystemFileHandle} [handle] - Kept for Ctrl+S when the file is YAML
      */
     async openFile(file, handle = null) {
-        const content = await file.text();
+        await this.openText(await file.text(), file.name, handle);
+    }
+
+    /**
+     * Import schema text, routed to an importer by the file name's extension or, failing
+     * that, the content. Shared by opened files and ?src= URLs.
+     * @param {string} content
+     * @param {string} name - File name (shown in toasts; its extension picks the format)
+     * @param {FileSystemFileHandle} [handle] - Kept for Ctrl+S when the text is YAML
+     */
+    async openText(content, name, handle = null) {
         this.hideYamlModal();
 
-        switch (detectSchemaFormat(content, file.name)) {
+        switch (detectSchemaFormat(content, name)) {
             case 'mermaid':
                 this.elements.mermaidInput.value = content;
                 await this.importMermaid();
@@ -1700,14 +1817,14 @@ class ERDiagramApp {
             case 'sql':
                 this.elements.sqlInput.value = content;
                 if (await this.importSQL()) {
-                    showToast(`Imported SQL from ${file.name}`, 'success');
+                    showToast(`Imported SQL from ${name}`, 'success');
                 }
                 break;
             default:
                 this.elements.yamlInput.value = content;
                 if (await this.loadYAMLText(content)) {
                     this._fileHandle = handle;
-                    showToast(`Loaded YAML from ${file.name}`, 'success');
+                    showToast(`Loaded YAML from ${name}`, 'success');
                 }
         }
     }

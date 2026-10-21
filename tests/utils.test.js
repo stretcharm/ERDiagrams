@@ -15,6 +15,8 @@ import {
     upsertView,
     replaceTopLevelYamlBlock,
     searchTables,
+    parseSourceUrl,
+    fileNameFromUrl,
 } from '../js/utils.js';
 import jsyaml from 'js-yaml';
 
@@ -966,5 +968,73 @@ describe('searchTables', () => {
         expect(searchTables(tables, 'col:')).toEqual({ tables: [], columns: {} });
         expect(searchTables(undefined, 'id')).toEqual({ tables: [], columns: {} });
         expect(searchTables({ t: {} }, 'x').tables).toEqual([]);
+    });
+});
+
+describe('parseSourceUrl', () => {
+    test('accepts an https URL and returns it normalised', () => {
+        expect(parseSourceUrl('  https://raw.githubusercontent.com/o/r/main/er.yml ')).toEqual({
+            url: 'https://raw.githubusercontent.com/o/r/main/er.yml',
+            error: null,
+        });
+    });
+
+    test('keeps the query string', () => {
+        expect(parseSourceUrl('https://example.com/schema?token=abc&v=1').url).toBe(
+            'https://example.com/schema?token=abc&v=1'
+        );
+    });
+
+    test.each([
+        ['http://example.com/er.yml', 'https'],
+        ['ftp://example.com/er.yml', 'https'],
+        ['file:///etc/passwd', 'https'],
+        ['javascript:alert(1)', 'https'],
+        ['data:text/plain,tables:', 'https'],
+    ])('rejects a non-https URL: %s', (raw, expected) => {
+        const result = parseSourceUrl(raw);
+        expect(result.url).toBeNull();
+        expect(result.error).toContain(expected);
+    });
+
+    test('rejects URLs that do not parse', () => {
+        expect(parseSourceUrl('not a url').url).toBeNull();
+        expect(parseSourceUrl('/relative/er.yml').url).toBeNull();
+    });
+
+    test('rejects empty and missing values', () => {
+        expect(parseSourceUrl('').url).toBeNull();
+        expect(parseSourceUrl('   ').url).toBeNull();
+        expect(parseSourceUrl(null).url).toBeNull();
+        expect(parseSourceUrl(undefined).url).toBeNull();
+    });
+
+    test('rejects credentials in the URL', () => {
+        const result = parseSourceUrl('https://user:pass@example.com/er.yml');
+        expect(result.url).toBeNull();
+        expect(result.error).toContain('credentials');
+    });
+});
+
+describe('fileNameFromUrl', () => {
+    test('returns the last path segment', () => {
+        expect(fileNameFromUrl('https://example.com/a/b/schema.sql')).toBe('schema.sql');
+    });
+
+    test('ignores the query string and fragment', () => {
+        expect(fileNameFromUrl('https://example.com/er.dbml?raw=1#top')).toBe('er.dbml');
+    });
+
+    test('decodes percent-encoded names', () => {
+        expect(fileNameFromUrl('https://example.com/my%20schema.mmd')).toBe('my schema.mmd');
+    });
+
+    test('returns an empty string when the path has no file name', () => {
+        expect(fileNameFromUrl('https://example.com/')).toBe('');
+        expect(fileNameFromUrl('https://example.com/dir/')).toBe('');
+    });
+
+    test('returns an empty string for an invalid URL', () => {
+        expect(fileNameFromUrl('nope')).toBe('');
     });
 });
