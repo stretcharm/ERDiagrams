@@ -138,7 +138,7 @@ tables:
 - **Pan canvas**: Click and drag on empty space
 - **Zoom**: Use zoom buttons, the mouse wheel or a trackpad pinch (zoom follows the cursor)
 - **Table header icons**: Toggle detailed/simple view, column mode and row limit for that table
-- **Visual editing**: Double-click empty canvas to add a table; hover a table for ✎ rename, ¶ description and × delete, or a column for ✎ rename, × delete and ⇢ drag-to-add a foreign key; **+** in a header adds a column. Edits are written into the YAML in place (comments kept), one undo step each — see [YAML_FORMAT.md](documentation/YAML_FORMAT.md#editing-tables-and-columns-on-the-diagram)
+- **Visual editing**: Double-click empty canvas to add a table; hover a table for ✎ rename, ¶ description and × delete, or a column for ✎ rename, × delete and ⇢ drag-to-add a foreign key; **+** in a header adds a column; ▣ above a table moves it to a group or creates one (**Group** by the search box does it for every match), and hovering a group's title shows ✎ rename, a colour picker and × delete. Edits are written into the YAML in place (comments kept), one undo step each — see [YAML_FORMAT.md](documentation/YAML_FORMAT.md#editing-tables-and-columns-on-the-diagram)
 
 ## 🏗️ Architecture
 

@@ -4,18 +4,29 @@ import fs from 'fs';
 import path from 'path';
 import {
     addColumnYaml,
+    addGroupData,
+    addGroupYaml,
     addTableYaml,
     deleteColumnYaml,
+    deleteGroupData,
+    deleteGroupYaml,
     deleteTableData,
     deleteTableYaml,
+    moveTableToGroupData,
+    moveTableToGroupYaml,
     renameColumnData,
     renameColumnYaml,
     renameTableData,
     renameTableYaml,
     setForeignKeyYaml,
+    setGroupColorData,
+    setGroupColorYaml,
+    setGroupNameData,
+    setGroupNameYaml,
     setTableDescriptionYaml,
     yamlScalar,
 } from '../js/yaml-edit.js';
+import { validateYAML } from '../js/utils.js';
 
 const jsyaml = require('js-yaml');
 
@@ -748,5 +759,281 @@ describe('composite foreign keys (#173)', () => {
             const out = deleteColumnYaml(COMPOSITE, 'shipments', 'id');
             expectSameEdit(COMPOSITE, out, data => data.tables.shipments.columns.shift());
         });
+    });
+});
+
+const TABLES_ONLY = SCHEMA.slice(SCHEMA.indexOf('\ntables:') + 1);
+
+describe('addGroupYaml', () => {
+    const group = { name: 'Billing', color: '#ff6b6b', tables: ['orders'] };
+
+    test('appends after the last group, with a block list like its one, keeping comments', () => {
+        const out = addGroupYaml(SCHEMA, 'billing', group);
+        expect(out).toContain(
+            "            - users\n    billing:\n        name: Billing\n        color: '#ff6b6b'\n        tables:\n            - orders\nviews:"
+        );
+        expectSameEdit(SCHEMA, out, data => addGroupData(data, 'billing', group));
+        expect(out).toContain('sales: # sales tables');
+        expect(out).toContain('- tags # tag list');
+    });
+
+    test('writes a flow list when the last group has one, and [] with no tables', () => {
+        const text = `groups:\n  a:\n    name: A\n    tables: [x]\n${TABLES_ONLY}`;
+        const out = addGroupYaml(text, 'b', { name: 'B', tables: ['users', 'tags'] });
+        expect(out).toContain('    tables: [x]\n  b:\n    name: B\n    tables: [users, tags]\n');
+        const empty = addGroupYaml(SCHEMA, 'empty', { name: 'Empty', tables: [] });
+        expect(empty).toContain('    empty:\n        name: Empty\n        tables: []\nviews:');
+        expectSameEdit(SCHEMA, empty, data =>
+            addGroupData(data, 'empty', { name: 'Empty', tables: [] })
+        );
+        expect(validateYAML(load(empty)).valid).toBe(true);
+    });
+
+    test('separates the new group by a blank line when the groups are', () => {
+        const text = `groups:\n  a:\n    name: A\n    tables: [x]\n\n  # Bee\n  b:\n    name: B\n    tables: [y]\n\n${TABLES_ONLY}`;
+        const out = addGroupYaml(text, 'c', { name: 'C', tables: [] });
+        expect(out).toContain('    tables: [y]\n\n  c:\n    name: C\n    tables: []\n\ntables:');
+    });
+
+    test('creates `groups:` before `tables:`, keeping a file header comment first', () => {
+        const text = `# Shop\n${TABLES_ONLY}`;
+        const out = addGroupYaml(text, 'g', group);
+        expect(out.startsWith('# Shop\ngroups:\n    g:\n        name: Billing\n')).toBe(true);
+        expect(out).toContain('        tables: [orders]\n\ntables:\n    # Customers\n    users:');
+        expectSameEdit(text, out, data => addGroupData(data, 'g', group));
+    });
+
+    test('writes `groups:` above a comment heading the tables, after other keys', () => {
+        const text = `settings:\n  detail_mode: simple\n\n# The tables\ntables:\n  a:\n    columns:\n      - name: id\n        type: INT\n`;
+        const out = addGroupYaml(text, 'g', { name: 'G', tables: ['a'] });
+        expect(out).toContain(
+            'simple\n\ngroups:\n  g:\n    name: G\n    tables: [a]\n\n# The tables\ntables:'
+        );
+        expectSameEdit(text, out, data => addGroupData(data, 'g', { name: 'G', tables: ['a'] }));
+        expect(Object.keys(load(out))).toEqual(['settings', 'groups', 'tables']);
+    });
+
+    test('fills a `groups:` key with no entries', () => {
+        const text = `${TABLES_ONLY}groups:\n`;
+        const out = addGroupYaml(text, 'g', group);
+        expect(out).toContain('groups:\n    g:\n        name: Billing\n');
+        expectSameEdit(text, out, data => addGroupData(data, 'g', group));
+    });
+
+    test('quotes names, keys and colours that need it', () => {
+        const out = addGroupYaml(SCHEMA, '2fa', { name: 'true', color: '#000', tables: [] });
+        expect(out).toContain("    '2fa':\n        name: 'true'\n        color: '#000'\n");
+        expect(load(out).groups['2fa']).toEqual({ name: 'true', color: '#000', tables: [] });
+    });
+
+    test('keeps CRLF line endings', () => {
+        const out = addGroupYaml(SCHEMA.replace(/\n/g, '\r\n'), 'g', group);
+        expect(out.replace(/\r\n/g, '')).not.toContain('\n');
+        expect(load(out).groups.g).toEqual(group);
+    });
+
+    test('returns null for an existing key or flow-style groups', () => {
+        expect(addGroupYaml(SCHEMA, 'sales', group)).toBeNull();
+        const flow = `groups: { a: { name: A, tables: [] } }\n${TABLES_ONLY}`;
+        expect(addGroupYaml(flow, 'b', group)).toBeNull();
+    });
+});
+
+describe('setGroupNameYaml', () => {
+    test('changes the display name only, keeping comments', () => {
+        const out = setGroupNameYaml(SCHEMA, 'sales', 'Sales & returns');
+        expect(out).toContain("    sales: # sales tables\n        name: 'Sales & returns'\n");
+        expectSameEdit(SCHEMA, out, data => setGroupNameData(data, 'sales', 'Sales & returns'));
+        expect(out.split('\n').length).toBe(SCHEMA.split('\n').length);
+    });
+
+    test('keeps a comment on the name line and adds a missing name first', () => {
+        const text = `groups:\n  g:\n    name: "G" # label\n    tables: []\n  h:\n    tables: []\n${TABLES_ONLY}`;
+        expect(setGroupNameYaml(text, 'g', 'Gee')).toContain('    name: Gee # label\n');
+        const added = setGroupNameYaml(text, 'h', 'Aitch');
+        expect(added).toContain('  h:\n    name: Aitch\n    tables: []\n');
+        expectSameEdit(text, added, data => setGroupNameData(data, 'h', 'Aitch'));
+    });
+
+    test('returns null for an unknown group or flow-style groups', () => {
+        expect(setGroupNameYaml(SCHEMA, 'nope', 'x')).toBeNull();
+        const flow = `groups: { a: { name: A, tables: [] } }\n${TABLES_ONLY}`;
+        expect(setGroupNameYaml(flow, 'a', 'x')).toBeNull();
+    });
+});
+
+describe('setGroupColorYaml', () => {
+    test('adds a colour after the name', () => {
+        const out = setGroupColorYaml(SCHEMA, 'misc', '#4caf50');
+        expect(out).toContain("        name: Misc\n        color: '#4caf50'\n        tables:\n");
+        expectSameEdit(SCHEMA, out, data => setGroupColorData(data, 'misc', '#4caf50'));
+    });
+
+    test('replaces an existing colour in place, keeping its comment', () => {
+        const text = `groups:\n  g:\n    tables: []\n    color: "#111111" # brand\n${TABLES_ONLY}`;
+        const out = setGroupColorYaml(text, 'g', '#222222');
+        expect(out).toContain("    tables: []\n    color: '#222222' # brand\n");
+        expectSameEdit(text, out, data => setGroupColorData(data, 'g', '#222222'));
+    });
+
+    test('adds a colour first when there is no name', () => {
+        const text = `groups:\n  g:\n    tables: []\n${TABLES_ONLY}`;
+        const out = setGroupColorYaml(text, 'g', '#123456');
+        expect(out).toContain("  g:\n    color: '#123456'\n    tables: []\n");
+        expectSameEdit(text, out, data => setGroupColorData(data, 'g', '#123456'));
+    });
+
+    test('returns null for an unknown group', () => {
+        expect(setGroupColorYaml(SCHEMA, 'nope', '#000000')).toBeNull();
+    });
+});
+
+describe('deleteGroupYaml', () => {
+    test('removes the group and the comment directly above; its tables stay', () => {
+        const text = `groups:\n  # First\n  a:\n    name: A\n    tables: [users]\n\n  # Second\n  b:\n    name: B\n    tables: [orders]\n${TABLES_ONLY}`;
+        const out = deleteGroupYaml(text, 'b');
+        expectSameEdit(text, out, data => deleteGroupData(data, 'b'));
+        expect(out).not.toContain('Second');
+        expect(out).toContain('  # First\n  a:');
+        expect(out).toContain('    tables: [users]\n\ntables:');
+        expect(Object.keys(load(out).tables)).toEqual(['users', 'orders', 'tags']);
+
+        const first = deleteGroupYaml(text, 'a');
+        expectSameEdit(text, first, data => deleteGroupData(data, 'a'));
+        expect(first.startsWith('groups:\n  # Second\n  b:\n')).toBe(true);
+    });
+
+    test('removes a block-list group, keeping the file header comment', () => {
+        const out = deleteGroupYaml(SCHEMA, 'misc');
+        expectSameEdit(SCHEMA, out, data => deleteGroupData(data, 'misc'));
+        expect(out).not.toContain('tag list');
+        expect(out).toContain('        tables: [users, "orders"]\nviews:');
+    });
+
+    test('deleting the last group removes `groups:`, which still validates', () => {
+        const once = deleteGroupYaml(SCHEMA, 'sales');
+        const out = deleteGroupYaml(once, 'misc');
+        expectSameEdit(once, out, data => deleteGroupData(data, 'misc'));
+        expect(out).not.toContain('groups');
+        expect(out.startsWith('# Shop\nviews:\n')).toBe(true);
+        expect(validateYAML(load(out)).valid).toBe(true);
+    });
+
+    test('returns null for an unknown group or flow-style groups', () => {
+        expect(deleteGroupYaml(SCHEMA, 'nope')).toBeNull();
+        expect(deleteGroupYaml(TABLES_ONLY, 'nope')).toBeNull();
+        const flow = `groups: { a: { name: A, tables: [] } }\n${TABLES_ONLY}`;
+        expect(deleteGroupYaml(flow, 'a')).toBeNull();
+    });
+});
+
+describe('moveTableToGroupYaml', () => {
+    test('moves a table from a block list into a flow list, keeping comments', () => {
+        const out = moveTableToGroupYaml(SCHEMA, 'tags', 'sales');
+        expectSameEdit(SCHEMA, out, data => moveTableToGroupData(data, 'tags', 'sales'));
+        expect(out).toContain('        tables: [users, "orders", tags]\n');
+        expect(out).not.toContain('tag list');
+        expect(load(out).groups.misc.tables).toEqual(['users']);
+    });
+
+    test('reads lists with dashes level with `tables:`', () => {
+        const text = `groups:\n  g1:\n    name: G1\n    tables:\n    - users\n    - orders # o\n  g2:\n    name: G2\n    tables:\n    - tags\n${TABLES_ONLY}`;
+        const moved = moveTableToGroupYaml(text, 'users', 'g2');
+        expectSameEdit(text, moved, data => moveTableToGroupData(data, 'users', 'g2'));
+        expect(moved).toContain('    tables:\n    - orders # o\n  g2:\n');
+        expect(moved).toContain('    tables:\n    - tags\n    - users\n');
+        const ungrouped = moveTableToGroupYaml(text, 'orders', null);
+        expectSameEdit(text, ungrouped, data => moveTableToGroupData(data, 'orders', null));
+    });
+
+    test('appends to a block list with its dash indentation and comments intact', () => {
+        const out = moveTableToGroupYaml(SCHEMA, 'orders', 'misc');
+        expectSameEdit(SCHEMA, out, data => moveTableToGroupData(data, 'orders', 'misc'));
+        expect(out).toContain(
+            '            - tags # tag list\n            - users\n            - orders\nviews:'
+        );
+        expect(out).toContain('        tables: [users]\n');
+    });
+
+    test('ungroups a table from every group it is listed in', () => {
+        const out = moveTableToGroupYaml(SCHEMA, 'users', null);
+        expectSameEdit(SCHEMA, out, data => moveTableToGroupData(data, 'users', null));
+        expect(load(out).groups.sales.tables).toEqual(['orders']);
+        expect(load(out).groups.misc.tables).toEqual(['tags']);
+        expect(out).toContain('- tags # tag list\nviews:');
+    });
+
+    test('writes an emptied block list as [] and appends to []', () => {
+        const text = `groups:\n  a:\n    name: A\n    tables:\n      - users\n  b:\n    name: B\n    tables: []\n${TABLES_ONLY}`;
+        const out = moveTableToGroupYaml(text, 'users', 'b');
+        expect(out).toContain(
+            '    name: A\n    tables: []\n  b:\n    name: B\n    tables: [users]\n'
+        );
+        expectSameEdit(text, out, data => moveTableToGroupData(data, 'users', 'b'));
+        expect(validateYAML(load(out)).valid).toBe(true);
+    });
+
+    test('quotes table names that need it', () => {
+        const text = `groups:\n  a:\n    name: A\n    tables:\n      - x\n${TABLES_ONLY}`;
+        expect(moveTableToGroupYaml(text, 'true', 'a')).toContain("      - x\n      - 'true'\n");
+        expect(moveTableToGroupYaml(SCHEMA, 'a b: c', 'sales')).toContain(
+            'tables: [users, "orders", \'a b: c\']'
+        );
+    });
+
+    test('ungrouping without `groups:` changes nothing; moving needs a known group', () => {
+        expect(moveTableToGroupYaml(TABLES_ONLY, 'users', null)).toBe(TABLES_ONLY);
+        expect(moveTableToGroupYaml(TABLES_ONLY, 'users', 'g')).toBeNull();
+        expect(moveTableToGroupYaml(SCHEMA, 'users', 'nope')).toBeNull();
+    });
+
+    test('returns null when a flow-style group may list the table', () => {
+        const flow = `groups:\n  a: { name: A, tables: [users] }\n  b:\n    name: B\n    tables: []\n${TABLES_ONLY}`;
+        expect(moveTableToGroupYaml(flow, 'users', 'b')).toBeNull();
+        expectSameEdit(flow, moveTableToGroupYaml(flow, 'tags', 'b'), data =>
+            moveTableToGroupData(data, 'tags', 'b')
+        );
+    });
+});
+
+describe('sample schema group edits', () => {
+    const sample = fs.readFileSync(path.join(process.cwd(), 'sample_er.yml'), 'utf8');
+    const data = load(sample);
+    const [firstKey, secondKey] = Object.keys(data.groups);
+    const lastTable = Object.keys(data.tables).pop();
+    const moved = data.groups[firstKey].tables[0];
+
+    test('adding a group and moving tables change only those', () => {
+        const group = { name: 'New', color: '#123456', tables: [lastTable] };
+        expectSameEdit(sample, addGroupYaml(sample, 'zz_new', group), d =>
+            addGroupData(d, 'zz_new', group)
+        );
+        expectSameEdit(sample, moveTableToGroupYaml(sample, moved, secondKey), d =>
+            moveTableToGroupData(d, moved, secondKey)
+        );
+        expectSameEdit(sample, moveTableToGroupYaml(sample, moved, null), d =>
+            moveTableToGroupData(d, moved, null)
+        );
+    });
+
+    test('renaming and recolouring a group change only that group', () => {
+        expectSameEdit(sample, setGroupNameYaml(sample, firstKey, 'Renamed'), d =>
+            setGroupNameData(d, firstKey, 'Renamed')
+        );
+        expectSameEdit(sample, setGroupColorYaml(sample, firstKey, '#abcdef'), d =>
+            setGroupColorData(d, firstKey, '#abcdef')
+        );
+    });
+
+    test('deleting every group in turn leaves no `groups:` and no stray blank lines', () => {
+        let text = sample;
+        for (const key of Object.keys(data.groups)) {
+            const next = deleteGroupYaml(text, key);
+            expectSameEdit(text, next, d => deleteGroupData(d, key));
+            expect(next).not.toMatch(/\n\s*\n\s*\n/);
+            text = next;
+        }
+        expect(text).toMatch(/^tables:\r?\n/);
+        expect(validateYAML(load(text)).valid).toBe(true);
     });
 });

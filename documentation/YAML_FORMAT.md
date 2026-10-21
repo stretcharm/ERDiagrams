@@ -277,6 +277,17 @@ Tables and columns can be edited on the diagram and the changes are written back
   hovering a column shows **✎** (rename — foreign keys that reference it are renamed too), **×**
   (delete) and **⇢** — drag it onto another column to make the column a foreign key to that one,
   then choose the cardinality.
+- Hovering a group box shows **✎** (rename — only the group's `name` changes; its key is kept, so
+  a collapsed group stays collapsed), a colour swatch (pick a new `color`) and **×** (delete the
+  group; its tables stay on the diagram, ungrouped; deleting the last group removes `groups:`) in
+  its title.
+- **▣** above a table header moves the table to a group: enter the name of an existing group (case
+  is ignored), a new name to create a group — its key is the name in lower case with other
+  characters replaced by `_`, and it gets a colour no other group uses — or leave it blank to take
+  the table out of its group. The table is placed below the tables of the group it joins, or below
+  the box of the group it leaves. While searching, **Group** beside the search box does the same
+  for every matching table, in one step. A group left with no tables stays in the YAML as
+  `tables: []` but is not drawn until a table is moved back into it.
 
 An edit that would make the schema invalid (e.g. deleting a column another foreign key references)
 is refused. Each edit is made in place in the YAML text, so comments and formatting are kept, and

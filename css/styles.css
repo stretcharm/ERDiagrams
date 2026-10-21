@@ -811,11 +811,70 @@ input:focus {
     display: flex;
 }
 
+/* Group rename / colour / delete controls in the group title, shown on hover/focus */
+.group-actions {
+    display: none;
+    align-items: center;
+    gap: 0.15rem;
+}
+
+.table-group:hover .group-actions,
+.table-group:focus-within .group-actions {
+    display: inline-flex;
+}
+
+.group-rename-btn,
+.group-delete-btn {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 0.85rem;
+    color: inherit;
+    padding: 0 0.2rem;
+    border-radius: 0.2rem;
+    line-height: 1;
+    opacity: 0.8;
+}
+
+.group-rename-btn:hover,
+.group-delete-btn:hover {
+    opacity: 1;
+    background: rgba(0, 0, 0, 0.25);
+}
+
+/* Bordered in the title text colour, as the swatch matches the title background */
+.group-color-input {
+    width: 1rem;
+    height: 1rem;
+    padding: 0;
+    color: inherit;
+    border: 1px solid currentColor;
+    border-radius: 0.2rem;
+    background: none;
+    cursor: pointer;
+}
+
+.group-color-input::-webkit-color-swatch-wrapper {
+    padding: 0;
+}
+
+.group-color-input::-webkit-color-swatch {
+    border: none;
+}
+
+.group-color-input::-moz-color-swatch {
+    border: none;
+}
+
 /* No hover on touch screens: keep the edit controls visible */
 @media (hover: none) {
     .field-actions,
     .table-actions {
         display: flex;
+    }
+
+    .group-actions {
+        display: inline-flex;
     }
 }
 
@@ -826,7 +885,10 @@ input:focus {
         height: 32px;
     }
 
-    .field-action-btn {
+    .field-action-btn,
+    .group-rename-btn,
+    .group-delete-btn,
+    .group-color-input {
         min-width: 28px;
         height: 28px;
     }
