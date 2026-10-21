@@ -348,6 +348,17 @@ The application automatically saves your work to localStorage:
 
 **Copy Link** generates a URL with the diagram embedded. The YAML is compressed and stored in the `#data=` fragment, so it is never sent to a server. Very large diagrams may produce links too long for some apps; a warning is shown when that happens.
 
+**Load from a URL (`?src=`)** keeps a link short and always current. Open the viewer with `?src=<url>` and it fetches the schema from that URL on load, for example a raw GitHub file linked from a README:
+
+```
+https://your-viewer.example/?src=https://raw.githubusercontent.com/you/repo/main/schema.yml
+```
+
+- The file is routed by its extension: `.yml`/`.yaml` as YAML, `.sql`, `.dbml`, `.mmd`/`.mermaid` through the matching importer (anything else is detected from its content). The text goes through the same validation as any other import.
+- Only `https:` URLs are accepted, and the server must allow cross-origin requests (CORS); raw.githubusercontent.com does. Requests time out after 10 seconds and files over 2 MB are refused. Failures show an error toast and the saved diagram (or the sample) loads as usual.
+- If a different diagram is already saved in your browser, you are asked before it is replaced; choose Cancel to keep it. Nothing is asked when nothing is saved, the saved diagram is the untouched sample, or it already matches.
+- A `#data=` share link takes precedence over `?src=` when both are present.
+
 ## 🎯 Performance Optimization
 
 - **Caching**: Table dimensions are cached to avoid recalculation

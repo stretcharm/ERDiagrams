@@ -609,6 +609,52 @@ export function updateUrlParams(params) {
 }
 
 /**
+ * Validate a `?src=` schema URL. Only https: URLs are accepted, and credentials in the
+ * URL are rejected.
+ * @param {string|null|undefined} raw - The raw parameter value
+ * @returns {{url: string|null, error: string|null}} The normalised URL, or why it was rejected
+ */
+export function parseSourceUrl(raw) {
+    const text = String(raw ?? '').trim();
+    if (!text) return { url: null, error: 'The source URL is empty' };
+
+    let parsed;
+    try {
+        parsed = new URL(text);
+    } catch {
+        return { url: null, error: 'The source URL is not a valid URL' };
+    }
+    if (parsed.protocol !== 'https:') {
+        return { url: null, error: 'Only https: source URLs are supported' };
+    }
+    if (parsed.username || parsed.password) {
+        return { url: null, error: 'Source URLs must not contain credentials' };
+    }
+    return { url: parsed.href, error: null };
+}
+
+/**
+ * The file name at the end of a URL's path (query and fragment ignored), used to pick an
+ * importer by extension.
+ * @param {string} url
+ * @returns {string} The decoded file name, or '' when the path has none
+ */
+export function fileNameFromUrl(url) {
+    let pathname;
+    try {
+        pathname = new URL(url).pathname;
+    } catch {
+        return '';
+    }
+    const last = pathname.split('/').pop() || '';
+    try {
+        return decodeURIComponent(last);
+    } catch {
+        return last;
+    }
+}
+
+/**
  * Detect if user prefers dark mode
  * @returns {boolean} True if dark mode is preferred
  */
