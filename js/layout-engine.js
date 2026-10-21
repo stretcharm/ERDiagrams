@@ -1,7 +1,7 @@
 // Layout Engine for ER Diagram Viewer
 
 import { CONFIG, SPACING_MULTIPLIERS } from './config.js?v=20261006-4';
-import { rectanglesOverlap } from './utils.js?v=20261021-176';
+import { rectanglesOverlap, tableForeignKeys } from './utils.js?v=20261021-173';
 
 /**
  * Layout Engine class for calculating table positions
@@ -143,9 +143,20 @@ export class LayoutEngine {
                 ? parsedLimit
                 : this.renderSettings.maxVisibleColumns;
 
+        // Columns in a table-level (composite) FK count as FK columns, as in the renderer
+        const compositeFkColumns = new Set(
+            tableForeignKeys(tableData)
+                .filter(fk => fk.tableLevel)
+                .flatMap(fk => fk.columns)
+        );
         const filtered =
             mode === 'key-ref-only'
-                ? sourceColumns.filter(column => column.primary_key || column.foreign_key)
+                ? sourceColumns.filter(
+                      column =>
+                          column.primary_key ||
+                          column.foreign_key ||
+                          compositeFkColumns.has(column.name)
+                  )
                 : sourceColumns;
 
         return filtered.slice(0, maxVisibleColumns);
@@ -466,8 +477,8 @@ export class LayoutEngine {
         const seen = new Set();
         const edges = [];
         tableNames.forEach(name => {
-            tablesData?.[name]?.columns?.forEach(col => {
-                const target = col.foreign_key?.table;
+            tableForeignKeys(tablesData?.[name]).forEach(fk => {
+                const target = fk.refTable;
                 const key = `${name}→${target}`;
                 if (target && nameSet.has(target) && target !== name && !seen.has(key)) {
                     seen.add(key);
@@ -1088,8 +1099,8 @@ export class LayoutEngine {
         const edgeWeights = {};
         keys.forEach(gk => {
             groupedTables[gk].forEach(tName => {
-                (tablesData?.[tName]?.columns || []).forEach(col => {
-                    const target = tableToGroup[col.foreign_key?.table];
+                tableForeignKeys(tablesData?.[tName]).forEach(fk => {
+                    const target = tableToGroup[fk.refTable];
                     if (target && target !== gk) {
                         const pairKey = gk < target ? `${gk}|${target}` : `${target}|${gk}`;
                         edgeWeights[pairKey] = (edgeWeights[pairKey] || 0) + 1;
@@ -1543,8 +1554,8 @@ export class LayoutEngine {
         const edges = [];
         blocks.forEach(block => {
             block.tables.forEach(tableName => {
-                (tablesData?.[tableName]?.columns || []).forEach(col => {
-                    const targetGroup = tableToGroup[col.foreign_key?.table];
+                tableForeignKeys(tablesData?.[tableName]).forEach(fk => {
+                    const targetGroup = tableToGroup[fk.refTable];
                     const key = `${block.key}→${targetGroup}`;
                     if (targetGroup && targetGroup !== block.key && !seen.has(key)) {
                         seen.add(key);

@@ -368,3 +368,42 @@ erDiagram
         });
     });
 });
+
+describe('MermaidConverter composite foreign keys (#173)', () => {
+    const compositeSchema = {
+        tables: {
+            order_lines: {
+                columns: [
+                    { name: 'order_id', type: 'INT', primary_key: true },
+                    { name: 'line_no', type: 'INT', primary_key: true },
+                ],
+            },
+            shipments: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'order_id', type: 'INT' },
+                    { name: 'line_no', type: 'INT' },
+                ],
+                foreign_keys: [
+                    {
+                        columns: ['order_id', 'line_no'],
+                        references: { table: 'order_lines', columns: ['order_id', 'line_no'] },
+                        cardinality: 'many-to-one',
+                        on_delete: 'CASCADE',
+                    },
+                ],
+            },
+        },
+    };
+
+    test('writes a composite FK as one relationship and marks its columns FK', () => {
+        const { text, warnings } = new MermaidConverter().toMermaid(compositeSchema);
+        expect(text).toContain('        INT order_id FK\n');
+        expect(text).toContain('        INT line_no FK\n');
+        expect(text.match(/order_lines \|\|--o\{ shipments/g)).toHaveLength(1);
+        expect(text).toContain('order_lines ||--o{ shipments : "order_id, line_no"');
+        expect(warnings.join('\n')).toContain(
+            'Mermaid has no composite foreign keys; each was written as one relationship'
+        );
+    });
+});

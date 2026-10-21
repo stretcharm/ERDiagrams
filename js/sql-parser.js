@@ -551,7 +551,34 @@ export class SQLParser {
                 );
                 continue;
             }
-            // The schema has no composite foreign key: each column is linked to its positional counterpart
+            const findColumn = (tbl, name) =>
+                tbl && tbl.columns.find(c => c.name.toLowerCase() === name.toLowerCase());
+            if (fk.columns.length > 1) {
+                // A composite foreign key goes in the table-level foreign_keys list as one entry
+                const cols = fk.columns.map(name => findColumn(table, name));
+                const missing = fk.columns.filter((_, i) => !cols[i]);
+                missing.forEach(columnName => {
+                    errors.push(
+                        `ALTER TABLE references unknown column "${columnName}" in table "${fk.tableName}"`
+                    );
+                });
+                if (missing.length) continue;
+                const entry = {
+                    columns: cols.map(c => c.name),
+                    references: {
+                        table: refTableName,
+                        columns: refColumns.map(
+                            name => findColumn(declaredRefTable, name)?.name || name
+                        ),
+                    },
+                    cardinality: 'many-to-one',
+                };
+                if (fk.onDelete) entry.on_delete = fk.onDelete;
+                if (fk.onUpdate) entry.on_update = fk.onUpdate;
+                if (!table.foreign_keys) table.foreign_keys = [];
+                table.foreign_keys.push(entry);
+                continue;
+            }
             fk.columns.forEach((columnName, i) => {
                 const refCol =
                     declaredRefTable &&
@@ -928,6 +955,19 @@ export class SQLParser {
                     if (col.foreign_key.on_update) {
                         lines.push(`          on_update: ${col.foreign_key.on_update}`);
                     }
+                }
+            }
+            const list = names => `[${names.map(n => this.yamlScalar(n)).join(', ')}]`;
+            if (tableData.foreign_keys?.length) {
+                lines.push(`    foreign_keys:`);
+                for (const fk of tableData.foreign_keys) {
+                    lines.push(`      - columns: ${list(fk.columns)}`);
+                    lines.push(`        references:`);
+                    lines.push(`          table: ${this.yamlScalar(fk.references.table)}`);
+                    lines.push(`          columns: ${list(fk.references.columns)}`);
+                    lines.push(`        cardinality: "${fk.cardinality || 'many-to-one'}"`);
+                    if (fk.on_delete) lines.push(`        on_delete: ${fk.on_delete}`);
+                    if (fk.on_update) lines.push(`        on_update: ${fk.on_update}`);
                 }
             }
             lines.push('');

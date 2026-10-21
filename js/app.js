@@ -22,37 +22,40 @@ import {
     getUrlParams,
     parseSourceUrl,
     fileNameFromUrl,
-} from './utils.js?v=20261021-176';
-import { stateManager } from './state.js?v=20261021-176';
-import { layoutEngine } from './layout-engine.js?v=20261021-176';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261021-176';
-import { exportManager } from './export.js?v=20261021-176';
-import { sqlParser } from './sql-parser.js?v=20261021-1';
-import { mermaidConverter } from './mermaid.js?v=20261007-1';
-import { dbmlConverter } from './dbml.js?v=20261007-1';
-import { plantUmlConverter } from './plantuml.js?v=20261007-1';
-import { dataDictionaryGenerator } from './data-dictionary.js?v=20261020-172';
+    tableForeignKeys,
+} from './utils.js?v=20261021-173';
+import { stateManager } from './state.js?v=20261021-173';
+import { layoutEngine } from './layout-engine.js?v=20261021-173';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261021-173';
+import { exportManager } from './export.js?v=20261021-173';
+import { sqlParser } from './sql-parser.js?v=20261021-173';
+import { mermaidConverter } from './mermaid.js?v=20261021-173';
+import { dbmlConverter } from './dbml.js?v=20261021-173';
+import { plantUmlConverter } from './plantuml.js?v=20261021-173';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261021-173';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
     diffSchemas,
     hasChanges,
     diffMarks,
     describeChange,
+    describeForeignKey,
     detectSchemaFormat,
     generateMigrationSQL,
-} from './schema-diff.js?v=20261020-172';
+} from './schema-diff.js?v=20261021-173';
 import {
     addColumnYaml,
     addTableYaml,
     deleteColumnYaml,
     deleteTableData,
     deleteTableYaml,
+    renameColumnData,
     renameColumnYaml,
     renameTableData,
     renameTableYaml,
     setForeignKeyYaml,
     setTableDescriptionYaml,
-} from './yaml-edit.js?v=20261020-168';
+} from './yaml-edit.js?v=20261021-173';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -294,7 +297,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261021-176', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261021-173', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
@@ -1384,7 +1387,7 @@ class ERDiagramApp {
         }
 
         const relCount = Object.values(result.tables).reduce(
-            (sum, t) => sum + t.columns.filter(c => c.foreign_key).length,
+            (sum, t) => sum + tableForeignKeys(t).length,
             0
         );
         showToast(
@@ -1527,7 +1530,7 @@ class ERDiagramApp {
         }
 
         const relCount = Object.values(result.tables).reduce(
-            (sum, t) => sum + t.columns.filter(c => c.foreign_key).length,
+            (sum, t) => sum + tableForeignKeys(t).length,
             0
         );
         showToast(`Imported ${tableCount} tables and ${relCount} refs from DBML`, 'success');
@@ -2704,22 +2707,31 @@ class ERDiagramApp {
             const newName = input?.trim();
             if (!newName || newName === columnName) return;
             this.commitSchemaEdit(
-                data => {
-                    findColumn(data).name = newName;
-                    // Keep foreign keys that point at the column
-                    Object.values(data.tables).forEach(table =>
-                        (table.columns || []).forEach(column => {
-                            const fk = column.foreign_key;
-                            if (fk?.table === tableName && fk.column === columnName) {
-                                fk.column = newName;
-                            }
-                        })
-                    );
-                },
+                // Keeps foreign keys (composite ones too) that name the column
+                data => renameColumnData(data, tableName, columnName, newName),
                 text => renameColumnYaml(text, tableName, columnName, newName),
                 `Renamed ${tableName}.${columnName} to ${newName}`
             );
         } else if (action === 'delete') {
+            // A composite FK can't lose one of its columns, here or in the table it references
+            const usedBy = Object.entries(this.yamlData.tables).flatMap(([name, t]) =>
+                tableForeignKeys(t)
+                    .filter(fk => fk.tableLevel)
+                    .filter(
+                        fk =>
+                            (name === tableName && fk.columns.includes(columnName)) ||
+                            (fk.refTable === tableName && fk.refColumns.includes(columnName))
+                    )
+                    .map(fk => `${name} (${fk.columns.join(', ')}) → ${fk.refTable}`)
+            );
+            if (usedBy.length > 0) {
+                showToast(
+                    `Can't delete ${tableName}.${columnName}: used by foreign key ${usedBy.join(', ')}`,
+                    'warning',
+                    6000
+                );
+                return;
+            }
             if (!window.confirm(`Delete column ${tableName}.${columnName} from the YAML?`)) return;
             this.commitSchemaEdit(
                 data => {
@@ -2803,12 +2815,17 @@ class ERDiagramApp {
                 }
             );
         } else if (action === 'delete') {
+            // Column and composite FKs from other tables; a self-reference doesn't block it
             const references = Object.entries(this.yamlData.tables).flatMap(([name, t]) =>
                 name === tableName
                     ? []
-                    : (t.columns || [])
-                          .filter(column => column?.foreign_key?.table === tableName)
-                          .map(column => `${name}.${column.name}`)
+                    : tableForeignKeys(t)
+                          .filter(fk => fk.refTable === tableName)
+                          .map(fk =>
+                              fk.tableLevel
+                                  ? `${name} (${fk.columns.join(', ')})`
+                                  : `${name}.${fk.columns[0]}`
+                          )
             );
             if (references.length > 0) {
                 showToast(
@@ -4365,6 +4382,8 @@ class ERDiagramApp {
                     ...t.changedColumns.map(
                         c => `${c.name}: ${c.changes.map(describeChange).join(', ')}`
                     ),
+                    ...t.addedForeignKeys.map(fk => `+ FK ${describeForeignKey(fk)}`),
+                    ...t.removedForeignKeys.map(fk => `− FK ${describeForeignKey(fk)} (removed)`),
                     ...(t.description ? ['description changed'] : []),
                 ],
             }))

@@ -122,19 +122,14 @@ function mappingKeys(lines, start, end, indent) {
 }
 
 /**
- * Locate a table's `columns:` list and its items.
- * @returns {{table: Object, end: number, items: Array<Object>}|null}
+ * Items of the block list under the `key:` line at `keyIdx` of a table's mapping.
+ * @returns {{end: number, items: Array<Object>}|null} null if it isn't a block list
  */
-function findColumns(lines, tableName) {
-    const table = listTables(lines).find(t => t.name === tableName);
-    if (!table || table.propIndent < 0) return null;
-    const colIdx = mappingKeys(lines, table.start + 1, table.end, table.propIndent).columns;
-    if (colIdx === undefined || parseKey(lines[colIdx]).value !== '') return null;
-
+function blockListItems(lines, keyIdx, table) {
     const items = [];
     let dashIndent = -1;
-    let last = colIdx;
-    for (let i = colIdx + 1; i < table.end; i++) {
+    let last = keyIdx;
+    for (let i = keyIdx + 1; i < table.end; i++) {
         if (!isContent(lines[i])) continue;
         const indent = indentOf(lines[i]);
         const isDash = /^-(\s|$)/.test(lines[i].trim());
@@ -147,7 +142,6 @@ function findColumns(lines, tableName) {
         last = i;
         items[items.length - 1].end = i + 1;
     }
-    if (items.length === 0) return null;
 
     items.forEach(item => {
         const first = parseKey(lines[item.start]);
@@ -161,10 +155,27 @@ function findColumns(lines, tableName) {
         }
         item.keys =
             item.keyIndent < 0 ? {} : mappingKeys(lines, item.start, item.end, item.keyIndent);
+    });
+    return { end: last + 1, items };
+}
+
+/**
+ * Locate a table's `columns:` list and its items.
+ * @returns {{table: Object, end: number, items: Array<Object>}|null}
+ */
+function findColumns(lines, tableName) {
+    const table = listTables(lines).find(t => t.name === tableName);
+    if (!table || table.propIndent < 0) return null;
+    const colIdx = mappingKeys(lines, table.start + 1, table.end, table.propIndent).columns;
+    if (colIdx === undefined || parseKey(lines[colIdx]).value !== '') return null;
+
+    const list = blockListItems(lines, colIdx, table);
+    if (!list || list.items.length === 0) return null;
+    list.items.forEach(item => {
         const nameIdx = item.keys.name;
         item.name = nameIdx === undefined ? null : unquote(parseKey(lines[nameIdx]).value);
     });
-    return { table, end: last + 1, items };
+    return { table, end: list.end, items: list.items };
 }
 
 function findColumn(lines, tableName, columnName) {
@@ -208,22 +219,38 @@ export function addColumnYaml(text, tableName, column) {
 }
 
 /**
- * Remove a column (its whole list item) from a table.
+ * Remove a column (its whole list item) from a table. Refused (null) while a composite foreign
+ * key lists it, in its own table or as a referenced column.
  * @param {string} text - YAML source
  * @param {string} tableName - Table key under `tables:`
  * @param {string} columnName - Column to remove
- * @returns {string|null} Patched YAML, or null if it can't be patched
+ * @returns {string|null} Patched YAML, or null if it can't be patched or is in use
  */
 export function deleteColumnYaml(text, tableName, columnName) {
     const { eol, lines } = split(text);
     const item = findColumn(lines, tableName, columnName);
     if (!item) return null;
+    const composite = compositeForeignKeys(lines, columnName);
+    if (!composite) return null;
+    for (const fk of composite) {
+        const lists = [];
+        if (fk.owner === tableName) lists.push(readNameList(lines, fk.columnsIdx));
+        if (fk.ref.table === tableName) {
+            const pair = fk.ref.pairs?.find(([key]) => key === 'columns');
+            lists.push(
+                fk.ref.pairs
+                    ? pair && flowListItems(pair[1])?.map(unquote)
+                    : readNameList(lines, fk.ref.columnsIdx)
+            );
+        }
+        if (lists.some(list => !list || list.includes(columnName))) return null;
+    }
     lines.splice(item.start, item.end - item.start);
     return lines.join(eol);
 }
 
 /**
- * Rename a column and every foreign key that references it.
+ * Rename a column and every foreign key that names it, composite ones included.
  * @param {string} text - YAML source
  * @param {string} tableName - Table key under `tables:`
  * @param {string} oldName - Current column name
@@ -259,7 +286,53 @@ export function renameColumnYaml(text, tableName, oldName, newName) {
             }
         }
     }
+
+    // Composite FKs: the table's own `columns` lists, and `references.columns` pointing here
+    const composite = compositeForeignKeys(lines, oldName);
+    if (!composite) return null;
+    for (const fk of composite) {
+        if (fk.owner === tableName && !renameInNameList(lines, fk.columnsIdx, oldName, newName)) {
+            return null;
+        }
+        if (fk.ref.table !== tableName) continue;
+        if (fk.ref.pairs) {
+            const pair = fk.ref.pairs.find(([key]) => key === 'columns');
+            const renamed = pair && renameInFlowList(pair[1], oldName, newName);
+            if (!renamed) return null;
+            pair[1] = renamed;
+            setValue(lines, fk.ref.flowIdx, formatFlowMap(fk.ref.pairs));
+        } else if (!renameInNameList(lines, fk.ref.columnsIdx, oldName, newName)) {
+            return null;
+        }
+    }
     return lines.join(eol);
+}
+
+/**
+ * The parsed-data side of renameColumnYaml: rename a column and every foreign key that names
+ * it, composite ones included. Edits `data` in place.
+ * @param {Object} data - Parsed schema
+ * @param {string} tableName - Table holding the column
+ * @param {string} oldName - Current column name
+ * @param {string} newName - New column name
+ */
+export function renameColumnData(data, tableName, oldName, newName) {
+    const renameIn = list => list.map(name => (name === oldName ? newName : name));
+    const column = (data.tables[tableName].columns || []).find(c => c?.name === oldName);
+    if (column) column.name = newName;
+    Object.entries(data.tables).forEach(([name, table]) => {
+        (table?.columns || []).forEach(col => {
+            const fk = col?.foreign_key;
+            if (fk?.table === tableName && fk.column === oldName) fk.column = newName;
+        });
+        (Array.isArray(table?.foreign_keys) ? table.foreign_keys : []).forEach(fk => {
+            if (name === tableName && Array.isArray(fk?.columns)) fk.columns = renameIn(fk.columns);
+            const ref = fk?.references;
+            if (ref?.table === tableName && Array.isArray(ref.columns)) {
+                ref.columns = renameIn(ref.columns);
+            }
+        });
+    });
 }
 
 /**
@@ -345,6 +418,163 @@ function foreignKeys(lines, name) {
 }
 
 const fkTarget = (lines, ref) => unquote(parseKey(lines[ref.tableIdx]).value);
+
+/**
+ * Split a one-line flow mapping, `{ table: x, columns: [a, b] }`, into [key, raw value] pairs.
+ * @param {string} value - Flow mapping text
+ * @returns {Array<[string, string]>|null} null if it isn't a simple flow mapping
+ */
+function parseFlowMap(value) {
+    if (!/^\{.*\}$/.test(value)) return null;
+    const parts = [];
+    let depth = 0;
+    let quote = null;
+    let current = '';
+    for (const ch of value.slice(1, -1)) {
+        if (quote) {
+            if (ch === quote) quote = null;
+        } else if (ch === "'" || ch === '"') {
+            quote = ch;
+        } else if (ch === '[' || ch === '{') {
+            depth++;
+        } else if (ch === ']' || ch === '}') {
+            depth--;
+        } else if (ch === ',' && depth === 0) {
+            parts.push(current);
+            current = '';
+            continue;
+        }
+        current += ch;
+    }
+    if (current.trim()) parts.push(current);
+    const pairs = parts.map(part => part.trim().match(/^([\w-]+)\s*:\s*(.*)$/));
+    return pairs.every(Boolean) ? pairs.map(m => [m[1], m[2].trim()]) : null;
+}
+
+const formatFlowMap = pairs => `{ ${pairs.map(([key, value]) => `${key}: ${value}`).join(', ')} }`;
+
+/**
+ * Raw items of a flat flow list, `[a, 'b c']`.
+ * @returns {string[]|null} null if it isn't a flat flow list
+ */
+function flowListItems(value) {
+    if (!/^\[.*\]$/.test(value) || /[[\]{}]/.test(value.slice(1, -1))) return null;
+    return [...value.slice(1, -1).matchAll(FLOW_ITEM)].map(m => m[1].trim());
+}
+
+/**
+ * Rename a name in a flat flow list.
+ * @returns {string|null} The new list text, or null if it isn't a flat flow list
+ */
+function renameInFlowList(value, oldName, newName) {
+    const items = flowListItems(value);
+    if (!items) return null;
+    const renamed = items.map(raw => (unquote(raw) === oldName ? yamlScalar(newName) : raw));
+    return `[${renamed.join(', ')}]`;
+}
+
+/**
+ * The block-style list of scalars under the `key:` line at `idx`.
+ * @returns {Array<{idx: number, m: Array}>|null} Its items, or null if one isn't a plain scalar
+ */
+function blockNameItems(lines, idx) {
+    const items = [];
+    const end = blockEnd(lines, idx, parseKey(lines[idx]).prefix.length);
+    for (let i = idx + 1; i < end; i++) {
+        if (!isContent(lines[i])) continue;
+        const m = lines[i].match(LIST_ITEM);
+        if (!m) return null;
+        items.push({ idx: i, m });
+    }
+    return items;
+}
+
+/**
+ * Names in the list held by the `key:` line at `idx`, written flow- or block-style.
+ * @returns {string[]|null} null if it can't be read
+ */
+function readNameList(lines, idx) {
+    const { value } = parseKey(lines[idx]);
+    if (value !== '') return flowListItems(value)?.map(unquote) || null;
+    return blockNameItems(lines, idx)?.map(({ m }) => unquote(m[2])) || null;
+}
+
+/**
+ * Rename a name in the list held by the `key:` line at `idx`, written flow- or block-style.
+ * Edits `lines` in place, without changing the line count.
+ * @returns {boolean} false if it can't be patched
+ */
+function renameInNameList(lines, idx, oldName, newName) {
+    const { value } = parseKey(lines[idx]);
+    if (value !== '') {
+        const renamed = renameInFlowList(value, oldName, newName);
+        if (renamed === null) return false;
+        setValue(lines, idx, renamed);
+        return true;
+    }
+    const items = blockNameItems(lines, idx);
+    if (!items) return false;
+    items
+        .filter(({ m }) => unquote(m[2]) === oldName)
+        .forEach(({ idx: i, m }) => {
+            lines[i] = `${m[1]}${yamlScalar(newName)}${m[3] || ''}`;
+        });
+    return true;
+}
+
+/**
+ * Every table-level (composite) `foreign_keys` entry with a readable `columns` key and
+ * `references` mapping (block, or a one-line flow mapping), by the table holding it.
+ * @param {string[]} lines - YAML lines
+ * @param {string} name - Table or column name the caller is looking for
+ * @returns {Array<{owner: string, columnsIdx: number, ref: {table: string, tableIdx?: number,
+ *     columnsIdx?: number, flowIdx?: number, pairs?: Array}}>|null} null if a part that can't be
+ *     read mentions `name`
+ */
+function compositeForeignKeys(lines, name) {
+    const result = [];
+    const mentions = (from, to) => lines.slice(from, to).some(line => line.includes(name));
+    for (const table of listTables(lines)) {
+        if (table.propIndent < 0) continue;
+        const idx = mappingKeys(lines, table.start + 1, table.end, table.propIndent).foreign_keys;
+        if (idx === undefined) continue;
+        const end = blockEnd(lines, idx, table.propIndent);
+        const list = parseKey(lines[idx]).value === '' ? blockListItems(lines, idx, table) : null;
+        if (!list) {
+            if (mentions(idx, end)) return null;
+            continue;
+        }
+        for (const item of list.items) {
+            const { columns, references } = item.keys;
+            const unreadable = () => mentions(item.start, item.end);
+            if (columns === undefined || references === undefined) {
+                if (unreadable()) return null;
+                continue;
+            }
+            const refValue = parseKey(lines[references]).value;
+            let ref = null;
+            if (refValue === '') {
+                const refEnd = blockEnd(lines, references, item.keyIndent);
+                const sub = childIndent(lines, references, refEnd);
+                const keys = mappingKeys(lines, references + 1, refEnd, sub);
+                if (keys.table !== undefined && keys.columns !== undefined) {
+                    const refTable = unquote(parseKey(lines[keys.table]).value);
+                    ref = { table: refTable, tableIdx: keys.table, columnsIdx: keys.columns };
+                }
+            } else {
+                const pairs = parseFlowMap(refValue);
+                const tablePair = pairs?.find(([key]) => key === 'table');
+                if (tablePair) ref = { table: unquote(tablePair[1]), flowIdx: references, pairs };
+            }
+            if (!ref) {
+                if (unreadable()) return null;
+                continue;
+            }
+            result.push({ owner: table.name, columnsIdx: columns, ref });
+        }
+    }
+    return result;
+}
 
 /**
  * Rename (or, with newName null, remove) a table in an entry's list of table names, e.g. a
@@ -503,6 +733,18 @@ export function renameTableYaml(text, oldName, newName) {
     refs.filter(ref => fkTarget(lines, ref) === oldName).forEach(ref =>
         setValue(lines, ref.tableIdx, yamlScalar(newName))
     );
+    const composite = compositeForeignKeys(lines, oldName);
+    if (!composite) return null;
+    composite
+        .filter(fk => fk.ref.table === oldName)
+        .forEach(({ ref }) => {
+            if (!ref.pairs) {
+                setValue(lines, ref.tableIdx, yamlScalar(newName));
+                return;
+            }
+            ref.pairs.find(([k]) => k === 'table')[1] = yamlScalar(newName);
+            setValue(lines, ref.flowIdx, formatFlowMap(ref.pairs));
+        });
     const key = parseKey(lines[table.start]);
     lines[table.start] = `${key.prefix}${yamlScalar(newName)}:${key.comment}`;
     if (!editTableRefs(lines, oldName, newName)) return null;
@@ -521,6 +763,10 @@ export function deleteTableYaml(text, tableName) {
     if (!listTables(lines).some(t => t.name === tableName)) return null;
     const refs = foreignKeys(lines, tableName);
     if (!refs || refs.some(ref => ref.owner !== tableName && fkTarget(lines, ref) === tableName)) {
+        return null;
+    }
+    const composite = compositeForeignKeys(lines, tableName);
+    if (!composite || composite.some(fk => fk.owner !== tableName && fk.ref.table === tableName)) {
         return null;
     }
     if (!editTableRefs(lines, tableName, null)) return null;
@@ -584,11 +830,14 @@ export function renameTableData(data, oldName, newName) {
         Object.fromEntries(Object.entries(obj).map(([k, v]) => [k === oldName ? newName : k, v]));
     const renameIn = list => list.map(name => (name === oldName ? newName : name));
     data.tables = renameKey(data.tables);
-    Object.values(data.tables).forEach(table =>
+    Object.values(data.tables).forEach(table => {
         (table.columns || []).forEach(column => {
             if (column?.foreign_key?.table === oldName) column.foreign_key.table = newName;
-        })
-    );
+        });
+        (Array.isArray(table.foreign_keys) ? table.foreign_keys : []).forEach(fk => {
+            if (fk?.references?.table === oldName) fk.references.table = newName;
+        });
+    });
     Object.values(data.groups || {}).forEach(group => {
         if (Array.isArray(group?.tables)) group.tables = renameIn(group.tables);
     });

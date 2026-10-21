@@ -1,10 +1,12 @@
 // Schema diff: compare a base ("old") schema with the current ("new") one and
-// draft the ALTER statements between them. Pure functions with no DOM or module
+// draft the ALTER statements between them. Pure functions with no DOM
 // dependencies; the SQL helpers (quoting, type mapping) are passed in.
 //
 // Tables and columns are matched by exact name, so a rename shows up as a
 // removal plus an addition. (Case-insensitive matching would be a possible
 // improvement for schemas that round-trip through case-folding databases.)
+
+import { tableForeignKeys } from './utils.js?v=20261021-173';
 
 // Column properties compared, in the order changes are reported
 const COLUMN_PROPERTIES = ['type', 'not_null', 'primary_key', 'unique', 'default', 'foreign_key'];
@@ -66,14 +68,45 @@ const columnMap = table =>
     new Map((table?.columns || []).filter(c => c?.name).map(c => [c.name, c]));
 
 /**
+ * Comparable values of a table's table-level (composite) foreign keys. Per-column
+ * foreign_key mappings are compared as column properties instead.
+ * @param {Object} table
+ * @returns {Object[]} { columns, table, refColumns, cardinality, on_delete, on_update }
+ */
+const compositeForeignKeys = table =>
+    tableForeignKeys(table)
+        .filter(fk => fk.tableLevel && fk.refTable)
+        .map(fk => ({
+            columns: fk.columns,
+            table: fk.refTable,
+            refColumns: fk.refColumns,
+            cardinality: fk.cardinality ?? null,
+            on_delete: normalizeAction(fk.on_delete),
+            on_update: normalizeAction(fk.on_update),
+        }));
+
+/**
+ * Entries of `list` with no equal entry in `other`.
+ * @param {Object[]} list
+ * @param {Object[]} other
+ * @returns {Object[]}
+ */
+const missingFrom = (list, other) => {
+    const keys = new Set(other.map(item => JSON.stringify(item)));
+    return list.filter(item => !keys.has(JSON.stringify(item)));
+};
+
+/**
  * Diff two schemas. Each argument is a parsed model ({ tables }) or a bare
  * tables mapping.
  * @param {Object} oldData - Base ("old") schema
  * @param {Object} newData - Current ("new") schema
  * @returns {{addedTables: string[], removedTables: string[], changedTables: Object[]}}
  *     changedTables entries are { name, addedColumns, removedColumns, changedColumns,
- *     description }: changedColumns holds { name, changes: [{ property, from, to }] }
- *     and description is { from, to } or null
+ *     addedForeignKeys, removedForeignKeys, description }: changedColumns holds
+ *     { name, changes: [{ property, from, to }] }, the foreign key lists hold table-level
+ *     (composite) FKs (a changed one is removed and added) and description is
+ *     { from, to } or null
  */
 export function diffSchemas(oldData, newData) {
     const oldTables = oldData?.tables || oldData || {};
@@ -91,11 +124,15 @@ export function diffSchemas(oldData, newData) {
         }
         const oldColumns = columnMap(oldTables[name]);
         const newColumns = columnMap(newTable);
+        const oldFks = compositeForeignKeys(oldTables[name]);
+        const newFks = compositeForeignKeys(newTable);
         const entry = {
             name,
             addedColumns: [...newColumns.keys()].filter(c => !oldColumns.has(c)),
             removedColumns: [...oldColumns.keys()].filter(c => !newColumns.has(c)),
             changedColumns: [],
+            addedForeignKeys: missingFrom(newFks, oldFks),
+            removedForeignKeys: missingFrom(oldFks, newFks),
             description: null,
         };
 
@@ -127,6 +164,8 @@ export function diffSchemas(oldData, newData) {
             entry.addedColumns.length ||
             entry.removedColumns.length ||
             entry.changedColumns.length ||
+            entry.addedForeignKeys.length ||
+            entry.removedForeignKeys.length ||
             entry.description
         ) {
             result.changedTables.push(entry);
@@ -182,6 +221,22 @@ const fkLabel = fk => {
     ].filter(Boolean);
     return `${fk.table}.${fk.column}${extras.length ? ` (${extras.join(', ')})` : ''}`;
 };
+
+/**
+ * Human-readable description of a table-level (composite) foreign key from a diff's
+ * addedForeignKeys / removedForeignKeys, e.g. "(a, b) → parent (x, y) (many-to-one)".
+ * @param {Object} fk
+ * @returns {string}
+ */
+export function describeForeignKey(fk) {
+    const extras = [
+        fk.cardinality,
+        fk.on_delete && `ON DELETE ${fk.on_delete}`,
+        fk.on_update && `ON UPDATE ${fk.on_update}`,
+    ].filter(Boolean);
+    const target = `${fk.table} (${fk.refColumns.join(', ')})`;
+    return `(${fk.columns.join(', ')}) → ${target}${extras.length ? ` (${extras.join(', ')})` : ''}`;
+}
 
 /**
  * Human-readable description of one column change.
@@ -296,6 +351,20 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
         lines.push(`-- Table ${table.name}`);
         if (table.description) lines.push('-- Description changed');
 
+        // Composite FKs: drop removed ones before their columns go; add new ones at the end
+        table.removedForeignKeys.forEach(fk => {
+            const constraint = q(sql.generateName('fk', table.name, fk.columns.join('_')));
+            if (dialect === 'sqlite') {
+                lines.push(
+                    `-- SQLite: dropping the FK on (${fk.columns.join(', ')}) requires rebuilding the table`
+                );
+            } else if (dialect === 'mysql') {
+                lines.push(`ALTER TABLE ${t} DROP FOREIGN KEY ${constraint};`);
+            } else {
+                lines.push(`ALTER TABLE ${t} DROP CONSTRAINT ${constraint};`);
+            }
+        });
+
         table.removedColumns.forEach(name => {
             lines.push(`ALTER TABLE ${t} DROP COLUMN ${q(name)};`);
         });
@@ -377,6 +446,24 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
                 .forEach(property => {
                     lines.push(`-- Review: ${name} ${describeChange(byProperty[property])}`);
                 });
+        });
+
+        table.addedForeignKeys.forEach(fk => {
+            if (dialect === 'sqlite') {
+                lines.push(
+                    `-- SQLite: adding the FK on (${fk.columns.join(', ')}) requires rebuilding the table`
+                );
+                return;
+            }
+            const entry = {
+                table: table.name,
+                columns: fk.columns,
+                refTable: fk.table,
+                refColumns: fk.refColumns,
+                onDelete: fk.on_delete,
+                onUpdate: fk.on_update,
+            };
+            lines.push(`ALTER TABLE ${t}\n  ADD ${sql.foreignKeyClause(entry, dialect)};`);
         });
         lines.push('');
     });

@@ -436,7 +436,7 @@ describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause
         expect(col(r, 'child', 'extra').type).toBe('text');
     });
 
-    test('composite table-level FOREIGN KEY links each column pair', () => {
+    test('composite table-level FOREIGN KEY becomes one table-level foreign_keys entry (#173)', () => {
         const r = parse(`
             CREATE TABLE orgs (id int, region_id int, PRIMARY KEY (id, region_id));
             CREATE TABLE t (
@@ -445,13 +445,72 @@ describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause
             );
         `);
         expect(r.errors).toEqual([]);
-        expect(col(r, 't', 'org_id').foreign_key).toEqual({
-            table: 'orgs',
-            column: 'id',
-            cardinality: 'many-to-one',
-            on_delete: 'CASCADE',
-        });
-        expect(col(r, 't', 'region_id').foreign_key.column).toBe('region_id');
+        expect(r.tables.t.foreign_keys).toEqual([
+            {
+                columns: ['org_id', 'region_id'],
+                references: { table: 'orgs', columns: ['id', 'region_id'] },
+                cardinality: 'many-to-one',
+                on_delete: 'CASCADE',
+            },
+        ]);
+        expect(col(r, 't', 'org_id').foreign_key).toBeUndefined();
+        expect(col(r, 't', 'region_id').foreign_key).toBeUndefined();
+    });
+
+    test('composite FK via ALTER TABLE, resolved case-insensitively and to the PK when no columns are listed (#173)', () => {
+        const r = parse(`
+            CREATE TABLE Orgs (Id int, Region_Id int, PRIMARY KEY (Id, Region_Id));
+            CREATE TABLE t (org_id int, region_id int);
+            ALTER TABLE t ADD CONSTRAINT fk1 FOREIGN KEY (ORG_ID, REGION_ID) REFERENCES orgs (id, region_id);
+            ALTER TABLE t ADD FOREIGN KEY (org_id, region_id) REFERENCES orgs ON UPDATE CASCADE;
+        `);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.t.foreign_keys).toEqual([
+            {
+                columns: ['org_id', 'region_id'],
+                references: { table: 'Orgs', columns: ['Id', 'Region_Id'] },
+                cardinality: 'many-to-one',
+            },
+            {
+                columns: ['org_id', 'region_id'],
+                references: { table: 'Orgs', columns: ['Id', 'Region_Id'] },
+                cardinality: 'many-to-one',
+                on_update: 'CASCADE',
+            },
+        ]);
+    });
+
+    test('composite FK naming an unknown column is reported and skipped (#173)', () => {
+        const r = parse(`
+            CREATE TABLE o (id int, r int, PRIMARY KEY (id, r));
+            CREATE TABLE t (a int, b int, FOREIGN KEY (a, nope) REFERENCES o (id, r));
+        `);
+        expect(r.errors).toEqual(['ALTER TABLE references unknown column "nope" in table "t"']);
+        expect(r.tables.t.foreign_keys).toBeUndefined();
+    });
+
+    test('toYAML writes the composite FK as a table-level list that loads back (#173)', () => {
+        const jsyaml = require('js-yaml');
+        const p = new SQLParser();
+        const yaml = p.toYAML(
+            p.parse(`
+                CREATE TABLE "order lines" (order_id int, line_no int, PRIMARY KEY (order_id, line_no));
+                CREATE TABLE shipments (
+                    id int PRIMARY KEY, order_id int, line_no int,
+                    FOREIGN KEY (order_id, line_no) REFERENCES "order lines" (order_id, line_no) ON DELETE SET NULL
+                );
+            `)
+        );
+        const data = jsyaml.load(yaml);
+        expect(data.tables['order lines'].columns.filter(c => c.primary_key)).toHaveLength(2);
+        expect(data.tables.shipments.foreign_keys).toEqual([
+            {
+                columns: ['order_id', 'line_no'],
+                references: { table: 'order lines', columns: ['order_id', 'line_no'] },
+                cardinality: 'many-to-one',
+                on_delete: 'SET NULL',
+            },
+        ]);
     });
 
     test('composite FK with mismatched column counts is reported, not dropped silently', () => {

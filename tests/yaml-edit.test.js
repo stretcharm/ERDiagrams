@@ -8,6 +8,7 @@ import {
     deleteColumnYaml,
     deleteTableData,
     deleteTableYaml,
+    renameColumnData,
     renameColumnYaml,
     renameTableData,
     renameTableYaml,
@@ -543,6 +544,209 @@ describe('sample schema table edits', () => {
         const first = Object.keys(data.tables)[0];
         expectSameEdit(sample, setTableDescriptionYaml(sample, first, 'New text'), d => {
             d.tables[first].description = 'New text';
+        });
+    });
+});
+
+describe('composite foreign keys (#173)', () => {
+    const COMPOSITE = `tables:
+    order_lines:
+        columns:
+            - name: order_id
+              type: INT
+              primary_key: true
+            - name: line_no
+              type: INT
+              primary_key: true
+    shipments:
+        columns:
+            - name: id
+              type: INT
+              primary_key: true
+            - name: order_id
+              type: INT
+            - name: line_no
+              type: INT
+        foreign_keys:
+            - columns: [order_id, line_no] # pair
+              references:
+                  table: order_lines # parent
+                  columns:
+                      - order_id
+                      - line_no # second
+              cardinality: many-to-one
+    returns:
+        columns:
+            - name: order_id
+              type: INT
+            - name: line_no
+              type: INT
+        foreign_keys:
+            - columns:
+                  - order_id
+                  - line_no
+              references: { table: order_lines, columns: [order_id, line_no] }
+`;
+
+    const SELF = `tables:
+    nodes:
+        columns:
+            - name: a
+              type: INT
+              primary_key: true
+            - name: b
+              type: INT
+              primary_key: true
+            - name: pa
+              type: INT
+            - name: pb
+              type: INT
+        foreign_keys:
+            - columns: [pa, pb]
+              references: { table: nodes, columns: [a, b] }
+    other:
+        columns:
+            - name: id
+              type: INT
+`;
+
+    describe('renameTableYaml', () => {
+        test('renames block and flow-style references, keeping comments', () => {
+            const out = renameTableYaml(COMPOSITE, 'order_lines', 'lines');
+            expectSameEdit(COMPOSITE, out, data => renameTableData(data, 'order_lines', 'lines'));
+            const data = load(out);
+            expect(data.tables.shipments.foreign_keys[0].references.table).toBe('lines');
+            expect(data.tables.returns.foreign_keys[0].references).toEqual({
+                table: 'lines',
+                columns: ['order_id', 'line_no'],
+            });
+            expect(out).toContain('table: lines # parent');
+            expect(out).toContain('references: { table: lines, columns: [order_id, line_no] }');
+        });
+
+        test('renames a self-referencing composite FK', () => {
+            const out = renameTableYaml(SELF, 'nodes', 'tree');
+            expectSameEdit(SELF, out, data => renameTableData(data, 'nodes', 'tree'));
+            expect(load(out).tables.tree.foreign_keys[0].references.table).toBe('tree');
+        });
+
+        test('falls back (null) when a flow-style entry it cannot read mentions the table', () => {
+            const text = SELF.replace(
+                /- columns: \[pa, pb\]\n {14}references: \{ table: nodes, columns: \[a, b\] \}/,
+                '- { columns: [pa, pb], references: { table: nodes, columns: [a, b] } }'
+            );
+            expect(text).not.toBe(SELF);
+            expect(renameTableYaml(text, 'nodes', 'tree')).toBeNull();
+        });
+    });
+
+    describe('renameTableData', () => {
+        test('updates composite references', () => {
+            const data = load(COMPOSITE);
+            renameTableData(data, 'order_lines', 'lines');
+            expect(Object.keys(data.tables)).toEqual(['lines', 'shipments', 'returns']);
+            expect(data.tables.shipments.foreign_keys[0].references.table).toBe('lines');
+            expect(data.tables.returns.foreign_keys[0].references.table).toBe('lines');
+        });
+    });
+
+    describe('deleteTableYaml', () => {
+        test('is refused while another table references it through a composite FK', () => {
+            expect(deleteTableYaml(COMPOSITE, 'order_lines')).toBeNull();
+        });
+
+        test('allows a composite self-reference', () => {
+            const out = deleteTableYaml(SELF, 'nodes');
+            expectSameEdit(SELF, out, data => deleteTableData(data, 'nodes'));
+        });
+
+        test('allows deleting the table that holds the composite FK', () => {
+            const out = deleteTableYaml(COMPOSITE, 'returns');
+            expectSameEdit(COMPOSITE, out, data => deleteTableData(data, 'returns'));
+        });
+    });
+
+    describe('renameColumnYaml', () => {
+        test('renames a referenced column in block and flow references.columns', () => {
+            const out = renameColumnYaml(COMPOSITE, 'order_lines', 'line_no', 'line');
+            expectSameEdit(COMPOSITE, out, data =>
+                renameColumnData(data, 'order_lines', 'line_no', 'line')
+            );
+            const data = load(out);
+            expect(data.tables.shipments.foreign_keys[0].references.columns).toEqual([
+                'order_id',
+                'line',
+            ]);
+            expect(data.tables.returns.foreign_keys[0].references.columns).toEqual([
+                'order_id',
+                'line',
+            ]);
+            // The FK columns of the other tables keep their own names
+            expect(data.tables.shipments.foreign_keys[0].columns).toEqual(['order_id', 'line_no']);
+            expect(out).toContain('- line # second');
+        });
+
+        test("renames the column in its own table's composite FK, flow or block list", () => {
+            const flow = renameColumnYaml(COMPOSITE, 'shipments', 'order_id', 'oid');
+            expectSameEdit(COMPOSITE, flow, data =>
+                renameColumnData(data, 'shipments', 'order_id', 'oid')
+            );
+            expect(flow).toContain('- columns: [oid, line_no] # pair');
+
+            const block = renameColumnYaml(COMPOSITE, 'returns', 'line_no', 'line');
+            expectSameEdit(COMPOSITE, block, data =>
+                renameColumnData(data, 'returns', 'line_no', 'line')
+            );
+            expect(load(block).tables.returns.foreign_keys[0].columns).toEqual([
+                'order_id',
+                'line',
+            ]);
+            // Only the returns table's own list changed
+            expect(load(block).tables.shipments.foreign_keys[0].columns).toEqual([
+                'order_id',
+                'line_no',
+            ]);
+        });
+
+        test('renames both sides of a composite self-reference', () => {
+            const out = renameColumnYaml(SELF, 'nodes', 'a', 'x');
+            expectSameEdit(SELF, out, data => renameColumnData(data, 'nodes', 'a', 'x'));
+            expect(load(out).tables.nodes.foreign_keys[0].references.columns).toEqual(['x', 'b']);
+        });
+    });
+
+    describe('renameColumnData', () => {
+        test('also renames single-column FKs that point at the column', () => {
+            const data = {
+                tables: {
+                    users: { columns: [{ name: 'id', type: 'INT' }] },
+                    orders: {
+                        columns: [
+                            {
+                                name: 'user_id',
+                                type: 'INT',
+                                foreign_key: { table: 'users', column: 'id' },
+                            },
+                        ],
+                    },
+                },
+            };
+            renameColumnData(data, 'users', 'id', 'user_key');
+            expect(data.tables.users.columns[0].name).toBe('user_key');
+            expect(data.tables.orders.columns[0].foreign_key.column).toBe('user_key');
+        });
+    });
+
+    describe('deleteColumnYaml', () => {
+        test('is refused while a composite FK lists or references the column', () => {
+            expect(deleteColumnYaml(COMPOSITE, 'shipments', 'line_no')).toBeNull();
+            expect(deleteColumnYaml(COMPOSITE, 'returns', 'order_id')).toBeNull();
+            expect(deleteColumnYaml(COMPOSITE, 'order_lines', 'line_no')).toBeNull();
+        });
+
+        test('still deletes columns no composite FK uses', () => {
+            const out = deleteColumnYaml(COMPOSITE, 'shipments', 'id');
+            expectSameEdit(COMPOSITE, out, data => data.tables.shipments.columns.shift());
         });
     });
 });

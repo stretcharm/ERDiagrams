@@ -2,6 +2,8 @@
 // Renders the schema object ({ tables, groups, ... }) as Markdown or a standalone HTML
 // document: one section per table, grouped by `groups`, with a table of contents.
 
+import { tableForeignKeys } from './utils.js?v=20261021-173';
+
 const OTHER_TABLES = 'Other tables';
 const COLUMN_HEADERS = [
     'Column',
@@ -76,7 +78,7 @@ export class DataDictionaryGenerator {
                     `| ${COLUMN_HEADERS.map(() => '---').join(' | ')} |`
                 );
                 for (const col of columns) {
-                    const cells = this.columnCells(col, anchors);
+                    const cells = this.columnCells(col, anchors, table);
                     lines.push(`| ${cells.map(c => escapeMarkdown(c.text)).join(' | ')} |`);
                 }
                 lines.push('');
@@ -138,7 +140,7 @@ export class DataDictionaryGenerator {
                     '<tbody>'
                 );
                 for (const col of columns) {
-                    const cells = this.columnCells(col, anchors).map(c =>
+                    const cells = this.columnCells(col, anchors, table).map(c =>
                         c.ref
                             ? `<td><a href="#${c.ref}">${escapeHtml(c.text)}</a></td>`
                             : `<td>${escapeHtml(c.text)}</td>`
@@ -203,12 +205,16 @@ export class DataDictionaryGenerator {
      * Cell values for one column row; `ref` is the anchor of a referenced table, if any.
      * @param {Object} col
      * @param {Map<string, string>} anchors
+     * @param {Object} [table] - The column's table, for its table-level (composite) FKs
      * @returns {{ text: string, ref?: string }[]}
      */
-    columnCells(col, anchors) {
+    columnCells(col, anchors, table) {
+        const composite = col.foreign_key
+            ? null
+            : tableForeignKeys(table).find(f => f.tableLevel && f.columns.includes(col.name));
         const keys = [];
         if (col.primary_key) keys.push('PK');
-        if (col.foreign_key) keys.push('FK');
+        if (col.foreign_key || composite) keys.push('FK');
         const nullable = col.primary_key || col.not_null ? 'No' : 'Yes';
 
         const fk = col.foreign_key;
@@ -218,6 +224,13 @@ export class DataDictionaryGenerator {
             reference = {
                 text: `${target} (${fk.cardinality || 'many-to-one'})`,
                 ref: anchors.get(fk.table),
+            };
+        } else if (composite && composite.refTable) {
+            // Each column of a composite FK shows the column it maps to
+            const refColumn = composite.refColumns[composite.columns.indexOf(col.name)];
+            reference = {
+                text: `${composite.refTable}.${refColumn} (${composite.cardinality || 'many-to-one'}, composite)`,
+                ref: anchors.get(composite.refTable),
             };
         }
         return [

@@ -2,6 +2,8 @@
 // Converts between the app's schema object ({ tables, groups, ... }) and DBML text.
 // Both directions return warnings describing anything dropped or altered.
 
+import { tableForeignKeys } from './utils.js?v=20261021-173';
+
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SIMPLE_TYPE = /^[\w$.]+(\([^)]*\))?(\[\])*$/;
 
@@ -38,9 +40,12 @@ export class DbmlConverter {
         for (const [tableName, table] of Object.entries(tables)) {
             if (table.view) lost.add('per-table view overrides');
             out.push(`Table ${this.ident(tableName)} {`);
+            // DBML allows one `pk` column; a composite primary key goes in an indexes block
+            const pkColumns = (table.columns || []).filter(c => c.primary_key);
+            const compositePk = pkColumns.length > 1;
             for (const col of table.columns || []) {
                 const settings = [];
-                if (col.primary_key) settings.push('pk');
+                if (col.primary_key && !compositePk) settings.push('pk');
                 if (col.unique) settings.push('unique');
                 if (col.not_null && !col.primary_key) settings.push('not null');
                 if (col.auto_increment) settings.push('increment');
@@ -56,19 +61,31 @@ export class DbmlConverter {
 
                 const fk = col.foreign_key;
                 if (fk && fk.table) {
-                    const op = { 'one-to-one': '-', 'many-to-many': '<>' }[fk.cardinality] || '>';
                     if (fk.cardinality === 'one-to-many')
                         oneToMany.push(`${tableName}.${col.name}`);
                     const target = fk.column || this.defaultTarget(tables[fk.table]?.columns)?.name;
-                    const rs = [];
-                    if (fk.on_delete) rs.push(`delete: ${String(fk.on_delete).toLowerCase()}`);
-                    if (fk.on_update) rs.push(`update: ${String(fk.on_update).toLowerCase()}`);
                     refs.push(
-                        `Ref: ${this.ident(tableName)}.${this.ident(col.name)} ${op} ` +
+                        `Ref: ${this.ident(tableName)}.${this.ident(col.name)} ${this.refOp(fk)} ` +
                             `${this.ident(fk.table)}.${this.ident(target || 'id')}` +
-                            (rs.length ? ` [${rs.join(', ')}]` : '')
+                            this.refSettings(fk)
                     );
                 }
+            }
+            // Table-level (composite) foreign keys use DBML's table.(a, b) form
+            const colList = names => `(${names.map(n => this.ident(n)).join(', ')})`;
+            for (const fk of tableForeignKeys(table).filter(f => f.tableLevel && f.refTable)) {
+                if (fk.cardinality === 'one-to-many') {
+                    oneToMany.push(`${tableName}.(${fk.columns.join(', ')})`);
+                }
+                refs.push(
+                    `Ref: ${this.ident(tableName)}.${colList(fk.columns)} ${this.refOp(fk)} ` +
+                        `${this.ident(fk.refTable)}.${colList(fk.refColumns)}` +
+                        this.refSettings(fk)
+                );
+            }
+            if (compositePk) {
+                out.push('', '    indexes {');
+                out.push(`        ${colList(pkColumns.map(c => c.name))} [pk]`, '    }');
             }
             if (table.description) out.push('', `    Note: ${this.str(table.description)}`);
             out.push('}', '');
@@ -93,6 +110,27 @@ export class DbmlConverter {
             );
         }
         return { text: out.join('\n').replace(/\n+$/, '\n'), warnings };
+    }
+
+    /**
+     * DBML relationship operator for a foreign key's cardinality.
+     * @param {{cardinality?: string}} fk
+     * @returns {string}
+     */
+    refOp(fk) {
+        return { 'one-to-one': '-', 'many-to-many': '<>' }[fk.cardinality] || '>';
+    }
+
+    /**
+     * Ref settings (` [delete: …, update: …]`) for a foreign key's referential actions.
+     * @param {{on_delete?: string, on_update?: string}} fk
+     * @returns {string} Settings list with a leading space, or ''
+     */
+    refSettings(fk) {
+        const rs = [];
+        if (fk.on_delete) rs.push(`delete: ${String(fk.on_delete).toLowerCase()}`);
+        if (fk.on_update) rs.push(`update: ${String(fk.on_update).toLowerCase()}`);
+        return rs.length ? ` [${rs.join(', ')}]` : '';
     }
 
     /**
@@ -466,7 +504,10 @@ export class DbmlConverter {
             }
             if (word[2] === '{' && (kw === 'indexes' || kw === 'checks')) {
                 s.pos += word[1].length;
+                this.skipWs(s);
+                const start = s.pos;
                 this.skipBraces(s);
+                if (kw === 'indexes') this.applyPkIndexes(s.src.slice(start, s.pos), table, ctx);
                 return;
             }
         }
@@ -479,6 +520,33 @@ export class DbmlConverter {
             }
         }
         table.columns.push(col);
+    }
+
+    /**
+     * Mark primary key columns from an indexes block: `(a, b) [pk]` is a composite key,
+     * `a [pk]` a single one. Other indexes carry nothing the viewer uses.
+     * @param {string} block - The block text, braces included
+     * @param {Object} table - Table being parsed
+     * @param {Object} ctx - Parse context
+     */
+    applyPkIndexes(block, table, ctx) {
+        const re = /^\s*(\([^)`]*\)|"[^"]*"|[^\s([`"]+)\s*\[([^\]]*)\]/gm;
+        for (const m of block.slice(1, -1).matchAll(re)) {
+            const settings = m[2].split(',').map(x => x.trim().toLowerCase());
+            if (!settings.includes('pk') && !settings.includes('primary key')) continue;
+            const names = m[1].startsWith('(')
+                ? m[1]
+                      .slice(1, -1)
+                      .split(',')
+                      .map(n => n.trim())
+                : [m[1]];
+            for (const raw of names) {
+                const name = raw.startsWith('"') ? this.readString({ src: raw, pos: 0 }) : raw;
+                const col = table.columns.find(c => c.name === name);
+                if (col) col.primary_key = true;
+                else ctx.warnings.push(`Primary key index lists unknown column "${name}"`);
+            }
+        }
     }
 
     readType(s) {
@@ -665,6 +733,27 @@ export class DbmlConverter {
         }
         if (ref.left.columns.length !== ref.right.columns.length) {
             warnings.push(`Ref ${label} skipped: column counts differ`);
+            return;
+        }
+
+        if (ref.left.columns.length > 1) {
+            // Composite ref: one table-level foreign_keys entry
+            const unknown =
+                ref.left.columns.find(n => !tables[leftName].columns.some(c => c.name === n)) ||
+                ref.right.columns.find(n => !tables[rightName].columns.some(c => c.name === n));
+            if (unknown) {
+                warnings.push(`Ref ${label} skipped: unknown column "${unknown}"`);
+                return;
+            }
+            const entry = {
+                columns: ref.left.columns,
+                references: { table: rightName, columns: ref.right.columns },
+                cardinality: OP_TO_CARDINALITY[ref.op],
+            };
+            if (ref.settings.delete) entry.on_delete = ref.settings.delete.toUpperCase();
+            if (ref.settings.update) entry.on_update = ref.settings.update.toUpperCase();
+            if (!tables[leftName].foreign_keys) tables[leftName].foreign_keys = [];
+            tables[leftName].foreign_keys.push(entry);
             return;
         }
 
