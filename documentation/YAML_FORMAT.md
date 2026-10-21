@@ -206,15 +206,25 @@ foreign_key:
 
 A foreign key may point at its own table (self-reference, e.g. `parent_id` -> `id`); it is drawn as a loop on the table's right edge.
 
-### Editing columns on the diagram
+### Editing tables and columns on the diagram
 
-Columns can be edited on the diagram and the changes are written back to the YAML: **+** in a
-table header adds a column (enter its name and type, e.g. `email VARCHAR(255)`); hovering a
-column shows **✎** (rename — foreign keys that reference it are renamed too), **×** (delete) and
-**⇢** — drag it onto another column to make the column a foreign key to that one, then choose the
-cardinality. An edit that would make the schema invalid (e.g. deleting a column another foreign
-key references) is refused. Each edit is made in place in the YAML text, so comments and
-formatting are kept, and is one undo step.
+Tables and columns can be edited on the diagram and the changes are written back to the YAML:
+
+- **Double-click empty canvas** to add a table there: enter its name and it is created with an
+  `id INTEGER` primary key column.
+- Hovering a table shows **✎** (rename — every foreign key, group, saved view and view position
+  that refers to it is renamed too), **¶** (edit the `description`; leave it blank to remove it)
+  and **×** (delete) above its header. Deleting a table also removes it from groups and saved
+  views (a view left with no tables is removed); it is refused while another table has a foreign
+  key to it — delete or change those foreign keys first.
+- **+** in a table header adds a column (enter its name and type, e.g. `email VARCHAR(255)`);
+  hovering a column shows **✎** (rename — foreign keys that reference it are renamed too), **×**
+  (delete) and **⇢** — drag it onto another column to make the column a foreign key to that one,
+  then choose the cardinality.
+
+An edit that would make the schema invalid (e.g. deleting a column another foreign key references)
+is refused. Each edit is made in place in the YAML text, so comments and formatting are kept, and
+is one undo step.
 
 ---
 

@@ -888,6 +888,33 @@ export class DiagramRenderer {
             header.appendChild(descEl);
         }
 
+        // Table edit controls, shown above the header on hover/focus; the app writes them to the YAML
+        const tableActions = document.createElement('span');
+        tableActions.className = 'table-actions';
+        [
+            ['table-rename-btn', '✎', 'Rename table', 'rename'],
+            ['table-description-btn', '¶', 'Edit table description', 'description'],
+            ['table-delete-btn', '×', 'Delete table', 'delete'],
+        ].forEach(([className, text, title, action]) => {
+            const btn = document.createElement('button');
+            btn.className = `field-action-btn ${className}`;
+            btn.type = 'button';
+            btn.textContent = text;
+            btn.title = title;
+            btn.setAttribute('aria-label', `${title}: ${tableName}`);
+            btn.onclick = e => {
+                e.stopPropagation();
+                table.dispatchEvent(
+                    new CustomEvent('er:table-edit', {
+                        bubbles: true,
+                        detail: { action, tableName },
+                    })
+                );
+            };
+            tableActions.appendChild(btn);
+        });
+        header.appendChild(tableActions);
+
         table.appendChild(header);
 
         // Create body
