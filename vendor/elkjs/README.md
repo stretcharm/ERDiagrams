@@ -7,4 +7,5 @@
 
 Loaded lazily by `js/layout-worker.js` (via `loadElkFromSource` in `js/elk-layout.js`)
 only when the Hierarchical (ELK) layout is selected. To upgrade, replace both files
-from the new tarball and update this note.
+from the new tarball, update this note, and bump the `?v=` query on the bundle URL in
+`js/layout-worker.js` to the new version so browsers do not keep the cached copy.

@@ -35,6 +35,14 @@ export class LayoutEngine {
     }
 
     /**
+     * Whether the current layout arranges tables in FK layers (Hierarchical or ELK)
+     * @returns {boolean}
+     */
+    isLayeredLayout() {
+        return this.layoutType === 'hierarchical' || this.layoutType === 'elk';
+    }
+
+    /**
      * Set current render settings used for layout dimension estimation.
      * @param {Object} settings - Current user settings
      */
@@ -1886,7 +1894,7 @@ export class LayoutEngine {
         // Hierarchical layouts encode FK direction as top-down layer depth —
         // optimizing must never move a table to a different Y band, so Y is
         // locked and only X (within-layer position) is force-adjusted.
-        const lockY = this.layoutType === 'hierarchical';
+        const lockY = this.isLayeredLayout();
         const collisionOptions = lockY ? { axis: 'x' } : {};
         const maxIterations = 60;
         // Stop once no table moves more than this in an iteration, rather

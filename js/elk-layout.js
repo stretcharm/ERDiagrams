@@ -3,7 +3,7 @@
 // layout-worker.js; everything here is pure so it can be unit tested.
 
 import { SPACING_MULTIPLIERS } from './config.js?v=20261006-4';
-import { tableForeignKeys } from './utils.js?v=20261021-173';
+import { tableForeignKeys } from './utils.js?v=20261021-174';
 
 const TABLE_PREFIX = 't:';
 const GROUP_PREFIX = 'g:';
