@@ -1369,22 +1369,37 @@ describe('LayoutEngine', () => {
             expect(after).toBeGreaterThan(before);
         });
 
-        test('never moves tables on the Y axis when the current layout type is hierarchical', () => {
-            engine.setLayoutType('hierarchical');
-            const tablesData = {
-                orders: { columns: [{ name: 'user_id', foreign_key: { table: 'users' } }] },
-                users: { columns: [] },
-            };
-            const positions = {
-                orders: { x: 100, y: 100 },
-                users: { x: 400, y: 300 },
-            };
-            const relationships = [{ from: 'orders', to: 'users' }];
+        test.each(['hierarchical', 'elk'])(
+            'never moves tables on the Y axis when the current layout type is %s',
+            layoutType => {
+                engine.setLayoutType(layoutType);
+                const tablesData = {
+                    orders: { columns: [{ name: 'user_id', foreign_key: { table: 'users' } }] },
+                    users: { columns: [] },
+                };
+                const positions = {
+                    orders: { x: 100, y: 100 },
+                    users: { x: 400, y: 300 },
+                };
+                const relationships = [{ from: 'orders', to: 'users' }];
 
-            const optimized = engine.optimizeLayout(positions, tablesData, relationships);
+                const optimized = engine.optimizeLayout(positions, tablesData, relationships);
 
-            expect(optimized.orders.y).toBe(100);
-            expect(optimized.users.y).toBe(300);
+                expect(optimized.orders.y).toBe(100);
+                expect(optimized.users.y).toBe(300);
+            }
+        );
+    });
+
+    describe('isLayeredLayout', () => {
+        test.each([
+            ['hierarchical', true],
+            ['elk', true],
+            ['grid', false],
+            ['circular', false],
+        ])('%s → %s', (layoutType, expected) => {
+            engine.setLayoutType(layoutType);
+            expect(engine.isLayeredLayout()).toBe(expected);
         });
     });
 

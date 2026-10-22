@@ -29,13 +29,14 @@ Run `npm start` (or `python -m http.server 8000`) and open http://localhost:8000
 
 ## 3. Layout Types
 
-| #   | Action                                  | Expected                                           |
-| --- | --------------------------------------- | -------------------------------------------------- |
-| 3.1 | **Menu → Layout: Grid**                 | Tables arranged in a grid                          |
-| 3.2 | **Menu → Layout: Circular**             | Tables arranged in a circle                        |
-| 3.3 | **Menu → Layout: Hierarchical**         | Tables arranged in FK-dependency layers (Sugiyama) |
-| 3.4 | Switch spacing: Compact / Normal / Wide | Table separation changes                           |
-| 3.5 | Click **⚡ Optimize**                   | Force-directed pass tightens overlapping tables    |
+| #    | Action                                  | Expected                                               |
+| ---- | --------------------------------------- | ------------------------------------------------------ |
+| 3.1  | **Menu → Layout: Grid**                 | Tables arranged in a grid                              |
+| 3.2  | **Menu → Layout: Circular**             | Tables arranged in a circle                            |
+| 3.3  | **Menu → Layout: Hierarchical**         | Tables arranged in FK-dependency layers (Sugiyama)     |
+| 3.3a | **Menu → Layout: Hierarchical (ELK)**   | Layered layout with group blocks; ELK fetched only now |
+| 3.4  | Switch spacing: Compact / Normal / Wide | Table separation changes                               |
+| 3.5  | Click **⚡ Optimize**                   | Force-directed pass tightens overlapping tables        |
 
 ---
 

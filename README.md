@@ -9,7 +9,7 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
 - **Dynamic ER Diagram Rendering**: Visualize database schemas from YAML with tables, relationships, and groups
 - **Interactive Drag & Drop**: Reposition tables and groups with smooth animations
 - **Multiple Themes**: Dark, Light, Forest, Ocean, and Sunset themes with automatic detection
-- **Flexible Layouts**: Grid, Circular, and Hierarchical layout algorithms
+- **Flexible Layouts**: Grid, Circular, and Hierarchical layout algorithms, plus an optional Hierarchical (ELK) layout powered by [elkjs](https://github.com/kieler/elkjs)
 - **Smart Collision Detection**: Automatic prevention of table overlaps
 - **Relationship Visualization**: Multiple line styles (Curved, Orthogonal, Straight) with cardinality labels
 
@@ -211,6 +211,11 @@ ERDiagrams/
 #### `layout-worker.js`
 
 - Runs layout calculation in a Web Worker so large diagrams don't block the UI
+- Loads the vendored ELK library (`vendor/elkjs/`) only when the Hierarchical (ELK) layout is selected; falls back to Hierarchical if ELK cannot load or run
+
+#### `elk-layout.js`
+
+- Maps tables, groups (compound nodes) and FKs to an ELK layered graph and ELK's result back to table positions
 
 #### `export.js`
 
@@ -447,7 +452,7 @@ tables:
 
 ## 📄 License
 
-This project is open-source and available under the MIT License.
+This project is open-source and available under the MIT License. The vendored elkjs bundle in `vendor/elkjs/` is distributed under the Eclipse Public License 2.0 (see `vendor/elkjs/LICENSE.md`).
 
 ## 🤝 Contributing
 

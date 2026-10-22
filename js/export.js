@@ -1,7 +1,7 @@
 // Export functionality for ER Diagram Viewer
 
 import { showToast, downloadFile, tableForeignKeys, tableIndexes } from './utils.js?v=20261021-174';
-import { diagramRenderer } from './diagram-renderer.js?v=20261021-174';
+import { diagramRenderer } from './diagram-renderer.js?v=20261021-37';
 
 // Whether the columns lead one of the indexes, so that index also serves them
 const leadsIndex = (columns, indexes) =>

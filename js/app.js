@@ -31,9 +31,9 @@ import {
     alignPositions,
     distributePositions,
     tablesInBox,
-} from './layout-engine.js?v=20261021-174';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261021-174';
-import { exportManager } from './export.js?v=20261021-174';
+} from './layout-engine.js?v=20261021-37';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261021-37';
+import { exportManager } from './export.js?v=20261021-37';
 import { sqlParser } from './sql-parser.js?v=20261021-174';
 import { mermaidConverter } from './mermaid.js?v=20261021-174';
 import { dbmlConverter } from './dbml.js?v=20261021-174';
@@ -340,25 +340,36 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261021-174', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261021-37', {
                 type: 'module',
             });
-            this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
+            this._layoutWorker.onmessage = ({ data: { id, positions, fallback, error } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;
+                if (fallback && !isStale) this._warnElkFallback(fallback);
                 const resolve = this._pendingLayouts.get(id);
                 if (resolve) {
+                    const args = this._pendingLayoutArgs.get(id);
                     this._pendingLayouts.delete(id);
                     this._pendingLayoutArgs.delete(id);
+                    if (error && !isStale) {
+                        // The worker failed this request: lay it out here instead
+                        console.warn(`Layout worker failed, laying out on main thread: ${error}`);
+                        resolve(this._calculatePositionsSync(...args));
+                        return;
+                    }
                     resolve(isStale ? null : positions);
                 }
             };
             this._layoutWorker.onerror = () => {
                 this._layoutWorker = null;
+                if (this._pendingLayouts.size > 0 && layoutEngine.layoutType === 'elk') {
+                    this._warnElkFallback('layout worker failed');
+                }
                 // Resolve any in-flight requests synchronously so callers awaiting
                 // _calculatePositionsAsync never hang forever
                 for (const [id, resolve] of this._pendingLayouts) {
-                    resolve(layoutEngine.calculatePositions(...this._pendingLayoutArgs.get(id)));
+                    resolve(this._layoutOnMainThread(...this._pendingLayoutArgs.get(id)));
                 }
                 this._pendingLayouts.clear();
                 this._pendingLayoutArgs.clear();
@@ -368,9 +379,34 @@ class ERDiagramApp {
         }
     }
 
+    _warnElkFallback(reason) {
+        console.warn(`ELK layout unavailable, used Hierarchical instead: ${reason}`);
+        showToast('ELK layout unavailable, used Hierarchical instead', 'warning');
+    }
+
+    // ELK only runs in the layout worker; on the main thread use Hierarchical
+    _layoutOnMainThread(tableNames, tablesData, groups) {
+        if (layoutEngine.layoutType !== 'elk') {
+            return layoutEngine.calculatePositions(tableNames, tablesData, groups);
+        }
+        layoutEngine.setLayoutType('hierarchical');
+        try {
+            return layoutEngine.calculatePositions(tableNames, tablesData, groups);
+        } finally {
+            layoutEngine.setLayoutType('elk');
+        }
+    }
+
+    _calculatePositionsSync(tableNames, tablesData, groups) {
+        if (layoutEngine.layoutType === 'elk') {
+            this._warnElkFallback('layout worker not available');
+        }
+        return this._layoutOnMainThread(tableNames, tablesData, groups);
+    }
+
     _calculatePositionsAsync(tableNames, tablesData, groups) {
         if (!this._layoutWorker) {
-            return Promise.resolve(layoutEngine.calculatePositions(tableNames, tablesData, groups));
+            return Promise.resolve(this._calculatePositionsSync(tableNames, tablesData, groups));
         }
         const id = ++this._layoutRequestId;
         return new Promise(resolve => {
@@ -2331,10 +2367,10 @@ class ERDiagramApp {
 
         const collisionOptions = {};
         if (Object.keys(groupOf).length > 0) collisionOptions.groupOf = groupOf;
-        if (layoutEngine.layoutType === 'hierarchical') collisionOptions.axis = 'x';
+        if (layoutEngine.isLayeredLayout()) collisionOptions.axis = 'x';
 
         const corrected = JSON.parse(JSON.stringify(positions));
-        if (layoutEngine.layoutType === 'hierarchical' && !data.groups) {
+        if (layoutEngine.isLayeredLayout() && !data.groups) {
             layoutEngine.pushLayersDown(corrected, data.tables);
         }
         layoutEngine.resolveCollisions(corrected, data.tables, collisionOptions);
@@ -2769,7 +2805,8 @@ class ERDiagramApp {
         layoutEngine.setLayoutType(layout);
         this.relayoutFromData(false);
 
-        showToast(`Layout: ${layout}`, 'info', 2000);
+        const option = [...this.elements.layoutSelect.options].find(o => o.value === layout);
+        showToast(`Layout: ${option ? option.text : layout}`, 'info', 2000);
     }
 
     /**
@@ -4086,7 +4123,7 @@ class ERDiagramApp {
         const activeSettings = stateManager.get('settings');
         layoutEngine.setRenderSettings(activeSettings);
 
-        const positions = layoutEngine.calculatePositions(groupTableKeys, focusedTablesData, null);
+        const positions = this._layoutOnMainThread(groupTableKeys, focusedTablesData, null);
         this._renderFocusLayout(positions, { focusedGroup: groupKey }, groupData.name || groupKey);
     }
 
@@ -4190,7 +4227,7 @@ class ERDiagramApp {
         } else {
             const activeSettings = stateManager.get('settings');
             layoutEngine.setRenderSettings(activeSettings);
-            positions = layoutEngine.calculatePositions(
+            positions = this._layoutOnMainThread(
                 Object.keys(this.yamlData.tables),
                 this.yamlData.tables,
                 this.yamlData.groups
@@ -4318,7 +4355,7 @@ class ERDiagramApp {
                 tablesData[t] = this.yamlData.tables[t];
             });
             layoutEngine.setRenderSettings(stateManager.get('settings'));
-            positions = layoutEngine.calculatePositions(tables, tablesData, null);
+            positions = this._layoutOnMainThread(tables, tablesData, null);
         }
         this._renderFocusLayout(positions, { focusedTables: tables }, view.name || viewKey);
     }
