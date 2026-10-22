@@ -630,4 +630,27 @@ describe('index migration matches the SQL export (#174)', () => {
             out.indexOf('CREATE UNIQUE INDEX "ix" ON "orders" ("id");')
         );
     });
+
+    test('on MySQL a reused name on the FK index is replaced in one statement', () => {
+        const from = withIndexes([{ columns: ['customer_id'], name: 'ix' }]);
+        const to = withIndexes([{ columns: ['customer_id', 'id'], name: 'ix' }]);
+        const out = migrate(from, to, 'mysql');
+        expect(out).toContain(
+            'ALTER TABLE `orders` DROP INDEX `ix`, ADD INDEX `ix` (`customer_id`, `id`);'
+        );
+        expect(out).not.toContain('DROP INDEX `ix` ON');
+    });
+
+    test('the FK index replacing a covering index on a removed column comes first', () => {
+        const from = withIndexes([{ columns: ['customer_id', 'note'] }]);
+        from.tables.orders.columns.push({ name: 'note', type: 'TEXT' });
+        const out = migrate(from, base, 'mysql');
+        const create = out.indexOf(
+            'CREATE INDEX `idx_orders_customer_id` ON `orders` (`customer_id`);'
+        );
+        const drop = out.indexOf('DROP INDEX `idx_orders_customer_id_note` ON `orders`;');
+        expect(create).toBeGreaterThan(-1);
+        expect(drop).toBeGreaterThan(create);
+        expect(out.indexOf('DROP COLUMN `note`')).toBeGreaterThan(drop);
+    });
 });

@@ -549,7 +549,7 @@ export class SQLParser {
             def.match(new RegExp(`^CONSTRAINT\\s+(${ID_PART})`, 'i')) ||
             def.match(
                 new RegExp(
-                    `^(?:UNIQUE\\s+)?(?:KEY|INDEX)\\s+(?!USING\\b)(${ID_PART})\\s*(?:USING\\s+\\w+\\s*)?\\(`,
+                    `^(?:UNIQUE\\s+)?(?:KEY|INDEX)\\s+(?!USING\\b|(?:NON)?CLUSTERED\\b)(${ID_PART})\\s*(?:(?:USING\\s+\\w+|(?:NON)?CLUSTERED)\\s*)?\\(`,
                     'i'
                 )
             );

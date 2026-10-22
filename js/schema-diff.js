@@ -396,16 +396,37 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
         });
 
         // Indexes as the SQL export creates them (its FK indexes included), old against new.
-        // One on a removed column is dropped before the column; the rest at the end.
+        // New indexes are created before old ones are dropped, so a foreign key always keeps
+        // an index (MySQL requires one). Those not on added columns go before the columns
+        // are dropped, along with drops of indexes on removed columns; the rest at the end.
         const oldIndexes = sql.tableIndexSet(table.name, table.definitions.from);
         const newIndexes = sql.tableIndexSet(table.name, table.definitions.to);
         const droppedIndexes = missingFrom(oldIndexes, newIndexes);
         const createdIndexes = missingFrom(newIndexes, oldIndexes);
+        const handled = new Set();
         const dropIndex = ix => {
+            handled.add(ix);
             const on = dialect === 'mysql' || dialect === 'sqlserver' ? ` ON ${t}` : '';
             lines.push(`DROP INDEX ${q(ix.name)}${on};`);
         };
+        // A new index reusing a dropped one's name replaces it: in one statement on MySQL
+        const createIndex = ix => {
+            const old = droppedIndexes.find(d => d.name === ix.name && !handled.has(d));
+            if (old && dialect === 'mysql') {
+                handled.add(old);
+                const columnList = ix.columns.map(q).join(', ');
+                lines.push(
+                    `ALTER TABLE ${t} DROP INDEX ${q(old.name)}, ADD ${ix.unique ? 'UNIQUE ' : ''}INDEX ${q(ix.name)} (${columnList});`
+                );
+                return;
+            }
+            if (old) dropIndex(old);
+            lines.push(sql.createIndexStatement(table.name, ix, dialect));
+        };
+        const onAddedColumn = ix => ix.columns.some(c => table.addedColumns.includes(c));
+        createdIndexes.filter(ix => !onAddedColumn(ix)).forEach(createIndex);
         droppedIndexes
+            .filter(ix => !handled.has(ix))
             .filter(ix => ix.columns.some(c => table.removedColumns.includes(c)))
             .forEach(dropIndex);
 
@@ -510,17 +531,8 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
             lines.push(`ALTER TABLE ${t}\n  ADD ${sql.foreignKeyClause(entry, dialect)};`);
         });
 
-        // Create before dropping, so a foreign key keeps an index (MySQL requires one), unless
-        // the new index reuses the dropped one's name
-        const remaining = droppedIndexes.filter(
-            ix => !ix.columns.some(c => table.removedColumns.includes(c))
-        );
-        const nameReused = ix => createdIndexes.some(created => created.name === ix.name);
-        remaining.filter(nameReused).forEach(dropIndex);
-        createdIndexes.forEach(ix => {
-            lines.push(sql.createIndexStatement(table.name, ix, dialect));
-        });
-        remaining.filter(ix => !nameReused(ix)).forEach(dropIndex);
+        createdIndexes.filter(onAddedColumn).forEach(createIndex);
+        droppedIndexes.filter(ix => !handled.has(ix)).forEach(dropIndex);
         lines.push('');
     });
 

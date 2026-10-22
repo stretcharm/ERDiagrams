@@ -787,4 +787,11 @@ describe('SQLParser - index review fixes (#174)', () => {
         expect(r.tables.t.columns.map(c => c.name)).toEqual(['id', 'a', 'b']);
         expect(r.tables.t.indexes).toEqual([{ columns: ['a', 'b'], unique: true, name: 'uk' }]);
     });
+
+    test('INDEX name NONCLUSTERED (...) keeps its name; an unnamed CLUSTERED one has none', () => {
+        const named = parse('CREATE TABLE t (id INT, a INT, INDEX ix_a NONCLUSTERED (a));');
+        expect(named.tables.t.indexes).toEqual([{ columns: ['a'], name: 'ix_a' }]);
+        const unnamed = parse('CREATE TABLE t (id INT, a INT, INDEX CLUSTERED (a));');
+        expect(unnamed.tables.t.indexes).toEqual([{ columns: ['a'] }]);
+    });
 });
