@@ -462,11 +462,13 @@ describe('ExportManager.generateSQL NOT NULL and DEFAULT (#172)', () => {
         dialect => {
             const sql = exportManager.generateSQL(tables, dialect);
             const n = dialect === 'sqlserver' ? "N'" : "'";
+            // SQLite wraps expression defaults in parentheses
+            const call = text => (dialect === 'sqlite' ? `(${text})` : text);
             expect(sql).toContain(`DEFAULT ${n}Pending (new)',`);
             expect(sql).toContain(`DEFAULT ${n}f(a) and g(b)',`);
-            expect(sql).toContain('DEFAULT gen_random_uuid(),');
-            expect(sql).toContain('DEFAULT uuid(),');
-            expect(sql).toMatch(/DEFAULT lower\(name\),/);
+            expect(sql).toContain(`DEFAULT ${call('gen_random_uuid()')},`);
+            expect(sql).toContain(`DEFAULT ${call('uuid()')},`);
+            expect(sql).toContain(`DEFAULT ${call('lower(name)')},`);
         }
     );
 
@@ -541,11 +543,16 @@ describe('ExportManager.generateSQL NOT NULL and DEFAULT (#172)', () => {
             globalThis.process.getBuiltinModule &&
             globalThis.process.getBuiltinModule('node:sqlite');
         if (!sqlite) return; // node:sqlite unavailable
+        // Drop the defaults SQLite has no equivalent for (a column reference, PostgreSQL /
+        // MySQL functions); add a SQLite function default
+        const unsupported = ['token', 'uid', 'uid2'];
+        const columns = tables.t.columns.filter(c => !unsupported.includes(c.name));
+        columns.push({ name: 'stamp', type: 'TEXT', default: "datetime('now')" });
         const db = new sqlite.DatabaseSync(':memory:');
-        db.exec(exportManager.generateSQL(tables, 'sqlite'));
+        db.exec(exportManager.generateSQL({ t: { columns } }, 'sqlite'));
         db.exec('INSERT INTO "t" ("id", "name") VALUES (1, \'n\')');
-        expect(db.prepare('SELECT "status", "count" FROM "t"').get()).toEqual(
-            expect.objectContaining({ status: 'active', count: 0 })
+        expect(db.prepare('SELECT "status", "count", "stamp" FROM "t"').get()).toEqual(
+            expect.objectContaining({ status: 'active', count: 0, stamp: expect.any(String) })
         );
         db.close();
     });

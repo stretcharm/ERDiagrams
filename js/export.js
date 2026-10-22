@@ -764,6 +764,8 @@ export class ExportManager {
         const isBoolean = /^(true|false)$/i.test(text);
         if (textual && (isNumber || isBoolean)) return this.sqlString(value, dialect);
         if (isBoolean && dialect === 'sqlserver') return /^true$/i.test(text) ? '1' : '0';
+        // SQLite only accepts an expression default in parentheses
+        if (dialect === 'sqlite' && this.isSingleCall(text)) return `(${text})`;
         if (
             isNumber ||
             isBoolean ||
