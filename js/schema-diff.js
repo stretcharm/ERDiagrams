@@ -6,7 +6,7 @@
 // removal plus an addition. (Case-insensitive matching would be a possible
 // improvement for schemas that round-trip through case-folding databases.)
 
-import { tableForeignKeys } from './utils.js?v=20261021-173';
+import { tableForeignKeys, tableIndexes } from './utils.js?v=20261021-174';
 
 // Column properties compared, in the order changes are reported
 const COLUMN_PROPERTIES = ['type', 'not_null', 'primary_key', 'unique', 'default', 'foreign_key'];
@@ -86,6 +86,18 @@ const compositeForeignKeys = table =>
         }));
 
 /**
+ * Comparable values of a table's `indexes` entries.
+ * @param {Object} table
+ * @returns {Object[]} { columns, unique, name }
+ */
+const indexValues = table =>
+    tableIndexes(table).map(ix => ({
+        columns: ix.columns,
+        unique: ix.unique === true,
+        name: ix.name ?? null,
+    }));
+
+/**
  * Entries of `list` with no equal entry in `other`.
  * @param {Object[]} list
  * @param {Object[]} other
@@ -103,10 +115,11 @@ const missingFrom = (list, other) => {
  * @param {Object} newData - Current ("new") schema
  * @returns {{addedTables: string[], removedTables: string[], changedTables: Object[]}}
  *     changedTables entries are { name, addedColumns, removedColumns, changedColumns,
- *     addedForeignKeys, removedForeignKeys, description }: changedColumns holds
- *     { name, changes: [{ property, from, to }] }, the foreign key lists hold table-level
- *     (composite) FKs (a changed one is removed and added) and description is
- *     { from, to } or null
+ *     addedForeignKeys, removedForeignKeys, addedIndexes, removedIndexes, description,
+ *     definitions }: changedColumns holds { name, changes: [{ property, from, to }] }, the
+ *     foreign key lists hold table-level (composite) FKs and the index lists `indexes`
+ *     entries (a changed one is removed and added), description is { from, to } or null,
+ *     and definitions is the old and new table data { from, to }
  */
 export function diffSchemas(oldData, newData) {
     const oldTables = oldData?.tables || oldData || {};
@@ -126,6 +139,8 @@ export function diffSchemas(oldData, newData) {
         const newColumns = columnMap(newTable);
         const oldFks = compositeForeignKeys(oldTables[name]);
         const newFks = compositeForeignKeys(newTable);
+        const oldIndexes = indexValues(oldTables[name]);
+        const newIndexes = indexValues(newTable);
         const entry = {
             name,
             addedColumns: [...newColumns.keys()].filter(c => !oldColumns.has(c)),
@@ -133,7 +148,10 @@ export function diffSchemas(oldData, newData) {
             changedColumns: [],
             addedForeignKeys: missingFrom(newFks, oldFks),
             removedForeignKeys: missingFrom(oldFks, newFks),
+            addedIndexes: missingFrom(newIndexes, oldIndexes),
+            removedIndexes: missingFrom(oldIndexes, newIndexes),
             description: null,
+            definitions: { from: oldTables[name], to: newTable },
         };
 
         newColumns.forEach((newColumn, columnName) => {
@@ -166,6 +184,8 @@ export function diffSchemas(oldData, newData) {
             entry.changedColumns.length ||
             entry.addedForeignKeys.length ||
             entry.removedForeignKeys.length ||
+            entry.addedIndexes.length ||
+            entry.removedIndexes.length ||
             entry.description
         ) {
             result.changedTables.push(entry);
@@ -239,6 +259,16 @@ export function describeForeignKey(fk) {
 }
 
 /**
+ * Human-readable description of an index from a diff's addedIndexes / removedIndexes,
+ * e.g. "ix_name (last_name, first_name) unique".
+ * @param {Object} ix
+ * @returns {string}
+ */
+export function describeIndex(ix) {
+    return `${ix.name ? `${ix.name} ` : ''}(${ix.columns.join(', ')})${ix.unique ? ' unique' : ''}`;
+}
+
+/**
  * Human-readable description of one column change.
  * @param {{property: string, from: *, to: *}} change
  * @returns {string}
@@ -293,7 +323,7 @@ export function detectSchemaFormat(text, fileName = '') {
  * @param {Object} newTables - The current model's tables mapping
  * @param {string} dialect - postgresql | mysql | sqlite | sqlserver
  * @param {Object} sql - SQL helpers (exportManager): quoteIdentifier, mapType,
- *     generateSQL, foreignKeyClause, generateName
+ *     generateSQL, foreignKeyClause, generateName, tableIndexSet, createIndexStatement
  * @returns {string}
  */
 export function generateMigrationSQL(diff, newTables, dialect, sql) {
@@ -364,6 +394,41 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
                 lines.push(`ALTER TABLE ${t} DROP CONSTRAINT ${constraint};`);
             }
         });
+
+        // Indexes as the SQL export creates them (its FK indexes included), old against new.
+        // New indexes are created before old ones are dropped, so a foreign key always keeps
+        // an index (MySQL requires one). Those not on added columns go before the columns
+        // are dropped, along with drops of indexes on removed columns; the rest at the end.
+        const oldIndexes = sql.tableIndexSet(table.name, table.definitions.from);
+        const newIndexes = sql.tableIndexSet(table.name, table.definitions.to);
+        const droppedIndexes = missingFrom(oldIndexes, newIndexes);
+        const createdIndexes = missingFrom(newIndexes, oldIndexes);
+        const handled = new Set();
+        const dropIndex = ix => {
+            handled.add(ix);
+            const on = dialect === 'mysql' || dialect === 'sqlserver' ? ` ON ${t}` : '';
+            lines.push(`DROP INDEX ${q(ix.name)}${on};`);
+        };
+        // A new index reusing a dropped one's name replaces it: in one statement on MySQL
+        const createIndex = ix => {
+            const old = droppedIndexes.find(d => d.name === ix.name && !handled.has(d));
+            if (old && dialect === 'mysql') {
+                handled.add(old);
+                const columnList = ix.columns.map(q).join(', ');
+                lines.push(
+                    `ALTER TABLE ${t} DROP INDEX ${q(old.name)}, ADD ${ix.unique ? 'UNIQUE ' : ''}INDEX ${q(ix.name)} (${columnList});`
+                );
+                return;
+            }
+            if (old) dropIndex(old);
+            lines.push(sql.createIndexStatement(table.name, ix, dialect));
+        };
+        const onAddedColumn = ix => ix.columns.some(c => table.addedColumns.includes(c));
+        createdIndexes.filter(ix => !onAddedColumn(ix)).forEach(createIndex);
+        droppedIndexes
+            .filter(ix => !handled.has(ix))
+            .filter(ix => ix.columns.some(c => table.removedColumns.includes(c)))
+            .forEach(dropIndex);
 
         table.removedColumns.forEach(name => {
             lines.push(`ALTER TABLE ${t} DROP COLUMN ${q(name)};`);
@@ -465,6 +530,9 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
             };
             lines.push(`ALTER TABLE ${t}\n  ADD ${sql.foreignKeyClause(entry, dialect)};`);
         });
+
+        createdIndexes.filter(onAddedColumn).forEach(createIndex);
+        droppedIndexes.filter(ix => !handled.has(ix)).forEach(dropIndex);
         lines.push('');
     });
 

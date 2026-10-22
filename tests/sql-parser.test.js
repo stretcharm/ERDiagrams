@@ -642,3 +642,156 @@ describe('SQLParser - YAML quoting and FK case resolution (#60)', () => {
         });
     });
 });
+
+describe('SQLParser - indexes (#174)', () => {
+    const parse = sql => new SQLParser().parse(sql);
+
+    test('reads CREATE INDEX and CREATE UNIQUE INDEX into the table indexes list', () => {
+        const r = parse(`
+            CREATE TABLE person (id INT PRIMARY KEY, First_Name TEXT, last_name TEXT, email TEXT);
+            CREATE INDEX ix_person_name ON person (last_name, first_name);
+            CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "ux_email" ON ONLY public.person USING btree (email);
+        `);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.person.indexes).toEqual([
+            { columns: ['last_name', 'First_Name'], name: 'ix_person_name' },
+            { columns: ['email'], unique: true, name: 'ux_email' },
+        ]);
+    });
+
+    test('reads MySQL KEY / INDEX lines and composite UNIQUE constraints', () => {
+        const r = parse(`
+            CREATE TABLE orders (
+                id INT AUTO_INCREMENT,
+                user_id INT,
+                code VARCHAR(10),
+                notes TEXT,
+                PRIMARY KEY (id),
+                KEY idx_user (user_id),
+                INDEX (code),
+                FULLTEXT KEY ft_notes (notes),
+                UNIQUE (code),
+                UNIQUE KEY uq_user_code (user_id, code),
+                CONSTRAINT uq_code_notes UNIQUE (code, notes)
+            ) ENGINE=InnoDB;
+        `);
+        expect(r.errors).toEqual([]);
+        const { columns, indexes } = r.tables.orders;
+        expect(columns.find(c => c.name === 'code').unique).toBe(true);
+        expect(indexes).toEqual([
+            { columns: ['user_id'], name: 'idx_user' },
+            { columns: ['code'] },
+            { columns: ['user_id', 'code'], unique: true, name: 'uq_user_code' },
+            { columns: ['code', 'notes'], unique: true, name: 'uq_code_notes' },
+        ]);
+    });
+
+    test('a composite UNIQUE added by ALTER TABLE becomes a unique index', () => {
+        const r = parse(`
+            CREATE TABLE t (a INT, b INT);
+            ALTER TABLE t ADD CONSTRAINT uq_ab UNIQUE (a, b);
+            ALTER TABLE t ADD UNIQUE (b, a);
+        `);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.t.indexes).toEqual([
+            { columns: ['a', 'b'], unique: true, name: 'uq_ab' },
+            { columns: ['b', 'a'], unique: true },
+        ]);
+        expect(r.tables.t.columns.some(c => c.unique)).toBe(false);
+    });
+
+    test('skips expression indexes and indexes on unknown tables with an error', () => {
+        const r = parse(`
+            CREATE TABLE t (email TEXT);
+            CREATE INDEX ix_lower ON t (lower(email));
+            CREATE INDEX ix_missing ON nope (a);
+        `);
+        expect(r.tables.t.indexes).toBeUndefined();
+        expect(r.errors).toEqual([
+            'Index "ix_lower" on "t" skipped: no column "lower(email)" (expression indexes are not supported)',
+            'Index "ix_missing" references unknown table "nope"',
+        ]);
+    });
+
+    test('toYAML writes the indexes list and it loads back', () => {
+        const jsyaml = require('js-yaml');
+        const p = new SQLParser();
+        const yaml = p.toYAML(
+            p.parse(`
+                CREATE TABLE t (a INT PRIMARY KEY, "b c" INT);
+                CREATE UNIQUE INDEX "ix 1" ON t (a, "b c");
+                CREATE INDEX ix2 ON t ("b c");
+            `)
+        );
+        expect(yaml).toContain('    indexes:\n      - columns: [a, "b c"]\n        unique: true');
+        expect(jsyaml.load(yaml).tables.t.indexes).toEqual([
+            { columns: ['a', 'b c'], unique: true, name: 'ix 1' },
+            { columns: ['b c'], name: 'ix2' },
+        ]);
+    });
+});
+
+describe('SQLParser - index review fixes (#174)', () => {
+    const parse = sql => new SQLParser().parse(sql);
+    const T = 'CREATE TABLE t (id INT, name VARCHAR(50), other INT);';
+
+    test('keeps every column of a list with MySQL prefix lengths', () => {
+        const r = parse(`
+            CREATE TABLE t (id INT, name VARCHAR(50), other INT, KEY idx_n (name(10), other));
+            CREATE INDEX ix ON t (name (10) DESC, other);
+        `);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.t.indexes).toEqual([
+            { columns: ['name', 'other'], name: 'idx_n' },
+            { columns: ['name', 'other'], name: 'ix' },
+        ]);
+    });
+
+    test('skips a partial index with an error', () => {
+        const r = parse(`${T} CREATE UNIQUE INDEX ux ON t (name) WHERE other IS NULL;`);
+        expect(r.tables.t.indexes).toBeUndefined();
+        expect(r.errors).toEqual([
+            'Index "ux" on "t" skipped: partial indexes (WHERE) are not supported',
+        ]);
+    });
+
+    test('imports an unnamed PostgreSQL CREATE INDEX ON t (...)', () => {
+        const r = parse(
+            `${T} CREATE INDEX ON t (name); CREATE UNIQUE INDEX ON t USING btree (other);`
+        );
+        expect(r.errors).toEqual([]);
+        expect(r.tables.t.indexes).toEqual([
+            { columns: ['name'] },
+            { columns: ['other'], unique: true },
+        ]);
+    });
+
+    test('reads MySQL ALTER TABLE ADD UNIQUE KEY / ADD INDEX', () => {
+        const r = parse(`${T}
+            ALTER TABLE t ADD UNIQUE KEY uq_n (name, other), ADD INDEX ix_o (other, name);
+            ALTER TABLE t ADD KEY (other);
+            ALTER TABLE t ADD UNIQUE INDEX uq_one (name);
+        `);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.t.indexes).toEqual([
+            { columns: ['name', 'other'], unique: true, name: 'uq_n' },
+            { columns: ['other', 'name'], name: 'ix_o' },
+            { columns: ['other'] },
+        ]);
+        // A single-column UNIQUE still marks the column
+        expect(r.tables.t.columns.find(c => c.name === 'name').unique).toBe(true);
+    });
+
+    test('UNIQUE KEY name USING BTREE (...) is a unique index, not a column', () => {
+        const r = parse('CREATE TABLE t (id INT, a INT, b INT, UNIQUE KEY uk USING BTREE (a, b));');
+        expect(r.tables.t.columns.map(c => c.name)).toEqual(['id', 'a', 'b']);
+        expect(r.tables.t.indexes).toEqual([{ columns: ['a', 'b'], unique: true, name: 'uk' }]);
+    });
+
+    test('INDEX name NONCLUSTERED (...) keeps its name; an unnamed CLUSTERED one has none', () => {
+        const named = parse('CREATE TABLE t (id INT, a INT, INDEX ix_a NONCLUSTERED (a));');
+        expect(named.tables.t.indexes).toEqual([{ columns: ['a'], name: 'ix_a' }]);
+        const unnamed = parse('CREATE TABLE t (id INT, a INT, INDEX CLUSTERED (a));');
+        expect(unnamed.tables.t.indexes).toEqual([{ columns: ['a'] }]);
+    });
+});

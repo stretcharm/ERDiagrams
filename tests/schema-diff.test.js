@@ -8,6 +8,7 @@ import {
     diffMarks,
     describeChange,
     describeForeignKey,
+    describeIndex,
     detectSchemaFormat,
     generateMigrationSQL,
 } from '../js/schema-diff.js';
@@ -17,6 +18,7 @@ jest.mock('../js/utils.js', () => ({
     showToast: jest.fn(),
     downloadFile: jest.fn(),
     tableForeignKeys: jest.requireActual('../js/utils.js').tableForeignKeys,
+    tableIndexes: jest.requireActual('../js/utils.js').tableIndexes,
 }));
 
 jest.mock('../js/diagram-renderer.js', () => ({
@@ -519,5 +521,136 @@ describe('composite foreign keys (#173)', () => {
         const drop = out.indexOf('DROP CONSTRAINT "fk_notes_order_id_line_no"');
         expect(drop).toBeGreaterThan(-1);
         expect(drop).toBeLessThan(out.indexOf('DROP COLUMN "order_id"'));
+    });
+});
+
+describe('indexes (#174)', () => {
+    const base = {
+        tables: {
+            person: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'first_name', type: 'TEXT' },
+                    { name: 'last_name', type: 'TEXT' },
+                ],
+                indexes: [{ columns: ['last_name', 'first_name'], name: 'ix_person_name' }],
+            },
+        },
+    };
+    const withIndexes = indexes => {
+        const data = clone(base);
+        data.tables.person.indexes = indexes;
+        return data;
+    };
+
+    test('reports added and removed indexes; unchanged ones are no change', () => {
+        expect(hasChanges(diffSchemas(base, clone(base)))).toBe(false);
+        const next = withIndexes([{ columns: ['first_name'], unique: true }]);
+        const [entry] = diffSchemas(base, next).changedTables;
+        expect(entry.name).toBe('person');
+        expect(entry.addedIndexes).toEqual([{ columns: ['first_name'], unique: true, name: null }]);
+        expect(entry.removedIndexes).toEqual([
+            { columns: ['last_name', 'first_name'], unique: false, name: 'ix_person_name' },
+        ]);
+        expect(describeIndex(entry.addedIndexes[0])).toBe('(first_name) unique');
+        expect(describeIndex(entry.removedIndexes[0])).toBe(
+            'ix_person_name (last_name, first_name)'
+        );
+    });
+
+    test('the migration drops removed indexes first and creates added ones', () => {
+        const next = withIndexes([{ columns: ['first_name'], unique: true }]);
+        next.tables.person.columns.pop();
+        const diff = diffSchemas(base, next);
+        const out = generateMigrationSQL(diff, next.tables, 'postgresql', sql);
+        const drop = out.indexOf('DROP INDEX "ix_person_name";');
+        expect(drop).toBeGreaterThan(-1);
+        expect(drop).toBeLessThan(out.indexOf('DROP COLUMN "last_name"'));
+        expect(out).toContain(
+            'CREATE UNIQUE INDEX "uq_person_first_name" ON "person" ("first_name");'
+        );
+        expect(generateMigrationSQL(diff, next.tables, 'mysql', sql)).toContain(
+            'DROP INDEX `ix_person_name` ON `person`;'
+        );
+    });
+});
+
+describe('index migration matches the SQL export (#174)', () => {
+    const base = {
+        tables: {
+            customers: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+            orders: {
+                columns: [
+                    { name: 'id', type: 'INTEGER', primary_key: true },
+                    {
+                        name: 'customer_id',
+                        type: 'INTEGER',
+                        foreign_key: { table: 'customers', column: 'id' },
+                    },
+                ],
+            },
+        },
+    };
+    const withIndexes = indexes => {
+        const data = clone(base);
+        data.tables.orders.indexes = indexes;
+        return data;
+    };
+    const migrate = (from, to, dialect = 'postgresql') =>
+        generateMigrationSQL(diffSchemas(from, to), to.tables, dialect, sql);
+
+    test('an unnamed index on the FK columns is the FK index the export already makes', () => {
+        const next = withIndexes([{ columns: ['customer_id'] }]);
+        expect(hasChanges(diffSchemas(base, next))).toBe(true);
+        expect(migrate(base, next)).not.toContain('INDEX');
+        expect(migrate(next, base, 'mysql')).not.toContain('INDEX');
+    });
+
+    test('a named index replacing the FK index is created before the FK index is dropped', () => {
+        const next = withIndexes([{ columns: ['customer_id', 'id'], name: 'ix_cust' }]);
+        const out = migrate(base, next, 'mysql');
+        const create = out.indexOf('CREATE INDEX `ix_cust` ON `orders` (`customer_id`, `id`);');
+        const drop = out.indexOf('DROP INDEX `idx_orders_customer_id` ON `orders`;');
+        expect(create).toBeGreaterThan(-1);
+        expect(drop).toBeGreaterThan(create);
+
+        // And back: the FK gets its own index again
+        expect(migrate(next, base)).toContain(
+            'CREATE INDEX "idx_orders_customer_id" ON "orders" ("customer_id");'
+        );
+        expect(migrate(next, base)).toContain('DROP INDEX "ix_cust";');
+    });
+
+    test('an index whose name is reused is dropped before it is recreated', () => {
+        const from = withIndexes([{ columns: ['id'], name: 'ix' }]);
+        const to = withIndexes([{ columns: ['id'], name: 'ix', unique: true }]);
+        const out = migrate(from, to);
+        expect(out.indexOf('DROP INDEX "ix";')).toBeGreaterThan(-1);
+        expect(out.indexOf('DROP INDEX "ix";')).toBeLessThan(
+            out.indexOf('CREATE UNIQUE INDEX "ix" ON "orders" ("id");')
+        );
+    });
+
+    test('on MySQL a reused name on the FK index is replaced in one statement', () => {
+        const from = withIndexes([{ columns: ['customer_id'], name: 'ix' }]);
+        const to = withIndexes([{ columns: ['customer_id', 'id'], name: 'ix' }]);
+        const out = migrate(from, to, 'mysql');
+        expect(out).toContain(
+            'ALTER TABLE `orders` DROP INDEX `ix`, ADD INDEX `ix` (`customer_id`, `id`);'
+        );
+        expect(out).not.toContain('DROP INDEX `ix` ON');
+    });
+
+    test('the FK index replacing a covering index on a removed column comes first', () => {
+        const from = withIndexes([{ columns: ['customer_id', 'note'] }]);
+        from.tables.orders.columns.push({ name: 'note', type: 'TEXT' });
+        const out = migrate(from, base, 'mysql');
+        const create = out.indexOf(
+            'CREATE INDEX `idx_orders_customer_id` ON `orders` (`customer_id`);'
+        );
+        const drop = out.indexOf('DROP INDEX `idx_orders_customer_id_note` ON `orders`;');
+        expect(create).toBeGreaterThan(-1);
+        expect(drop).toBeGreaterThan(create);
+        expect(out.indexOf('DROP COLUMN `note`')).toBeGreaterThan(drop);
     });
 });

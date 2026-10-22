@@ -1054,6 +1054,37 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('index badge (#174)', () => {
+        beforeEach(() => {
+            renderer.canvas = document.createElement('div');
+        });
+
+        test('shows an IX badge listing the indexes on each indexed column', () => {
+            const person = renderer.renderTable(
+                'person',
+                {
+                    columns: [
+                        { name: 'id', type: 'INT', primary_key: true },
+                        { name: 'first_name', type: 'TEXT' },
+                        { name: 'last_name', type: 'TEXT' },
+                    ],
+                    indexes: [
+                        { columns: ['last_name', 'first_name'], name: 'ix_person_name' },
+                        { columns: ['first_name'], unique: true },
+                    ],
+                },
+                { x: 0, y: 0 }
+            );
+            const badge = name =>
+                person.querySelector(`[data-field="${name}"]`).querySelector('.ix-badge');
+            expect(badge('first_name').title).toBe(
+                'Index ix_person_name (last_name, first_name)\nUnique index (first_name)'
+            );
+            expect(badge('last_name').title).toBe('Index ix_person_name (last_name, first_name)');
+            expect(badge('id')).toBeNull();
+        });
+    });
+
     describe('composite foreign keys (#173)', () => {
         const tables = {
             order_lines: {

@@ -19,6 +19,7 @@ import {
     parseSourceUrl,
     fileNameFromUrl,
     tableForeignKeys,
+    tableIndexes,
 } from '../js/utils.js';
 import jsyaml from 'js-yaml';
 
@@ -1250,5 +1251,94 @@ describe('composite foreign keys (#173)', () => {
                 },
             ]);
         });
+    });
+});
+
+describe('table indexes (#174)', () => {
+    const schema = () => ({
+        tables: {
+            person: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'first_name', type: 'TEXT' },
+                    { name: 'last_name', type: 'TEXT' },
+                ],
+                indexes: [
+                    { columns: ['last_name', 'first_name'], name: 'ix_person_name' },
+                    { columns: ['first_name', 'last_name'], unique: true },
+                ],
+            },
+        },
+    });
+
+    test('tableIndexes skips malformed entries and tolerates missing tables', () => {
+        expect(tableIndexes(undefined)).toEqual([]);
+        expect(tableIndexes({ indexes: 'x' })).toEqual([]);
+        expect(
+            tableIndexes({ indexes: [null, { columns: [] }, { columns: 'a' }, { columns: ['a'] }] })
+        ).toEqual([{ columns: ['a'] }]);
+    });
+
+    test('validateYAML accepts indexes over existing columns', () => {
+        const result = validateYAML(schema());
+        expect(result.errors).toEqual([]);
+        expect(result.warnings).toEqual([]);
+    });
+
+    test('validateYAML reports an index on a column the table does not have', () => {
+        const data = schema();
+        data.tables.person.indexes[1].columns = ['first_name', 'surname'];
+        const { valid, errors } = validateYAML(data);
+        expect(valid).toBe(false);
+        expect(errors).toEqual([
+            'Index 2 in "indexes" of table "person" lists non-existent column "surname"',
+        ]);
+    });
+
+    test('validateYAML reports malformed lists and entries', () => {
+        const notList = schema();
+        notList.tables.person.indexes = { columns: ['id'] };
+        expect(validateYAML(notList).errors).toEqual([
+            '"indexes" in table "person" must be a list',
+        ]);
+
+        const badEntry = schema();
+        badEntry.tables.person.indexes = ['x', { columns: [] }, { name: 'ix' }];
+        expect(validateYAML(badEntry).errors).toEqual([
+            'Index 1 in "indexes" of table "person" must be an object',
+            'Index 2 in "indexes" of table "person" must have a non-empty "columns" list of column names',
+            'Index 3 in "indexes" of table "person" must have a non-empty "columns" list of column names',
+        ]);
+    });
+});
+
+describe('table indexes - unique, name and duplicate names (#174)', () => {
+    const data = indexes => ({
+        tables: {
+            a: { columns: [{ name: 'id', type: 'INT', primary_key: true }], indexes },
+            b: {
+                columns: [{ name: 'id', type: 'INT', primary_key: true }],
+                indexes: [{ columns: ['id'], name: 'ix_id' }],
+            },
+        },
+    });
+
+    test('reports a non-boolean unique and a non-string or empty name', () => {
+        expect(validateYAML(data([{ columns: ['id'], unique: 'yes', name: 5 }])).errors).toEqual([
+            'Index 1 in "indexes" of table "a" has a "unique" that is not true or false',
+            'Index 1 in "indexes" of table "a" has a "name" that is not a non-empty string',
+        ]);
+        expect(validateYAML(data([{ columns: ['id'], name: '' }])).errors).toEqual([
+            'Index 1 in "indexes" of table "a" has a "name" that is not a non-empty string',
+        ]);
+    });
+
+    test('warns when an index name is used more than once', () => {
+        const result = validateYAML(data([{ columns: ['id'], name: 'ix_id' }]));
+        expect(result.valid).toBe(true);
+        expect(result.warnings).toEqual([
+            'Index name "ix_id" is used more than once (a, b); PostgreSQL and SQLite need index names to be unique',
+        ]);
+        expect(validateYAML(data([{ columns: ['id'], name: 'ix_a' }])).warnings).toEqual([]);
     });
 });

@@ -4,6 +4,7 @@ jest.mock('../js/utils.js', () => ({
     showToast: jest.fn(),
     downloadFile: jest.fn(),
     tableForeignKeys: jest.requireActual('../js/utils.js').tableForeignKeys,
+    tableIndexes: jest.requireActual('../js/utils.js').tableIndexes,
 }));
 
 jest.mock('../js/diagram-renderer.js', () => ({
@@ -461,11 +462,13 @@ describe('ExportManager.generateSQL NOT NULL and DEFAULT (#172)', () => {
         dialect => {
             const sql = exportManager.generateSQL(tables, dialect);
             const n = dialect === 'sqlserver' ? "N'" : "'";
+            // SQLite wraps expression defaults in parentheses
+            const call = text => (dialect === 'sqlite' ? `(${text})` : text);
             expect(sql).toContain(`DEFAULT ${n}Pending (new)',`);
             expect(sql).toContain(`DEFAULT ${n}f(a) and g(b)',`);
-            expect(sql).toContain('DEFAULT gen_random_uuid(),');
-            expect(sql).toContain('DEFAULT uuid(),');
-            expect(sql).toMatch(/DEFAULT lower\(name\),/);
+            expect(sql).toContain(`DEFAULT ${call('gen_random_uuid()')},`);
+            expect(sql).toContain(`DEFAULT ${call('uuid()')},`);
+            expect(sql).toContain(`DEFAULT ${call('lower(name)')},`);
         }
     );
 
@@ -540,11 +543,16 @@ describe('ExportManager.generateSQL NOT NULL and DEFAULT (#172)', () => {
             globalThis.process.getBuiltinModule &&
             globalThis.process.getBuiltinModule('node:sqlite');
         if (!sqlite) return; // node:sqlite unavailable
+        // Drop the defaults SQLite has no equivalent for (a column reference, PostgreSQL /
+        // MySQL functions); add a SQLite function default
+        const unsupported = ['token', 'uid', 'uid2'];
+        const columns = tables.t.columns.filter(c => !unsupported.includes(c.name));
+        columns.push({ name: 'stamp', type: 'TEXT', default: "datetime('now')" });
         const db = new sqlite.DatabaseSync(':memory:');
-        db.exec(exportManager.generateSQL(tables, 'sqlite'));
+        db.exec(exportManager.generateSQL({ t: { columns } }, 'sqlite'));
         db.exec('INSERT INTO "t" ("id", "name") VALUES (1, \'n\')');
-        expect(db.prepare('SELECT "status", "count" FROM "t"').get()).toEqual(
-            expect.objectContaining({ status: 'active', count: 0 })
+        expect(db.prepare('SELECT "status", "count", "stamp" FROM "t"').get()).toEqual(
+            expect.objectContaining({ status: 'active', count: 0, stamp: expect.any(String) })
         );
         db.close();
     });
@@ -642,5 +650,79 @@ describe('ExportManager.generateSQL composite keys (#173)', () => {
             },
         ]);
         expect(imported.order_lines.columns.filter(c => c.primary_key)).toHaveLength(2);
+    });
+});
+
+describe('SQL export - indexes (#174)', () => {
+    const exportManager = new ExportManager();
+    const tables = {
+        users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+        person: {
+            columns: [
+                { name: 'id', type: 'INTEGER', primary_key: true },
+                { name: 'first_name', type: 'TEXT' },
+                { name: 'last_name', type: 'TEXT' },
+                { name: 'user_id', type: 'INTEGER', foreign_key: { table: 'users', column: 'id' } },
+            ],
+            indexes: [
+                { columns: ['last_name', 'first_name'], name: 'ix_person_name' },
+                { columns: ['first_name', 'last_name'], unique: true },
+                { columns: ['user_id', 'last_name'] },
+            ],
+        },
+    };
+
+    test('emits CREATE [UNIQUE] INDEX with the given or a generated name', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        expect(sql).toContain(
+            '-- Indexes\n\n' +
+                'CREATE INDEX "ix_person_name" ON "person" ("last_name", "first_name");\n' +
+                'CREATE UNIQUE INDEX "uq_person_first_name_last_name" ON "person" ("first_name", "last_name");\n' +
+                'CREATE INDEX "idx_person_user_id_last_name" ON "person" ("user_id", "last_name");'
+        );
+        expect(exportManager.generateSQL(tables, 'mysql')).toContain(
+            'CREATE INDEX `ix_person_name` ON `person` (`last_name`, `first_name`);'
+        );
+    });
+
+    test('skips the FK index when an index already starts with the FK columns', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        expect(sql).not.toContain('"idx_person_user_id"');
+
+        const uncovered = JSON.parse(JSON.stringify(tables));
+        uncovered.person.indexes.pop();
+        expect(exportManager.generateSQL(uncovered, 'postgresql')).toContain(
+            'CREATE INDEX "idx_person_user_id" ON "person" ("user_id");'
+        );
+    });
+
+    test('runs in node:sqlite and enforces a unique index', () => {
+        const sqlite =
+            globalThis.process.getBuiltinModule &&
+            globalThis.process.getBuiltinModule('node:sqlite');
+        if (!sqlite) return; // node:sqlite unavailable
+        const db = new sqlite.DatabaseSync(':memory:');
+        db.exec(exportManager.generateSQL(tables, 'sqlite'));
+        db.exec("INSERT INTO person (id, first_name, last_name) VALUES (1, 'a', 'b');");
+        expect(() =>
+            db.exec("INSERT INTO person (id, first_name, last_name) VALUES (2, 'a', 'b');")
+        ).toThrow(/UNIQUE/);
+        db.close();
+    });
+
+    test('round-trips indexes through SQL export -> SQL import', () => {
+        const { tables: imported, errors } = new SQLParser().parse(
+            exportManager.generateSQL(tables, 'mysql')
+        );
+        expect(errors).toEqual([]);
+        expect(imported.person.indexes).toEqual([
+            { columns: ['last_name', 'first_name'], name: 'ix_person_name' },
+            {
+                columns: ['first_name', 'last_name'],
+                unique: true,
+                name: 'uq_person_first_name_last_name',
+            },
+            { columns: ['user_id', 'last_name'], name: 'idx_person_user_id_last_name' },
+        ]);
     });
 });

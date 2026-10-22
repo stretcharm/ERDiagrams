@@ -2,7 +2,7 @@
 // Converts between the app's schema object ({ tables, groups, ... }) and DBML text.
 // Both directions return warnings describing anything dropped or altered.
 
-import { tableForeignKeys } from './utils.js?v=20261021-173';
+import { tableForeignKeys, tableIndexes } from './utils.js?v=20261021-174';
 
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SIMPLE_TYPE = /^[\w$.]+(\([^)]*\))?(\[\])*$/;
@@ -83,10 +83,16 @@ export class DbmlConverter {
                         this.refSettings(fk)
                 );
             }
-            if (compositePk) {
-                out.push('', '    indexes {');
-                out.push(`        ${colList(pkColumns.map(c => c.name))} [pk]`, '    }');
-            }
+            const indexes = tableIndexes(table).map(ix => {
+                const settings = [];
+                if (ix.unique) settings.push('unique');
+                if (ix.name) settings.push(`name: ${this.str(ix.name)}`);
+                const cols =
+                    ix.columns.length > 1 ? colList(ix.columns) : this.ident(ix.columns[0]);
+                return `        ${cols}${settings.length ? ` [${settings.join(', ')}]` : ''}`;
+            });
+            if (compositePk) indexes.unshift(`        ${colList(pkColumns.map(c => c.name))} [pk]`);
+            if (indexes.length) out.push('', '    indexes {', ...indexes, '    }');
             if (table.description) out.push('', `    Note: ${this.str(table.description)}`);
             out.push('}', '');
         }
@@ -507,7 +513,7 @@ export class DbmlConverter {
                 this.skipWs(s);
                 const start = s.pos;
                 this.skipBraces(s);
-                if (kw === 'indexes') this.applyPkIndexes(s.src.slice(start, s.pos), table, ctx);
+                if (kw === 'indexes') this.applyIndexes(s.src.slice(start, s.pos), table, ctx);
                 return;
             }
         }
@@ -523,29 +529,92 @@ export class DbmlConverter {
     }
 
     /**
-     * Mark primary key columns from an indexes block: `(a, b) [pk]` is a composite key,
-     * `a [pk]` a single one. Other indexes carry nothing the viewer uses.
+     * Read an indexes block: `(a, b) [pk]` marks a composite primary key and `a [pk]` a
+     * single one; other entries go in the table's `indexes` list, keeping `unique` and
+     * `name`. Expression indexes (`` `lower(a)` ``) are skipped with a warning.
      * @param {string} block - The block text, braces included
      * @param {Object} table - Table being parsed
      * @param {Object} ctx - Parse context
      */
-    applyPkIndexes(block, table, ctx) {
-        const re = /^\s*(\([^)`]*\)|"[^"]*"|[^\s([`"]+)\s*\[([^\]]*)\]/gm;
-        for (const m of block.slice(1, -1).matchAll(re)) {
-            const settings = m[2].split(',').map(x => x.trim().toLowerCase());
-            if (!settings.includes('pk') && !settings.includes('primary key')) continue;
-            const names = m[1].startsWith('(')
-                ? m[1]
-                      .slice(1, -1)
-                      .split(',')
-                      .map(n => n.trim())
-                : [m[1]];
-            for (const raw of names) {
-                const name = raw.startsWith('"') ? this.readString({ src: raw, pos: 0 }) : raw;
-                const col = table.columns.find(c => c.name === name);
-                if (col) col.primary_key = true;
-                else ctx.warnings.push(`Primary key index lists unknown column "${name}"`);
+    applyIndexes(block, table, ctx) {
+        // The block's strings are balanced (skipBraces read them), so entries are read in place
+        const s = { src: block.slice(1, -1), pos: 0 };
+        while ((this.skipWs(s), s.pos < s.src.length)) {
+            const start = s.pos;
+            const entry = this.readIndexEntry(s);
+            while (s.src[s.pos] === ' ' || s.src[s.pos] === '\t') s.pos++;
+            if (!entry || (s.pos < s.src.length && s.src[s.pos] !== '\n')) {
+                const end = s.src.indexOf('\n', start);
+                const text = s.src.slice(start, end < 0 ? s.src.length : end).trim();
+                ctx.warnings.push(`Index "${text}" skipped: expression indexes are not supported`);
+                this.skipLine(s, start);
+                continue;
             }
+            const line = s.src.slice(start, s.pos).trim();
+            const { names, settings } = entry;
+            const keyOf = item => item.split(':')[0].trim().toLowerCase();
+            if (settings.some(item => ['pk', 'primary key'].includes(keyOf(item)))) {
+                for (const name of names) {
+                    const col = table.columns.find(c => c.name === name);
+                    if (col) col.primary_key = true;
+                    else ctx.warnings.push(`Primary key index lists unknown column "${name}"`);
+                }
+                continue;
+            }
+            const unknown = names.find(name => !table.columns.some(c => c.name === name));
+            if (unknown !== undefined) {
+                ctx.warnings.push(`Index "${line}" skipped: unknown column "${unknown}"`);
+                continue;
+            }
+            const index = { columns: names };
+            if (settings.some(item => keyOf(item) === 'unique')) index.unique = true;
+            const name = settings.find(item => keyOf(item) === 'name');
+            if (name) index.name = this.settingValue(name.slice(name.indexOf(':') + 1));
+            if (!table.indexes) table.indexes = [];
+            table.indexes.push(index);
+        }
+    }
+
+    /**
+     * Read one indexes-block entry: a column, "quoted column" or (column list), then an
+     * optional [settings] list.
+     * @param {Object} s - Scanner over the block
+     * @returns {{names: string[], settings: string[]}|null} null for an expression or
+     *     anything else that isn't a column entry
+     */
+    readIndexEntry(s) {
+        const column = () => {
+            if (s.src[s.pos] === '"') return this.readString(s);
+            const m = /^[^\s,()[\]`'"]+/.exec(s.src.slice(s.pos));
+            if (!m) return null;
+            s.pos += m[0].length;
+            return m[0];
+        };
+        const names = [];
+        if (s.src[s.pos] === '(') {
+            s.pos++;
+            for (;;) {
+                this.skipWs(s);
+                const name = column();
+                if (name === null) return null;
+                names.push(name);
+                this.skipWs(s);
+                const c = s.src[s.pos++];
+                if (c === ')') break;
+                if (c !== ',') return null;
+            }
+        } else {
+            const name = column();
+            if (name === null) return null;
+            names.push(name);
+        }
+        while (s.src[s.pos] === ' ' || s.src[s.pos] === '\t') s.pos++;
+        if (s.src[s.pos] !== '[') return { names, settings: [] };
+        try {
+            return { names, settings: this.readBracket(s) };
+        } catch (e) {
+            if (!(e instanceof DbmlError)) throw e;
+            return null;
         }
     }
 

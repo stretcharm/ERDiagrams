@@ -757,7 +757,12 @@ input:focus {
     content: 'NN';
 }
 
-.nn-badge {
+.ix-badge::before {
+    content: 'IX';
+}
+
+.nn-badge,
+.ix-badge {
     color: var(--text-secondary);
     border: 1px solid var(--border-color);
     border-radius: 0.2rem;
@@ -959,6 +964,7 @@ input:focus {
 .simple-view .field-type,
 .simple-view .field-type-row,
 .simple-view .nn-badge,
+.simple-view .ix-badge,
 .simple-view .field-description {
     display: none;
 }

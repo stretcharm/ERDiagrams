@@ -23,21 +23,22 @@ import {
     parseSourceUrl,
     fileNameFromUrl,
     tableForeignKeys,
-} from './utils.js?v=20261021-173';
-import { stateManager } from './state.js?v=20261021-173';
+    tableIndexes,
+} from './utils.js?v=20261021-174';
+import { stateManager } from './state.js?v=20261021-174';
 import {
     layoutEngine,
     alignPositions,
     distributePositions,
     tablesInBox,
-} from './layout-engine.js?v=20261021-177';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261021-177';
-import { exportManager } from './export.js?v=20261021-177';
-import { sqlParser } from './sql-parser.js?v=20261021-173';
-import { mermaidConverter } from './mermaid.js?v=20261021-173';
-import { dbmlConverter } from './dbml.js?v=20261021-173';
-import { plantUmlConverter } from './plantuml.js?v=20261021-173';
-import { dataDictionaryGenerator } from './data-dictionary.js?v=20261021-173';
+} from './layout-engine.js?v=20261021-174';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261021-174';
+import { exportManager } from './export.js?v=20261021-174';
+import { sqlParser } from './sql-parser.js?v=20261021-174';
+import { mermaidConverter } from './mermaid.js?v=20261021-174';
+import { dbmlConverter } from './dbml.js?v=20261021-174';
+import { plantUmlConverter } from './plantuml.js?v=20261021-174';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261021-174';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
     diffSchemas,
@@ -45,9 +46,10 @@ import {
     diffMarks,
     describeChange,
     describeForeignKey,
+    describeIndex,
     detectSchemaFormat,
     generateMigrationSQL,
-} from './schema-diff.js?v=20261021-173';
+} from './schema-diff.js?v=20261021-174';
 import {
     addColumnYaml,
     addGroupData,
@@ -70,7 +72,7 @@ import {
     setGroupNameData,
     setGroupNameYaml,
     setTableDescriptionYaml,
-} from './yaml-edit.js?v=20261021-169';
+} from './yaml-edit.js?v=20261021-174';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
@@ -338,7 +340,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261021-177', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261021-174', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
@@ -2975,6 +2977,17 @@ class ERDiagramApp {
                 );
                 return;
             }
+            const indexedBy = tableIndexes(this.yamlData.tables[tableName])
+                .filter(ix => ix.columns.includes(columnName))
+                .map(ix => `${ix.name ? `${ix.name} ` : ''}(${ix.columns.join(', ')})`);
+            if (indexedBy.length > 0) {
+                showToast(
+                    `Can't delete ${tableName}.${columnName}: used by index ${indexedBy.join(', ')}`,
+                    'warning',
+                    6000
+                );
+                return;
+            }
             if (!window.confirm(`Delete column ${tableName}.${columnName} from the YAML?`)) return;
             this.commitSchemaEdit(
                 data => {
@@ -4920,6 +4933,8 @@ class ERDiagramApp {
                     ),
                     ...t.addedForeignKeys.map(fk => `+ FK ${describeForeignKey(fk)}`),
                     ...t.removedForeignKeys.map(fk => `− FK ${describeForeignKey(fk)} (removed)`),
+                    ...t.addedIndexes.map(ix => `+ index ${describeIndex(ix)}`),
+                    ...t.removedIndexes.map(ix => `− index ${describeIndex(ix)} (removed)`),
                     ...(t.description ? ['description changed'] : []),
                 ],
             }))

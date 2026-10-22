@@ -181,3 +181,43 @@ describe('DataDictionaryGenerator composite foreign keys (#173)', () => {
         );
     });
 });
+
+describe('DataDictionaryGenerator - indexes (#174)', () => {
+    const data = {
+        tables: {
+            person: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'first_name', type: 'TEXT' },
+                    { name: 'last_name', type: 'TEXT' },
+                ],
+                indexes: [
+                    { columns: ['last_name', 'first_name'], name: 'ix_person_name' },
+                    { columns: ['first_name'], unique: true },
+                ],
+            },
+            plain: { columns: [{ name: 'id', type: 'INT', primary_key: true }] },
+        },
+    };
+
+    test("lists each table's indexes below its columns in Markdown", () => {
+        const { text } = new DataDictionaryGenerator().toMarkdown(data);
+        expect(text).toContain(
+            '| last\\_name | TEXT |  | Yes |  |  |  |\n\n' +
+                '**Indexes**\n\n' +
+                '- ix\\_person\\_name: (last\\_name, first\\_name)\n' +
+                '- (first\\_name), unique\n'
+        );
+        expect(text.match(/\*\*Indexes\*\*/g)).toHaveLength(1);
+    });
+
+    test("lists each table's indexes in HTML", () => {
+        const { text } = new DataDictionaryGenerator().toHtml(data);
+        expect(text).toContain(
+            '</table>\n<p><strong>Indexes</strong></p>\n' +
+                '<ul><li>ix_person_name: (last_name, first_name)</li><li>(first_name), unique</li></ul>\n' +
+                '</section>'
+        );
+        expect(text.match(/<strong>Indexes<\/strong>/g)).toHaveLength(1);
+    });
+});

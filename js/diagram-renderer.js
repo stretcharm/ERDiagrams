@@ -7,8 +7,9 @@ import {
     parseColor,
     pickTextColor,
     tableForeignKeys,
-} from './utils.js?v=20261021-173';
-import { layoutEngine } from './layout-engine.js?v=20261021-177';
+    tableIndexes,
+} from './utils.js?v=20261021-174';
+import { layoutEngine } from './layout-engine.js?v=20261021-174';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -772,6 +773,14 @@ export class DiagramRenderer {
         const viewSettings = this.resolveTableViewSettings(tableData);
         const sourceColumns = tableData.columns || [];
         const compositeFkColumns = this.compositeFkColumns(tableData);
+        // Column name → descriptions of the indexes it takes part in, for the IX badge
+        const indexedColumns = new Map();
+        tableIndexes(tableData).forEach(ix => {
+            const text = `${ix.unique ? 'Unique index' : 'Index'}${ix.name ? ` ${ix.name}` : ''} (${ix.columns.join(', ')})`;
+            ix.columns.forEach(name => {
+                indexedColumns.set(name, [...(indexedColumns.get(name) || []), text]);
+            });
+        });
         const { visibleColumns, hiddenByModeCount } = this.filterColumns(
             sourceColumns,
             viewSettings.columnMode,
@@ -984,7 +993,8 @@ export class DiagramRenderer {
                 const field = this.createFieldElement(
                     column,
                     tableName,
-                    compositeFkColumns.get(column.name)
+                    compositeFkColumns.get(column.name),
+                    indexedColumns.get(column.name)
                 );
                 body.appendChild(field);
             });
@@ -1236,9 +1246,10 @@ export class DiagramRenderer {
      * @param {string} tableName - Table name
      * @param {string} [compositeFkTarget] - "table.column" this column references through a
      *     table-level (composite) FK, if any
+     * @param {string[]} [indexes] - Descriptions of the table indexes the column is in, if any
      * @returns {HTMLElement} Field element
      */
-    createFieldElement(column, tableName, compositeFkTarget) {
+    createFieldElement(column, tableName, compositeFkTarget, indexes) {
         const field = document.createElement('div');
         field.className = 'field';
         field.setAttribute('data-field', column.name);
@@ -1272,6 +1283,13 @@ export class DiagramRenderer {
             nnBadge.className = 'nn-badge';
             nnBadge.title = 'NOT NULL';
             nameSpan.appendChild(nnBadge);
+        }
+
+        if (indexes) {
+            const ixBadge = document.createElement('span');
+            ixBadge.className = 'ix-badge';
+            ixBadge.title = indexes.join('\n');
+            nameSpan.appendChild(ixBadge);
         }
 
         field.appendChild(nameSpan);

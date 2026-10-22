@@ -2,7 +2,7 @@
 // Renders the schema object ({ tables, groups, ... }) as Markdown or a standalone HTML
 // document: one section per table, grouped by `groups`, with a table of contents.
 
-import { tableForeignKeys } from './utils.js?v=20261021-173';
+import { tableForeignKeys, tableIndexes } from './utils.js?v=20261021-174';
 
 const OTHER_TABLES = 'Other tables';
 const COLUMN_HEADERS = [
@@ -82,6 +82,15 @@ export class DataDictionaryGenerator {
                     lines.push(`| ${cells.map(c => escapeMarkdown(c.text)).join(' | ')} |`);
                 }
                 lines.push('');
+                const indexes = tableIndexes(table).map(ix => this.indexText(ix));
+                if (indexes.length) {
+                    lines.push(
+                        '**Indexes**',
+                        '',
+                        ...indexes.map(t => `- ${escapeMarkdown(t)}`),
+                        ''
+                    );
+                }
             }
         }
         return { text: lines.join('\n'), warnings };
@@ -147,7 +156,15 @@ export class DataDictionaryGenerator {
                     );
                     out.push(`<tr>${cells.join('')}</tr>`);
                 }
-                out.push('</tbody>', '</table>', '</section>');
+                out.push('</tbody>', '</table>');
+                const indexes = tableIndexes(table).map(ix => this.indexText(ix));
+                if (indexes.length) {
+                    out.push(
+                        '<p><strong>Indexes</strong></p>',
+                        `<ul>${indexes.map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`
+                    );
+                }
+                out.push('</section>');
             }
         }
 
@@ -199,6 +216,16 @@ export class DataDictionaryGenerator {
             sections.push({ name: sections.length ? OTHER_TABLES : 'Tables', tables: others });
         }
         return { sections, anchors, warnings };
+    }
+
+    /**
+     * One line describing an index, e.g. "ix_person_name: (last_name, first_name), unique".
+     * @param {{columns: string[], unique?: boolean, name?: string}} ix
+     * @returns {string}
+     */
+    indexText(ix) {
+        const text = `(${ix.columns.join(', ')})${ix.unique ? ', unique' : ''}`;
+        return ix.name ? `${ix.name}: ${text}` : text;
     }
 
     /**

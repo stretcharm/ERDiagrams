@@ -1037,3 +1037,86 @@ describe('sample schema group edits', () => {
         expect(validateYAML(load(text)).valid).toBe(true);
     });
 });
+
+describe('renameColumnYaml - indexes (#174)', () => {
+    const INDEXED = `tables:
+    person:
+        columns:
+            - name: id
+              type: INT
+              primary_key: true
+            - name: first_name
+              type: TEXT
+            - name: last_name
+              type: TEXT
+        indexes:
+            - { columns: [last_name, first_name], name: ix_person_name } # flow
+            - columns: [first_name] # block
+              unique: true
+            - columns:
+                  - last_name
+                  - first_name
+    other:
+        columns:
+            - name: last_name
+              type: TEXT
+        indexes:
+            - { columns: [last_name] }
+`;
+
+    test("renames the column in its own table's flow and block index entries", () => {
+        const out = renameColumnYaml(INDEXED, 'person', 'last_name', 'surname');
+        expectSameEdit(INDEXED, out, data =>
+            renameColumnData(data, 'person', 'last_name', 'surname')
+        );
+        const data = load(out);
+        expect(data.tables.person.indexes.map(ix => ix.columns)).toEqual([
+            ['surname', 'first_name'],
+            ['first_name'],
+            ['surname', 'first_name'],
+        ]);
+        // Another table's index on a column of the same name is left alone
+        expect(data.tables.other.indexes[0].columns).toEqual(['last_name']);
+        expect(out).toContain('- { columns: [surname, first_name], name: ix_person_name } # flow');
+        expect(out).toContain('- columns: [first_name] # block');
+        expect(validateYAML(data).valid).toBe(true);
+    });
+
+    test('gives up when an index entry it cannot read names the column', () => {
+        const text = INDEXED.replace(
+            '- { columns: [last_name, first_name], name: ix_person_name } # flow',
+            '- { columns: [last_name,\n                  first_name] }'
+        );
+        expect(load(text).tables.person.indexes[0].columns).toEqual(['last_name', 'first_name']);
+        expect(renameColumnYaml(text, 'person', 'last_name', 'surname')).toBeNull();
+    });
+});
+
+describe('index-aware column edits (#174)', () => {
+    const TEXT = `tables:
+    t:
+        columns:
+            - name: id
+              type: INT
+              primary_key: true
+            - name: user_id
+              type: INT
+            - name: note
+              type: TEXT
+        indexes:
+            - { columns: [user_id],
+                name: ix_user_id }
+`;
+
+    test('renaming id is not stopped by an unreadable entry naming user_id', () => {
+        const out = renameColumnYaml(TEXT, 't', 'id', 'pk');
+        expectSameEdit(TEXT, out, data => renameColumnData(data, 't', 'id', 'pk'));
+        expect(out).toContain('- { columns: [user_id],');
+    });
+
+    test('deleteColumnYaml refuses an indexed column but deletes others', () => {
+        const flat = TEXT.replace(/,\s+name/, ', name');
+        expect(deleteColumnYaml(flat, 't', 'user_id')).toBeNull();
+        expect(load(deleteColumnYaml(flat, 't', 'note')).tables.t.columns).toHaveLength(2);
+    });
+});
