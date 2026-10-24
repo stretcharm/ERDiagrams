@@ -20,6 +20,7 @@ import {
     fileNameFromUrl,
     tableForeignKeys,
     tableIndexes,
+    enumValues,
 } from '../js/utils.js';
 import jsyaml from 'js-yaml';
 
@@ -1340,5 +1341,73 @@ describe('table indexes - unique, name and duplicate names (#174)', () => {
             'Index name "ix_id" is used more than once (a, b); PostgreSQL and SQLite need index names to be unique',
         ]);
         expect(validateYAML(data([{ columns: ['id'], name: 'ix_a' }])).warnings).toEqual([]);
+    });
+});
+
+describe('enum types (#175)', () => {
+    const data = (enums, statusType = 'order_status') => ({
+        enums,
+        tables: {
+            orders: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'status', type: statusType },
+                ],
+            },
+        },
+    });
+
+    test('a column may name a defined enum', () => {
+        const result = validateYAML(data({ order_status: ['pending', 'paid'] }));
+        expect(result.errors).toEqual([]);
+        expect(result.warnings).toEqual([]);
+    });
+
+    test('warns about a type that looks like an undefined enum', () => {
+        const result = validateYAML(data(undefined));
+        expect(result.valid).toBe(true);
+        expect(result.warnings).toEqual([
+            'Column "status" in table "orders" has type "order_status", which looks like an enum that "enums" does not define',
+        ]);
+    });
+
+    test('warns about an enum name in the wrong case', () => {
+        const result = validateYAML(data({ Mood: ['sad', 'ok'] }, 'mood'));
+        expect(result.warnings).toEqual([
+            'Column "status" in table "orders" has type "mood"; enum names are case-sensitive — did you mean "Mood"?',
+        ]);
+    });
+
+    test('does not warn about built-in types', () => {
+        for (const type of ['TEXT', 'VARCHAR(20)', 'timestamp_tz', 'DOUBLE PRECISION']) {
+            expect(validateYAML(data(undefined, type)).warnings).toEqual([]);
+        }
+    });
+
+    test('rejects a malformed enums block', () => {
+        expect(validateYAML(data(['a'])).errors).toEqual([
+            '"enums" must be a mapping of enum names to lists of values',
+        ]);
+        expect(validateYAML(data({ order_status: [] })).errors).toEqual([
+            'Enum "order_status" must be a non-empty list of string values (quote values such as 1 or true)',
+        ]);
+        expect(validateYAML(data({ order_status: ['a', 1] })).valid).toBe(false);
+    });
+
+    test('description must be a string', () => {
+        const model = data({ order_status: ['a'] });
+        expect(validateYAML({ ...model, description: 'Shop' }).valid).toBe(true);
+        expect(validateYAML({ ...model, description: ['x'] }).errors).toEqual([
+            '"description" must be a string',
+        ]);
+    });
+
+    test('enumValues looks an enum up by exact name', () => {
+        const enums = { order_status: ['pending'], bad: 'x' };
+        expect(enumValues(enums, 'order_status')).toEqual(['pending']);
+        expect(enumValues(enums, 'ORDER_STATUS')).toBeNull();
+        expect(enumValues(enums, 'bad')).toBeNull();
+        expect(enumValues(enums, 'toString')).toBeNull();
+        expect(enumValues(undefined, 'order_status')).toBeNull();
     });
 });

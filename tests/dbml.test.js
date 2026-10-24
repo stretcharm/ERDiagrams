@@ -570,3 +570,84 @@ describe('DbmlConverter - quoted index settings and names (#174)', () => {
         ]);
     });
 });
+
+describe('DbmlConverter - enums and notes (#175)', () => {
+    const converter = new DbmlConverter();
+    const dbml = `
+Project shop {
+    database_type: 'PostgreSQL'
+    Note: '''
+The shop's schema
+'''
+}
+
+Note sticky [color: #fff] {
+    'Remember the refunds'
+}
+
+enum public.order_status {
+    pending [note: 'waiting for payment']
+    "in progress"
+    shipped
+}
+
+Table orders {
+    id int [pk]
+    status public.order_status [not null, default: 'pending']
+}
+`;
+
+    test('imports enum blocks, enum column types and notes', () => {
+        const result = converter.parse(dbml);
+        expect(result.errors).toEqual([]);
+        expect(result.enums).toEqual({ order_status: ['pending', 'in progress', 'shipped'] });
+        expect(result.tables.orders.columns[1]).toMatchObject({
+            type: 'order_status',
+            not_null: true,
+            default: 'pending',
+        });
+        expect(result.description).toBe("The shop's schema\n\nRemember the refunds");
+    });
+
+    test('a schema with no notes has no description', () => {
+        expect(converter.parse('Table t {\n  id int [pk]\n}').description).toBeUndefined();
+    });
+
+    test('round-trips enums and the description through export and import', () => {
+        const data = {
+            description: "Line one\nit's line two",
+            enums: { order_status: ['pending', 'in progress', '1'], 'Odd Name': ['a'] },
+            tables: {
+                orders: {
+                    columns: [
+                        { name: 'id', type: 'int', primary_key: true },
+                        { name: 'status', type: 'order_status' },
+                        { name: 'odd', type: 'Odd Name' },
+                    ],
+                },
+            },
+        };
+        const { text, warnings } = converter.toDbml(data);
+        expect(warnings).toEqual([]);
+        expect(text).toContain("Project schema {\n    Note: 'Line one\\nit\\'s line two'\n}");
+        expect(text).toContain('enum order_status {\n    pending\n    "in progress"\n    "1"\n}');
+        expect(text).toContain('enum "Odd Name" {\n    a\n}');
+
+        const back = converter.parse(text);
+        expect(back.errors).toEqual([]);
+        expect(back.enums).toEqual(data.enums);
+        expect(back.description).toBe(data.description);
+        expect(back.tables.orders.columns.map(c => c.type)).toEqual([
+            'int',
+            'order_status',
+            'Odd Name',
+        ]);
+        expect(validateYAML({ ...back, groups: undefined }).warnings).toEqual([]);
+    });
+
+    test('an enum with no values is skipped with a warning', () => {
+        const result = converter.parse('enum empty {\n}\nTable t {\n  id int [pk]\n}');
+        expect(result.enums).toEqual({});
+        expect(result.warnings).toContain('enum "empty" has no values and was skipped');
+    });
+});

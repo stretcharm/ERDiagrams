@@ -7,8 +7,13 @@ This document describes the full YAML schema accepted by the ER Diagram Viewer.
 ## Top-level Structure
 
 ```yaml
+description: '...' # (optional) what the schema is for
+
 settings: # (optional) global diagram defaults
     ...
+
+enums: # (optional) enum types that column types can name
+    enum_name: [value1, value2]
 
 groups: # (optional) visual group containers
     group_key: ...
@@ -20,7 +25,7 @@ views: # (optional) saved views — named subsets of tables
     view_key: ...
 ```
 
-All keys under `tables` and `groups` are arbitrary identifiers you choose.  
+All keys under `tables`, `groups` and `enums` are arbitrary identifiers you choose.  
 Table names as written under `tables:` are the names displayed in the diagram and used in foreign key references.
 
 ---
@@ -102,6 +107,48 @@ replaced by `_`; saving under an existing name replaces that view. **Delete view
 view. Both rewrite only the `views:` block of the YAML, so comments elsewhere are kept.
 
 Mermaid, DBML and PlantUML exports drop `views` (the export warns).
+
+---
+
+## `enums` Block
+
+Enum types: each key is an enum name and its value the list of allowed values, in order. A column
+whose `type` is exactly an enum's name (case matters) is a column of that enum.
+
+```yaml
+enums:
+    order_status: [pending, paid, shipped]
+    priority: ['1', '2', '3'] # quote values that would otherwise read as numbers or booleans
+
+tables:
+    orders:
+        columns:
+            - name: status
+              type: order_status
+              default: pending
+```
+
+In detailed view an enum column's type is underlined; hover it for the values.
+
+| Format              | Import                                                                                                                                                            | Export                                                                     |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| PostgreSQL SQL      | `CREATE TYPE name AS ENUM (...)`; a column type naming it (quoted, schema-qualified or in another case) becomes the enum's name. Other `CREATE TYPE`s are ignored | `CREATE TYPE "name" AS ENUM (...)` before the tables; columns use `"name"` |
+| MySQL SQL           | An inline `ENUM('a', 'b')` column type becomes an enum named `<table>_<column>` (`_2`, ... if that name is taken by different values)                             | Inline `ENUM('a', 'b')` column type                                        |
+| SQLite / SQL Server | —                                                                                                                                                                 | `TEXT` / `NVARCHAR(n)` (n = longest value) and `CHECK (column IN (...))`   |
+| DBML                | `enum [schema.]name { value [note: '...'] }` (value notes are dropped); a `schema.name` column type becomes `name`                                                | `enum name { value }` blocks                                               |
+
+Schema diff lists added, removed and changed enums. Its migration SQL creates new types and adds
+new values with `ALTER TYPE ... ADD VALUE [BEFORE ...]` on PostgreSQL (and drops removed types
+after the tables); removing or reordering values needs the type recreated, so that is left as a
+review comment. MySQL restates each column of a changed enum with `MODIFY COLUMN`; SQLite and SQL
+Server get a review comment naming the columns whose `CHECK` constraint needs updating. Mermaid
+and PlantUML keep the enum's name as the column type.
+
+## `description`
+
+An optional top-level string describing the schema. DBML import fills it from the `Project`
+note and any sticky `Note` blocks (joined by blank lines); DBML export writes it as the note of a
+`Project schema { ... }` block.
 
 ---
 
@@ -350,6 +397,8 @@ Errors stop the diagram loading; warnings are shown but the diagram still render
 - A `foreign_key` is not a mapping, is missing `table` or `column`, or references a table or column that does not exist
 - `foreign_keys` is not a list, or an entry is not a mapping, has a missing/empty `columns` list or `references` mapping, lists a column the table does not have, references a table or column that does not exist, or has a different number of `columns` and `references.columns`
 - `indexes` is not a list, or an entry is not a mapping, has a missing/empty `columns` list, lists a column the table does not have, has a `unique` that is not `true`/`false`, or has a `name` that is not a non-empty string
+- `enums` is not a mapping, or an enum is not a non-empty list of strings
+- `description` is not a string
 - `groups` is not a mapping, or a group is not a mapping, is missing `name`, or has a missing/invalid `tables` list
 - A group lists a table that does not exist
 - `views` is not a mapping, or a view is not a mapping, has a non-string `name`, has a missing/empty `tables` list, or has `positions` that are not a mapping of `{ x, y }` numbers
@@ -361,6 +410,7 @@ Errors stop the diagram loading; warnings are shown but the diagram still render
 - A table is listed in more than one group (the first group owns it)
 - A view lists a table that does not exist
 - An index `name` is used more than once (PostgreSQL and SQLite need index names to be unique across the schema, so SQL export for them would fail)
+- A column type looks like an enum that `enums` does not define: it matches an enum name only in a different case, or it is a bare name containing an underscore (such as `order_status`) other than a known built-in type (`sql_variant`, `pg_lsn`, `timestamp_tz`, ...)
 
 ---
 

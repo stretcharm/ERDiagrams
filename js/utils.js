@@ -250,6 +250,76 @@ function warnDuplicateIndexNames(tables, warnings) {
     });
 }
 
+const isValueList = value =>
+    Array.isArray(value) && value.length > 0 && value.every(v => typeof v === 'string');
+
+/**
+ * Values of the enum a column type names: `enums` must define one by exactly that name.
+ * @param {Object} enums - The model's `enums` mapping (may be undefined)
+ * @param {string} type - A column type
+ * @returns {string[]|null} The enum's values, or null if the type names no valid enum
+ */
+export function enumValues(enums, type) {
+    if (!isPlainObject(enums) || typeof type !== 'string' || !Object.hasOwn(enums, type)) {
+        return null;
+    }
+    return isValueList(enums[type]) ? enums[type] : null;
+}
+
+// Bare type names (no length, spaces or schema) that may name an enum
+const BARE_TYPE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// Built-in types whose names contain an underscore, so are not taken for enum references
+const UNDERSCORE_TYPES = new Set([
+    'sql_variant',
+    'txid_snapshot',
+    'pg_lsn',
+    'pg_snapshot',
+    'timestamp_ltz',
+    'timestamp_ntz',
+    'timestamp_tz',
+]);
+
+/**
+ * Check the `enums` mapping (each a non-empty list of string values) and warn about column
+ * types that look like a reference to an enum that isn't defined: one that differs from a
+ * defined name only in case, or a bare name with an underscore (order_status), which no
+ * common built-in type has.
+ * @param {Object} data - Parsed YAML data, with a valid `tables` mapping
+ * @param {string[]} errors - Collects errors
+ * @param {string[]} warnings - Collects warnings
+ */
+function validateEnums(data, errors, warnings) {
+    const { enums } = data;
+    if (enums !== undefined && enums !== null && !isPlainObject(enums)) {
+        errors.push('"enums" must be a mapping of enum names to lists of values');
+        return;
+    }
+    Object.entries(enums || {}).forEach(([name, values]) => {
+        if (!isValueList(values)) {
+            errors.push(
+                `Enum "${name}" must be a non-empty list of string values (quote values such as 1 or true)`
+            );
+        }
+    });
+    const byLowerName = new Map(Object.keys(enums || {}).map(n => [n.toLowerCase(), n]));
+    Object.entries(data.tables).forEach(([tableName, table]) => {
+        (Array.isArray(table?.columns) ? table.columns : []).filter(isPlainObject).forEach(c => {
+            const type = c.type;
+            if (typeof type !== 'string' || !BARE_TYPE.test(type)) return;
+            if (enums && Object.hasOwn(enums, type)) return;
+            const label = `Column "${c.name}" in table "${tableName}" has type "${type}"`;
+            const similar = byLowerName.get(type.toLowerCase());
+            if (similar) {
+                warnings.push(
+                    `${label}; enum names are case-sensitive — did you mean "${similar}"?`
+                );
+            } else if (type.includes('_') && !UNDERSCORE_TYPES.has(type.toLowerCase())) {
+                warnings.push(`${label}, which looks like an enum that "enums" does not define`);
+            }
+        });
+    });
+}
+
 export function validateYAML(data) {
     const errors = [];
     const warnings = [];
@@ -364,6 +434,11 @@ export function validateYAML(data) {
         validateTableIndexes(tableName, table, errors);
     });
     warnDuplicateIndexNames(data.tables, warnings);
+    validateEnums(data, errors, warnings);
+
+    if (data.description != null && typeof data.description !== 'string') {
+        errors.push('"description" must be a string');
+    }
 
     // Validate groups if they exist
     if (data.groups && !isPlainObject(data.groups)) {

@@ -6,7 +6,7 @@
 // removal plus an addition. (Case-insensitive matching would be a possible
 // improvement for schemas that round-trip through case-folding databases.)
 
-import { tableForeignKeys, tableIndexes } from './utils.js?v=20261021-174';
+import { tableForeignKeys, tableIndexes, enumValues } from './utils.js?v=20261024-175';
 
 // Column properties compared, in the order changes are reported
 const COLUMN_PROPERTIES = ['type', 'not_null', 'primary_key', 'unique', 'default', 'foreign_key'];
@@ -109,11 +109,33 @@ const missingFrom = (list, other) => {
 };
 
 /**
- * Diff two schemas. Each argument is a parsed model ({ tables }) or a bare
+ * Diff two models' `enums`, by name and then by values in order.
+ * @param {Object} oldEnums
+ * @param {Object} newEnums
+ * @returns {{added: string[], removed: string[], changed: Object[]}} changed entries are
+ *     { name, from, to } with the old and new value lists
+ */
+function diffEnums(oldEnums, newEnums) {
+    const valid = enums => Object.keys(enums || {}).filter(name => enumValues(enums, name));
+    const oldNames = valid(oldEnums);
+    const newNames = valid(newEnums);
+    return {
+        added: newNames.filter(name => !oldNames.includes(name)),
+        removed: oldNames.filter(name => !newNames.includes(name)),
+        changed: newNames
+            .filter(name => oldNames.includes(name))
+            .filter(name => JSON.stringify(oldEnums[name]) !== JSON.stringify(newEnums[name]))
+            .map(name => ({ name, from: oldEnums[name], to: newEnums[name] })),
+    };
+}
+
+/**
+ * Diff two schemas. Each argument is a parsed model ({ tables, enums }) or a bare
  * tables mapping.
  * @param {Object} oldData - Base ("old") schema
  * @param {Object} newData - Current ("new") schema
- * @returns {{addedTables: string[], removedTables: string[], changedTables: Object[]}}
+ * @returns {{addedTables: string[], removedTables: string[], changedTables: Object[],
+ *     enums: Object}} enums is { added, removed, changed } (see diffEnums)
  *     changedTables entries are { name, addedColumns, removedColumns, changedColumns,
  *     addedForeignKeys, removedForeignKeys, addedIndexes, removedIndexes, description,
  *     definitions }: changedColumns holds { name, changes: [{ property, from, to }] }, the
@@ -124,7 +146,15 @@ const missingFrom = (list, other) => {
 export function diffSchemas(oldData, newData) {
     const oldTables = oldData?.tables || oldData || {};
     const newTables = newData?.tables || newData || {};
-    const result = { addedTables: [], removedTables: [], changedTables: [] };
+    const result = {
+        addedTables: [],
+        removedTables: [],
+        changedTables: [],
+        enums: diffEnums(
+            oldData?.tables ? oldData.enums : undefined,
+            newData?.tables ? newData.enums : undefined
+        ),
+    };
 
     Object.keys(oldTables).forEach(name => {
         if (!Object.hasOwn(newTables, name)) result.removedTables.push(name);
@@ -203,7 +233,12 @@ export function diffSchemas(oldData, newData) {
 export function hasChanges(diff) {
     return !!(
         diff &&
-        (diff.addedTables.length || diff.removedTables.length || diff.changedTables.length)
+        (diff.addedTables.length ||
+            diff.removedTables.length ||
+            diff.changedTables.length ||
+            diff.enums?.added.length ||
+            diff.enums?.removed.length ||
+            diff.enums?.changed.length)
     );
 }
 
@@ -269,6 +304,16 @@ export function describeIndex(ix) {
 }
 
 /**
+ * Human-readable description of a changed enum from a diff's enums.changed, e.g.
+ * "values a, b → a, b, c".
+ * @param {{from: string[], to: string[]}} change
+ * @returns {string}
+ */
+export function describeEnumChange({ from, to }) {
+    return `values ${from.join(', ')} → ${to.join(', ')}`;
+}
+
+/**
  * Human-readable description of one column change.
  * @param {{property: string, from: *, to: *}} change
  * @returns {string}
@@ -323,10 +368,12 @@ export function detectSchemaFormat(text, fileName = '') {
  * @param {Object} newTables - The current model's tables mapping
  * @param {string} dialect - postgresql | mysql | sqlite | sqlserver
  * @param {Object} sql - SQL helpers (exportManager): quoteIdentifier, mapType,
- *     generateSQL, foreignKeyClause, generateName, tableIndexSet, createIndexStatement
+ *     generateSQL, foreignKeyClause, generateName, tableIndexSet, createIndexStatement,
+ *     createEnumStatement, enumCheck, sqlString
+ * @param {Object} [enums] - The current model's `enums`
  * @returns {string}
  */
-export function generateMigrationSQL(diff, newTables, dialect, sql) {
+export function generateMigrationSQL(diff, newTables, dialect, sql, enums = {}) {
     const q = id => sql.quoteIdentifier(id, dialect);
     const lines = [
         `-- Migration from the base schema to the current diagram (${dialect})`,
@@ -339,6 +386,9 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
         return lines.join('\n');
     }
 
+    const enumLines = migrateEnums(diff, newTables, dialect, sql, enums);
+    if (enumLines.length > 0) lines.push('-- Enum types', ...enumLines, '');
+
     if (diff.addedTables.length > 0) {
         const subset = {};
         diff.addedTables.forEach(name => {
@@ -347,7 +397,7 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
         lines.push('-- New tables');
         lines.push(
             ...sql
-                .generateSQL(subset, dialect)
+                .generateSQL(subset, dialect, enums, { types: false })
                 .split('\n')
                 .filter(line => !/^-- Generated (SQL Schema|on:)/.test(line))
         );
@@ -357,7 +407,7 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
     diff.changedTables.forEach(table => {
         const t = q(table.name);
         const columns = columnMap(newTables[table.name]);
-        const columnType = name => sql.mapType(columns.get(name)?.type, dialect);
+        const columnType = name => sql.mapType(columns.get(name)?.type, dialect, enums);
         const hasDefault = column => column.default !== undefined && column.default !== null;
         const defaultSql = column => sql.sqlDefault(column.default, column.type, dialect);
         const fkEntry = (column, fk) => ({
@@ -440,6 +490,7 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
             if (column.not_null || column.primary_key) def += ' NOT NULL';
             if (hasDefault(column)) def += ` DEFAULT ${defaultSql(column)}`;
             if (column.unique) def += ' UNIQUE';
+            def += sql.enumCheck(column, enums, dialect);
             lines.push(`ALTER TABLE ${t} ADD${dialect === 'sqlserver' ? '' : ' COLUMN'} ${def};`);
             if (column.primary_key) lines.push(`-- Review: ${name} is part of the primary key`);
             const fk = propertyValue(column, 'foreign_key');
@@ -543,5 +594,90 @@ export function generateMigrationSQL(diff, newTables, dialect, sql) {
         lines.push('');
     }
 
+    // PostgreSQL enum types go once nothing uses them any more
+    if (dialect === 'postgresql' && diff.enums?.removed.length > 0) {
+        lines.push('-- Removed enum types');
+        diff.enums.removed.forEach(name => lines.push(`DROP TYPE ${q(name)};`));
+        lines.push('');
+    }
+
     return lines.join('\n').trimEnd() + '\n';
+}
+
+/**
+ * Migration statements for added and changed enums, run before the table changes.
+ * PostgreSQL creates new types and adds new values with ALTER TYPE ... ADD VALUE (removing
+ * or reordering values needs the type recreated, so that is left as a review comment).
+ * MySQL restates each existing column of a changed enum with MODIFY COLUMN; SQLite and SQL
+ * Server get a review comment for their CHECK constraints.
+ * @param {Object} diff - diffSchemas result
+ * @param {Object} newTables - The current model's tables mapping
+ * @param {string} dialect
+ * @param {Object} sql - SQL helpers (exportManager)
+ * @param {Object} enums - The current model's `enums`
+ * @returns {string[]} Lines
+ */
+function migrateEnums(diff, newTables, dialect, sql, enums) {
+    const q = id => sql.quoteIdentifier(id, dialect);
+    const lit = value => sql.sqlString(value, dialect);
+    const { added = [], changed = [] } = diff.enums || {};
+    const lines = [];
+
+    if (dialect === 'postgresql') {
+        added.forEach(name => lines.push(sql.createEnumStatement(name, enums[name])));
+        changed.forEach(({ name, from, to }) => {
+            const kept = to.filter(value => from.includes(value));
+            if (JSON.stringify(kept) !== JSON.stringify(from)) {
+                lines.push(
+                    `-- Review: enum ${name} ${describeEnumChange({ from, to })}; PostgreSQL cannot remove or reorder enum values, so the type must be recreated`
+                );
+                return;
+            }
+            to.forEach((value, i) => {
+                if (from.includes(value)) return;
+                const next = to.slice(i + 1).find(v => from.includes(v));
+                const position = next === undefined ? '' : ` BEFORE ${lit(next)}`;
+                lines.push(`ALTER TYPE ${q(name)} ADD VALUE ${lit(value)}${position};`);
+            });
+        });
+        return lines;
+    }
+
+    changed.forEach(({ name, from, to }) => {
+        // Existing columns of the enum; added ones, and those whose type or nullability
+        // changed, already get the new definition from the table changes
+        const columns = [];
+        Object.entries(newTables).forEach(([tableName, table]) => {
+            if (diff.addedTables.includes(tableName)) return;
+            const changedTable = diff.changedTables.find(t => t.name === tableName);
+            (table?.columns || [])
+                .filter(c => c?.type === name)
+                .filter(c => !changedTable?.addedColumns.includes(c.name))
+                .filter(c => {
+                    const change = changedTable?.changedColumns.find(cc => cc.name === c.name);
+                    return !change?.changes.some(
+                        ch => ch.property === 'type' || ch.property === 'not_null'
+                    );
+                })
+                .forEach(c => columns.push({ tableName, column: c }));
+        });
+        if (dialect === 'mysql') {
+            columns.forEach(({ tableName, column }) => {
+                const notNull = propertyValue(column, 'not_null');
+                const hasDefault = column.default !== undefined && column.default !== null;
+                const defaultSql = hasDefault
+                    ? ` DEFAULT ${sql.sqlDefault(column.default, column.type, dialect)}`
+                    : '';
+                lines.push(
+                    `ALTER TABLE ${q(tableName)} MODIFY COLUMN ${q(column.name)} ${sql.mapType(column.type, dialect, enums)}${notNull ? ' NOT NULL' : ' NULL'}${defaultSql};`
+                );
+            });
+        } else if (columns.length > 0) {
+            const list = columns.map(({ tableName, column }) => `${tableName}.${column.name}`);
+            lines.push(
+                `-- Review: enum ${name} ${describeEnumChange({ from, to })}; update the CHECK constraint on ${list.join(', ')}`
+            );
+        }
+    });
+    return lines;
 }

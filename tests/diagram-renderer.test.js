@@ -1085,6 +1085,33 @@ describe('DiagramRenderer', () => {
         });
     });
 
+    describe('enum types (#175)', () => {
+        beforeEach(() => {
+            renderer.canvas = document.createElement('div');
+        });
+
+        test('lists an enum column type’s values in its tooltip', () => {
+            renderer.enums = { order_status: ['pending', 'paid'] };
+            const orders = renderer.renderTable(
+                'orders',
+                {
+                    columns: [
+                        { name: 'id', type: 'INT', primary_key: true },
+                        { name: 'status', type: 'order_status' },
+                    ],
+                },
+                { x: 0, y: 0 }
+            );
+            const type = name =>
+                orders.querySelector(`[data-field="${name}"]`).querySelector('.field-type');
+            expect(type('status').textContent).toBe('order_status');
+            expect(type('status').title).toBe('Enum order_status: pending, paid');
+            expect(type('status').classList.contains('field-type-enum')).toBe(true);
+            expect(type('id').title).toBe('');
+            expect(type('id').classList.contains('field-type-enum')).toBe(false);
+        });
+    });
+
     describe('composite foreign keys (#173)', () => {
         const tables = {
             order_lines: {

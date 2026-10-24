@@ -5,6 +5,7 @@ jest.mock('../js/utils.js', () => ({
     downloadFile: jest.fn(),
     tableForeignKeys: jest.requireActual('../js/utils.js').tableForeignKeys,
     tableIndexes: jest.requireActual('../js/utils.js').tableIndexes,
+    enumValues: jest.requireActual('../js/utils.js').enumValues,
 }));
 
 jest.mock('../js/diagram-renderer.js', () => ({
@@ -724,5 +725,63 @@ describe('SQL export - indexes (#174)', () => {
             },
             { columns: ['user_id', 'last_name'], name: 'idx_person_user_id_last_name' },
         ]);
+    });
+});
+
+describe('SQL export - enum types (#175)', () => {
+    const exportManager = new ExportManager();
+    const enums = { order_status: ['pending', "it's paid"] };
+    const tables = {
+        orders: {
+            columns: [
+                { name: 'id', type: 'INT', primary_key: true },
+                { name: 'status', type: 'order_status', not_null: true, default: 'pending' },
+            ],
+        },
+    };
+
+    test('PostgreSQL creates the type before the tables and uses it', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql', enums);
+        expect(sql).toContain(`CREATE TYPE "order_status" AS ENUM ('pending', 'it''s paid');`);
+        expect(sql.indexOf('CREATE TYPE')).toBeLessThan(sql.indexOf('CREATE TABLE'));
+        expect(sql).toContain(`"status" "order_status" NOT NULL DEFAULT 'pending'`);
+        expect(
+            exportManager.generateSQL(tables, 'postgresql', enums, { types: false })
+        ).not.toContain('CREATE TYPE');
+    });
+
+    test('MySQL inlines ENUM(...) and creates no type', () => {
+        const sql = exportManager.generateSQL(tables, 'mysql', enums);
+        expect(sql).not.toContain('CREATE TYPE');
+        expect(sql).toContain("`status` ENUM('pending', 'it''s paid') NOT NULL DEFAULT 'pending'");
+    });
+
+    test('SQL Server falls back to a sized string and a CHECK constraint', () => {
+        const sql = exportManager.generateSQL(tables, 'sqlserver', enums);
+        expect(sql).toContain(
+            "[status] NVARCHAR(9) NOT NULL DEFAULT N'pending' CHECK ([status] IN (N'pending', N'it''s paid'))"
+        );
+    });
+
+    test('SQLite falls back to TEXT with a CHECK constraint that node:sqlite enforces', () => {
+        const sql = exportManager.generateSQL(tables, 'sqlite', enums);
+        expect(sql).toContain(`"status" TEXT NOT NULL DEFAULT 'pending' CHECK ("status" IN`);
+
+        const sqlite =
+            globalThis.process.getBuiltinModule &&
+            globalThis.process.getBuiltinModule('node:sqlite');
+        if (!sqlite) return; // node:sqlite unavailable
+        const db = new sqlite.DatabaseSync(':memory:');
+        db.exec(sql);
+        db.exec("INSERT INTO orders (id, status) VALUES (1, 'it''s paid');");
+        db.exec('INSERT INTO orders (id) VALUES (2);');
+        expect(() => db.exec("INSERT INTO orders VALUES (3, 'lost');")).toThrow(/CHECK/);
+        db.close();
+    });
+
+    test('a type that names no enum is unchanged', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql', {});
+        expect(sql).toContain('"status" order_status NOT NULL');
+        expect(sql).not.toContain('CHECK');
     });
 });

@@ -8,8 +8,9 @@ import {
     pickTextColor,
     tableForeignKeys,
     tableIndexes,
-} from './utils.js?v=20261021-174';
-import { layoutEngine } from './layout-engine.js?v=20261021-37';
+    enumValues,
+} from './utils.js?v=20261024-175';
+import { layoutEngine } from './layout-engine.js?v=20261024-175';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -91,6 +92,8 @@ export class DiagramRenderer {
         this.svgLayer = null;
         this.tables = new Map();
         this.relationships = [];
+        // The model's `enums`, so an enum column's type shows its values
+        this.enums = null;
         // Active search filters, re-applied after every renderRelationships
         this._highlightedTable = null;
         this._neighbourSet = null;
@@ -191,6 +194,7 @@ export class DiagramRenderer {
 
         this.renderSettings = this.normalizeRenderSettings(settings);
         this.isDetailedView = this.renderSettings.isDetailedView;
+        this.enums = data.enums;
 
         // Extract relationships first
         this.extractRelationships(data.tables);
@@ -1303,6 +1307,11 @@ export class DiagramRenderer {
                 const typeSpan = document.createElement('span');
                 typeSpan.className = 'field-type';
                 typeSpan.textContent = column.type;
+                const values = enumValues(this.enums, column.type);
+                if (values) {
+                    typeSpan.classList.add('field-type-enum');
+                    typeSpan.title = `Enum ${column.type}: ${values.join(', ')}`;
+                }
                 typeRow.appendChild(typeSpan);
             }
             if (hasDefault) {

@@ -1,7 +1,13 @@
 // Export functionality for ER Diagram Viewer
 
-import { showToast, downloadFile, tableForeignKeys, tableIndexes } from './utils.js?v=20261021-174';
-import { diagramRenderer } from './diagram-renderer.js?v=20261021-37';
+import {
+    showToast,
+    downloadFile,
+    tableForeignKeys,
+    tableIndexes,
+    enumValues,
+} from './utils.js?v=20261024-175';
+import { diagramRenderer } from './diagram-renderer.js?v=20261024-175';
 
 // Whether the columns lead one of the indexes, so that index also serves them
 const leadsIndex = (columns, indexes) =>
@@ -435,7 +441,7 @@ export class ExportManager {
                 return false;
             }
 
-            const sql = this.generateSQL(data.tables, dialect);
+            const sql = this.generateSQL(data.tables, dialect, data.enums);
             downloadFile(sql, filename, 'text/plain');
             showToast('SQL exported successfully!', 'success');
 
@@ -451,9 +457,13 @@ export class ExportManager {
      * Generate SQL DDL from table data
      * @param {Object} tables - Tables data
      * @param {string} dialect - SQL dialect
+     * @param {Object} [enums] - The model's `enums`: PostgreSQL gets a CREATE TYPE for each,
+     *     MySQL an inline ENUM(...) column type, others a string type and a CHECK constraint
+     * @param {{types?: boolean}} [options] - types: false leaves out the CREATE TYPEs (the
+     *     migration creates new enums itself)
      * @returns {string} SQL DDL
      */
-    generateSQL(tables, dialect) {
+    generateSQL(tables, dialect, enums = {}, { types = true } = {}) {
         const statements = [];
         const foreignKeys = [];
         const indexes = [];
@@ -462,6 +472,14 @@ export class ExportManager {
 
         statements.push(`-- Generated SQL Schema (${dialect})`);
         statements.push(`-- Generated on: ${new Date().toLocaleString()}\n`);
+
+        if (dialect === 'postgresql' && types) {
+            const enumNames = Object.keys(enums || {}).filter(name => enumValues(enums, name));
+            enumNames.forEach(name => {
+                statements.push(this.createEnumStatement(name, enums[name]));
+            });
+            if (enumNames.length) statements.push('');
+        }
 
         // Create tables
         Object.keys(tables).forEach(tableName => {
@@ -477,7 +495,7 @@ export class ExportManager {
             if (table.columns) {
                 table.columns.forEach(column => {
                     const quotedName = this.quoteIdentifier(column.name, dialect);
-                    let columnDef = `  ${quotedName} ${this.mapType(column.type, dialect)}`;
+                    let columnDef = `  ${quotedName} ${this.mapType(column.type, dialect, enums)}`;
 
                     // SQLite only accepts AUTOINCREMENT as INTEGER PRIMARY KEY AUTOINCREMENT
                     if (
@@ -511,6 +529,7 @@ export class ExportManager {
                     if (column.default !== undefined && column.default !== null && !inlinePk) {
                         columnDef += ` DEFAULT ${this.sqlDefault(column.default, column.type, dialect)}`;
                     }
+                    columnDef += this.enumCheck(column, enums, dialect);
                     if (column.primary_key) {
                         primaryKeys.push(column.name);
                     }
@@ -672,6 +691,32 @@ export class ExportManager {
         }
 
         return statements.join('\n');
+    }
+
+    /**
+     * PostgreSQL CREATE TYPE ... AS ENUM statement
+     * @param {string} name - Enum name
+     * @param {string[]} values - Enum values
+     * @returns {string} Statement
+     */
+    createEnumStatement(name, values) {
+        const list = values.map(v => this.sqlString(v, 'postgresql')).join(', ');
+        return `CREATE TYPE ${this.quoteIdentifier(name, 'postgresql')} AS ENUM (${list});`;
+    }
+
+    /**
+     * CHECK constraint that stands in for an enum column type in dialects without enums
+     * (SQLite, SQL Server)
+     * @param {Object} column - Column data
+     * @param {Object} enums - The model's `enums`
+     * @param {string} dialect - SQL dialect
+     * @returns {string} ` CHECK (...)`, or '' if the column's type is not an enum
+     */
+    enumCheck(column, enums, dialect) {
+        const values = enumValues(enums, column.type);
+        if (!values || dialect === 'postgresql' || dialect === 'mysql') return '';
+        const list = values.map(v => this.sqlString(v, dialect)).join(', ');
+        return ` CHECK (${this.quoteIdentifier(column.name, dialect)} IN (${list}))`;
     }
 
     /**
@@ -921,9 +966,20 @@ export class ExportManager {
      * Map a (possibly MySQL-flavoured) column type to the target dialect
      * @param {string} type - Source column type
      * @param {string} dialect - SQL dialect
+     * @param {Object} [enums] - The model's `enums`, for a type that names one
      * @returns {string} Dialect-appropriate type
      */
-    mapType(type, dialect) {
+    mapType(type, dialect, enums) {
+        const values = enumValues(enums, type);
+        if (values) {
+            if (dialect === 'postgresql') return this.quoteIdentifier(type, dialect);
+            if (dialect === 'mysql') {
+                return `ENUM(${values.map(v => this.sqlString(v, dialect)).join(', ')})`;
+            }
+            // No enum types: a string wide enough for every value, plus enumCheck's CHECK
+            if (dialect === 'sqlite') return 'TEXT';
+            return this.mapType(`VARCHAR(${Math.max(1, ...values.map(v => v.length))})`, dialect);
+        }
         if (dialect === 'sqlserver') return this.mapSqlServerType(type);
         if (dialect === 'mysql' || typeof type !== 'string') return type;
         const m = type

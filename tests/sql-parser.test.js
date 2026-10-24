@@ -795,3 +795,63 @@ describe('SQLParser - index review fixes (#174)', () => {
         expect(unnamed.tables.t.indexes).toEqual([{ columns: ['a'] }]);
     });
 });
+
+describe('SQLParser - enum types (#175)', () => {
+    test('reads PostgreSQL CREATE TYPE ... AS ENUM and the columns that use it', () => {
+        const result = parser.parse(`
+            CREATE TYPE public."Order Status" AS ENUM ('pending', 'it''s paid');
+            CREATE TABLE orders (
+                id SERIAL PRIMARY KEY,
+                status "Order Status" NOT NULL DEFAULT 'pending',
+                mood public.MOOD,
+                moods mood[]
+            );
+            CREATE TYPE mood AS ENUM ('sad', 'ok');
+            CREATE TYPE pair AS (a INT, b INT);
+        `);
+        expect(result.errors).toEqual([]);
+        expect(result.enums).toEqual({
+            'Order Status': ['pending', "it's paid"],
+            mood: ['sad', 'ok'],
+        });
+        const types = result.tables.orders.columns.map(c => c.type);
+        // Quoted, schema-qualified and case-folded references use the enum's name; arrays stay
+        expect(types).toEqual(['INTEGER', 'Order Status', 'mood', 'mood[]']);
+        expect(result.tables.orders.columns[1].default).toBe('pending');
+    });
+
+    test('reads a MySQL inline ENUM into an enum named after the table and column', () => {
+        const result = parser.parse(`
+            CREATE TABLE shirts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                size ENUM('s', 'm', 'NOT NULL') NOT NULL DEFAULT 's',
+                fit ENUM ('slim', 'regular')
+            ) ENGINE=InnoDB;
+        `);
+        expect(result.errors).toEqual([]);
+        expect(result.enums).toEqual({
+            shirts_size: ['s', 'm', 'NOT NULL'],
+            shirts_fit: ['slim', 'regular'],
+        });
+        expect(result.tables.shirts.columns[1]).toMatchObject({
+            type: 'shirts_size',
+            not_null: true,
+            default: 's',
+        });
+        expect(result.tables.shirts.columns[2].type).toBe('shirts_fit');
+    });
+
+    test('toYAML writes the enums block, which validates', () => {
+        const jsyaml = require('js-yaml');
+        const { validateYAML } = jest.requireActual('../js/utils.js');
+        const result = parser.parse(`
+            CREATE TYPE status AS ENUM ('yes', '1', 'a b');
+            CREATE TABLE t (id INT PRIMARY KEY, s status);
+        `);
+        const data = jsyaml.load(parser.toYAML(result));
+        expect(data.enums).toEqual({ status: ['yes', '1', 'a b'] });
+        const validation = validateYAML(data);
+        expect(validation.errors).toEqual([]);
+        expect(validation.warnings).toEqual([]);
+    });
+});

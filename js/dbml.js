@@ -2,7 +2,7 @@
 // Converts between the app's schema object ({ tables, groups, ... }) and DBML text.
 // Both directions return warnings describing anything dropped or altered.
 
-import { tableForeignKeys, tableIndexes } from './utils.js?v=20261021-174';
+import { tableForeignKeys, tableIndexes } from './utils.js?v=20261024-175';
 
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SIMPLE_TYPE = /^[\w$.]+(\([^)]*\))?(\[\])*$/;
@@ -17,14 +17,14 @@ const OP_TO_CARDINALITY = {
 };
 
 // Blocks that carry no information the viewer can use
-const IGNORED_BLOCKS = new Set(['enum', 'project', 'note', 'tablepartial']);
+const IGNORED_BLOCKS = new Set(['tablepartial']);
 
 class DbmlError extends Error {}
 
 export class DbmlConverter {
     /**
      * Convert a schema object to DBML text.
-     * @param {Object} data - Parsed YAML data ({ tables, groups, ... })
+     * @param {Object} data - Parsed YAML data ({ description, enums, tables, groups, ... })
      * @returns {{ text: string, warnings: string[] }}
      */
     toDbml(data) {
@@ -36,6 +36,16 @@ export class DbmlConverter {
 
         if (data.settings) lost.add('settings');
         if (data.views) lost.add('views');
+
+        // The schema description is the project's note (DBML needs a project name)
+        if (data.description) {
+            out.push('Project schema {', `    Note: ${this.str(data.description)}`, '}', '');
+        }
+        for (const [name, values] of Object.entries(data.enums || {})) {
+            if (!Array.isArray(values)) continue;
+            out.push(`enum ${this.ident(name)} {`, ...values.map(v => `    ${this.ident(v)}`));
+            out.push('}', '');
+        }
 
         for (const [tableName, table] of Object.entries(tables)) {
             if (table.view) lost.add('per-table view overrides');
@@ -187,7 +197,9 @@ export class DbmlConverter {
     /**
      * Parse DBML text into a schema object.
      * @param {string} text - DBML source
-     * @returns {{ tables: Object, groups: Object, errors: string[], warnings: string[] }}
+     * @returns {{ tables: Object, groups: Object, enums: Object, description?: string,
+     *     errors: string[], warnings: string[] }} description joins the Project and
+     *     sticky notes
      */
     parse(text) {
         const src = text.replace(/\r\n?/g, '\n');
@@ -196,9 +208,11 @@ export class DbmlConverter {
         const aliases = Object.create(null);
         const refs = [];
         const groupDefs = [];
+        const enums = {};
+        const notes = [];
         const errors = [];
         const warnings = [];
-        const ctx = { tables, aliases, refs, groupDefs, errors, warnings };
+        const ctx = { tables, aliases, refs, groupDefs, enums, notes, errors, warnings };
 
         // Comments are blanked (newlines kept) so line numbers stay correct
         try {
@@ -206,7 +220,7 @@ export class DbmlConverter {
         } catch (e) {
             if (!(e instanceof DbmlError)) throw e;
             errors.push(e.message);
-            return { tables, groups: {}, errors, warnings };
+            return { tables, groups: {}, enums, errors, warnings };
         }
 
         while ((this.skipWs(s), s.pos < s.src.length)) {
@@ -235,6 +249,14 @@ export class DbmlConverter {
 
         for (const ref of refs) this.applyRef(ref, ctx);
 
+        // A column type naming a schema-qualified enum (public.status) uses the enum's name
+        for (const table of Object.values(tables)) {
+            for (const col of table.columns) {
+                const bare = col.type.split('.').pop();
+                if (col.type.includes('.') && Object.hasOwn(enums, bare)) col.type = bare;
+            }
+        }
+
         const groups = {};
         for (const g of groupDefs) {
             const members = [];
@@ -247,7 +269,9 @@ export class DbmlConverter {
             if (g.color) groups[g.key].color = g.color;
         }
 
-        return { tables, groups, errors, warnings };
+        const result = { tables, groups, enums, errors, warnings };
+        if (notes.length) result.description = notes.join('\n\n');
+        return result;
     }
 
     // ── Lexing helpers ────────────────────────────────────────────
@@ -445,6 +469,9 @@ export class DbmlConverter {
         if (kw === 'table') return this.parseTable(s, ctx);
         if (kw === 'ref') return this.parseRef(s, ctx);
         if (kw === 'tablegroup') return this.parseGroup(s, ctx);
+        if (kw === 'enum') return this.parseEnum(s, ctx);
+        if (kw === 'project') return this.parseProject(s, ctx);
+        if (kw === 'note') return this.parseNote(s, ctx);
         if (IGNORED_BLOCKS.has(kw)) {
             this.skipWs(s);
             if (s.src[s.pos] !== '{') this.readDotted(s);
@@ -461,6 +488,89 @@ export class DbmlConverter {
             return undefined;
         }
         throw new DbmlError(`unrecognised statement "${keyword}"`);
+    }
+
+    /**
+     * Read an `enum name { value [note: '...'] ... }` block into ctx.enums (value notes are
+     * not kept).
+     */
+    parseEnum(s, ctx) {
+        const parts = this.readDotted(s);
+        const name = parts[parts.length - 1];
+        this.expect(s, '{');
+        const values = [];
+        for (;;) {
+            this.skipWs(s);
+            if (s.pos >= s.src.length)
+                throw new DbmlError(`enum "${name}" is missing a closing "}"`);
+            if (s.src[s.pos] === '}') {
+                s.pos++;
+                break;
+            }
+            values.push(this.readIdentPart(s));
+            while (s.src[s.pos] === ' ' || s.src[s.pos] === '\t') s.pos++;
+            if (s.src[s.pos] === '[') this.readBracket(s);
+        }
+        if (Object.hasOwn(ctx.enums, name))
+            ctx.warnings.push(`enum "${name}" is defined more than once`);
+        if (values.length) ctx.enums[name] = values;
+        else ctx.warnings.push(`enum "${name}" has no values and was skipped`);
+    }
+
+    /**
+     * Read a `Project name { key: value ... Note: '...' }` block; only its note is kept.
+     */
+    parseProject(s, ctx) {
+        this.skipWs(s);
+        if (s.src[s.pos] !== '{') this.readIdentPart(s);
+        this.expect(s, '{');
+        for (;;) {
+            this.skipWs(s);
+            if (s.pos >= s.src.length) throw new DbmlError('Project is missing a closing "}"');
+            if (s.src[s.pos] === '}') {
+                s.pos++;
+                return;
+            }
+            const item = /^(\w+)\s*([:{])/.exec(s.src.slice(s.pos, s.pos + 64));
+            if (!item) throw new DbmlError('expected a "name: value" setting in Project');
+            s.pos += item[0].length - 1; // at the ":" or "{"
+            if (item[1].toLowerCase() === 'note') {
+                this.parseNote(s, ctx);
+            } else if (s.src[s.pos] === '{') {
+                this.skipBraces(s);
+            } else {
+                s.pos++;
+                this.skipWs(s);
+                if (s.src[s.pos] === "'" || s.src[s.pos] === '"') this.readString(s);
+                else this.skipLine(s, s.pos);
+            }
+        }
+    }
+
+    /**
+     * Read a note after its keyword: `Note: '...'`, `Note { '...' }` or a sticky note
+     * `Note name [settings] { '...' }`, into ctx.notes.
+     */
+    parseNote(s, ctx) {
+        const readNote = () => {
+            this.skipWs(s);
+            if (s.src[s.pos] !== "'" && s.src[s.pos] !== '"') {
+                throw new DbmlError('expected a quoted note');
+            }
+            ctx.notes.push(this.readString(s));
+        };
+        this.skipWs(s);
+        if (s.src[s.pos] === ':') {
+            s.pos++;
+            readNote();
+            return;
+        }
+        if (s.src[s.pos] !== '{') this.readIdentPart(s);
+        this.skipWs(s);
+        if (s.src[s.pos] === '[') this.readBracket(s);
+        this.expect(s, '{');
+        readNote();
+        this.expect(s, '}');
     }
 
     parseTable(s, ctx) {
