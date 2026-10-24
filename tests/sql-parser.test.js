@@ -855,3 +855,22 @@ describe('SQLParser - enum types (#175)', () => {
         expect(validation.warnings).toEqual([]);
     });
 });
+
+describe('SQLParser - enum name quoting (#175)', () => {
+    test('a quoted type name matches only an enum of exactly that name', () => {
+        const result = parser.parse(`
+            CREATE TYPE "Mood" AS ENUM ('sad', 'ok');
+            CREATE TABLE t (id INT PRIMARY KEY, a "mood", b "Mood", c mood);
+        `);
+        // Unquoted mood is folded to mood, which is not the quoted "Mood" either
+        expect(result.tables.t.columns.map(c => c.type)).toEqual(['INT', '"mood"', 'Mood', 'mood']);
+    });
+
+    test('an unquoted declaration matches unquoted names in any case and its quoted lower-case name', () => {
+        const result = parser.parse(`
+            CREATE TYPE Mood AS ENUM ('sad', 'ok');
+            CREATE TABLE t (id INT PRIMARY KEY, a MOOD, b "mood", c "Mood");
+        `);
+        expect(result.tables.t.columns.map(c => c.type)).toEqual(['INT', 'Mood', 'Mood', '"Mood"']);
+    });
+});

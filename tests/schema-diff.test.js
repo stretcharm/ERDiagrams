@@ -769,3 +769,71 @@ describe('enum types (#175)', () => {
         );
     });
 });
+
+describe('enum review fixes (#175)', () => {
+    const model = (enums, statusType) => ({
+        enums,
+        tables: {
+            orders: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'status', type: statusType },
+                ],
+            },
+        },
+    });
+    const enums = { order_status: ['pending', 'paid'] };
+    const migrate = (oldData, newData, dialect) =>
+        generateMigrationSQL(
+            diffSchemas(oldData, newData),
+            newData.tables,
+            dialect,
+            sql,
+            newData.enums
+        );
+
+    test('PostgreSQL casts a column changed to or from an enum', () => {
+        const toEnum = migrate(model(enums, 'TEXT'), model(enums, 'order_status'), 'postgresql');
+        expect(toEnum).toContain(
+            'ALTER TABLE "orders" ALTER COLUMN "status" TYPE "order_status" USING "status"::"order_status";'
+        );
+        const fromEnum = migrate(model(enums, 'order_status'), model(enums, 'TEXT'), 'postgresql');
+        expect(fromEnum).toContain(
+            'ALTER TABLE "orders" ALTER COLUMN "status" TYPE TEXT USING "status"::TEXT;'
+        );
+        // Other type changes keep the plain form
+        expect(migrate(model(enums, 'TEXT'), model(enums, 'VARCHAR(10)'), 'postgresql')).toContain(
+            'ALTER TABLE "orders" ALTER COLUMN "status" TYPE VARCHAR(10);'
+        );
+    });
+
+    test('SQL Server adds the CHECK for a column changed to an enum', () => {
+        const out = migrate(model(enums, 'TEXT'), model(enums, 'order_status'), 'sqlserver');
+        expect(out).toContain('ALTER TABLE [orders] ALTER COLUMN [status] NVARCHAR(7) NULL;');
+        expect(out).toContain(
+            "ALTER TABLE [orders] ADD CHECK ([status] IN (N'pending', N'paid'));"
+        );
+    });
+
+    test('SQL Server flags the old CHECK of a column changed from an enum, before altering it', () => {
+        const out = migrate(model(enums, 'order_status'), model(enums, 'TEXT'), 'sqlserver');
+        const review = out.indexOf(
+            '-- Review: first drop the CHECK constraint that limits status to the values of enum order_status'
+        );
+        expect(review).toBeGreaterThan(-1);
+        expect(review).toBeLessThan(out.indexOf('ALTER COLUMN [status]'));
+        expect(out).not.toContain('ADD CHECK');
+    });
+
+    test('PostgreSQL does not drop a removed enum that columns still use', () => {
+        const out = migrate(
+            model({ ...enums, mood: ['ok'] }, 'mood'),
+            model(enums, 'mood'),
+            'postgresql'
+        );
+        expect(out).toContain(
+            '-- Review: enum mood was removed but orders.status still use it; change their types before DROP TYPE "mood"'
+        );
+        expect(out).not.toContain('DROP TYPE "mood";');
+    });
+});

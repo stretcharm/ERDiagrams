@@ -2,7 +2,7 @@
 // Renders the schema object ({ tables, groups, ... }) as Markdown or a standalone HTML
 // document: one section per table, grouped by `groups`, with a table of contents.
 
-import { tableForeignKeys, tableIndexes } from './utils.js?v=20261024-175';
+import { tableForeignKeys, tableIndexes } from './utils.js?v=20261024-175-2';
 
 const OTHER_TABLES = 'Other tables';
 const COLUMN_HEADERS = [

@@ -24,21 +24,21 @@ import {
     fileNameFromUrl,
     tableForeignKeys,
     tableIndexes,
-} from './utils.js?v=20261024-175';
-import { stateManager } from './state.js?v=20261024-175';
+} from './utils.js?v=20261024-175-2';
+import { stateManager } from './state.js?v=20261024-175-2';
 import {
     layoutEngine,
     alignPositions,
     distributePositions,
     tablesInBox,
-} from './layout-engine.js?v=20261024-175';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261024-175';
-import { exportManager } from './export.js?v=20261024-175';
-import { sqlParser } from './sql-parser.js?v=20261024-175';
-import { mermaidConverter } from './mermaid.js?v=20261024-175';
-import { dbmlConverter } from './dbml.js?v=20261024-175';
-import { plantUmlConverter } from './plantuml.js?v=20261024-175';
-import { dataDictionaryGenerator } from './data-dictionary.js?v=20261024-175';
+} from './layout-engine.js?v=20261024-175-2';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261024-175-2';
+import { exportManager } from './export.js?v=20261024-175-2';
+import { sqlParser } from './sql-parser.js?v=20261024-175-2';
+import { mermaidConverter } from './mermaid.js?v=20261024-175-2';
+import { dbmlConverter } from './dbml.js?v=20261024-175-2';
+import { plantUmlConverter } from './plantuml.js?v=20261024-175-2';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261024-175-2';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
     diffSchemas,
@@ -50,7 +50,7 @@ import {
     describeEnumChange,
     detectSchemaFormat,
     generateMigrationSQL,
-} from './schema-diff.js?v=20261024-175';
+} from './schema-diff.js?v=20261024-175-2';
 import {
     addColumnYaml,
     addGroupData,
@@ -341,7 +341,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261024-175', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261024-175-2', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions, fallback, error } }) => {

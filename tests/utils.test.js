@@ -1411,3 +1411,38 @@ describe('enum types (#175)', () => {
         expect(enumValues(undefined, 'order_status')).toBeNull();
     });
 });
+
+describe('enum reference warnings - built-in types (#175)', () => {
+    const warningsFor = type =>
+        validateYAML({
+            tables: {
+                t: {
+                    columns: [
+                        { name: 'id', type: 'INT', primary_key: true },
+                        { name: 'c', type },
+                    ],
+                },
+            },
+        }).warnings;
+
+    test('multi-word types joined with underscores (as Mermaid exports them) do not warn', () => {
+        for (const type of [
+            'DOUBLE_PRECISION',
+            'character_varying',
+            'timestamp_with_time_zone',
+            'TIME_WITHOUT_TIME_ZONE',
+            'bit_varying',
+            'int_unsigned',
+            'BIGINT_UNSIGNED_ZEROFILL',
+            'BINARY_FLOAT',
+            'binary_double',
+        ]) {
+            expect(warningsFor(type)).toEqual([]);
+        }
+    });
+
+    test('other underscore names still warn', () => {
+        expect(warningsFor('order_status')).toHaveLength(1);
+        expect(warningsFor('double_trouble')).toHaveLength(1);
+    });
+});

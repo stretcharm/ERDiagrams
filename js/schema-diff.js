@@ -6,7 +6,7 @@
 // removal plus an addition. (Case-insensitive matching would be a possible
 // improvement for schemas that round-trip through case-folding databases.)
 
-import { tableForeignKeys, tableIndexes, enumValues } from './utils.js?v=20261024-175';
+import { tableForeignKeys, tableIndexes, enumValues } from './utils.js?v=20261024-175-2';
 
 // Column properties compared, in the order changes are reported
 const COLUMN_PROPERTIES = ['type', 'not_null', 'primary_key', 'unique', 'default', 'foreign_key'];
@@ -386,6 +386,14 @@ export function generateMigrationSQL(diff, newTables, dialect, sql, enums = {}) 
         return lines.join('\n');
     }
 
+    // Enums of the base schema: the current ones that were not added, plus the removed ones
+    const oldEnumNames = [
+        ...Object.keys(enums || {}).filter(name => !diff.enums?.added.includes(name)),
+        ...(diff.enums?.removed || []),
+    ];
+    const isOldEnum = type => oldEnumNames.includes(type);
+    const isNewEnum = type => !!enumValues(enums, type);
+
     const enumLines = migrateEnums(diff, newTables, dialect, sql, enums);
     if (enumLines.length > 0) lines.push('-- Enum types', ...enumLines, '');
 
@@ -510,10 +518,18 @@ export function generateMigrationSQL(diff, newTables, dialect, sql, enums = {}) 
                     ? `ALTER TABLE ${t} ALTER COLUMN ${c} ${hasDefault(column) ? `SET DEFAULT ${defaultSql(column)}` : 'DROP DEFAULT'};`
                     : null;
 
+            // A type change to or from an enum: PostgreSQL needs an explicit cast, and the
+            // dialects without enums a CHECK constraint added or dropped
+            const fromEnum = byProperty.type && isOldEnum(byProperty.type.from);
+            const toEnum = byProperty.type && isNewEnum(byProperty.type.to);
+
             if (modified) {
                 if (dialect === 'postgresql') {
                     if (byProperty.type) {
-                        lines.push(`ALTER TABLE ${t} ALTER COLUMN ${c} TYPE ${columnType(name)};`);
+                        const cast = fromEnum || toEnum ? ` USING ${c}::${columnType(name)}` : '';
+                        lines.push(
+                            `ALTER TABLE ${t} ALTER COLUMN ${c} TYPE ${columnType(name)}${cast};`
+                        );
                     }
                     if (byProperty.not_null) {
                         lines.push(
@@ -525,9 +541,16 @@ export function generateMigrationSQL(diff, newTables, dialect, sql, enums = {}) 
                         `ALTER TABLE ${t} MODIFY COLUMN ${c} ${columnType(name)}${notNull ? ' NOT NULL' : ' NULL'}${hasDefault(column) ? ` DEFAULT ${defaultSql(column)}` : ''};`
                     );
                 } else if (dialect === 'sqlserver') {
+                    if (fromEnum) {
+                        lines.push(
+                            `-- Review: first drop the CHECK constraint that limits ${name} to the values of enum ${byProperty.type.from} (an inline CHECK gets a system-generated name)`
+                        );
+                    }
                     lines.push(
                         `ALTER TABLE ${t} ALTER COLUMN ${c} ${columnType(name)}${notNull ? ' NOT NULL' : ' NULL'};`
                     );
+                    if (toEnum)
+                        lines.push(`ALTER TABLE ${t} ADD${sql.enumCheck(column, enums, dialect)};`);
                 } else {
                     lines.push(
                         `-- SQLite: changing the type/nullability of ${name} requires rebuilding the table`
@@ -594,10 +617,23 @@ export function generateMigrationSQL(diff, newTables, dialect, sql, enums = {}) 
         lines.push('');
     }
 
-    // PostgreSQL enum types go once nothing uses them any more
+    // PostgreSQL enum types go once nothing uses them any more; a column still typed with
+    // a removed enum's name would make DROP TYPE fail, so that is left for review
     if (dialect === 'postgresql' && diff.enums?.removed.length > 0) {
         lines.push('-- Removed enum types');
-        diff.enums.removed.forEach(name => lines.push(`DROP TYPE ${q(name)};`));
+        diff.enums.removed.forEach(name => {
+            const users = [];
+            Object.entries(newTables).forEach(([tableName, table]) => {
+                (table?.columns || [])
+                    .filter(c => c?.type === name)
+                    .forEach(c => users.push(`${tableName}.${c.name}`));
+            });
+            lines.push(
+                users.length > 0
+                    ? `-- Review: enum ${name} was removed but ${users.join(', ')} still use it; change their types before DROP TYPE ${q(name)}`
+                    : `DROP TYPE ${q(name)};`
+            );
+        });
         lines.push('');
     }
 

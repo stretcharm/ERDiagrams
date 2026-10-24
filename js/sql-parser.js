@@ -27,6 +27,7 @@ export class SQLParser {
         this.pendingKeys = [];
         this.pendingIndexes = [];
         this.enums = {};
+        this.enumKeys = {};
         this.dialect = null;
     }
 
@@ -41,6 +42,7 @@ export class SQLParser {
         this.pendingKeys = [];
         this.pendingIndexes = [];
         this.enums = {};
+        this.enumKeys = {};
         this.dialect = null;
         const errors = [];
 
@@ -529,9 +531,21 @@ export class SQLParser {
             new RegExp(`^\\s*CREATE\\s+TYPE\\s+(${ID})\\s+AS\\s+ENUM\\s*\\(`, 'i')
         );
         if (!match) return;
-        this.enums[this.tableNameOf(match[1])] = this.enumLiterals(
-            stmt.slice(match.index + match[0].length - 1)
-        );
+        const name = this.tableNameOf(match[1]);
+        this.enums[name] = this.enumLiterals(stmt.slice(match.index + match[0].length - 1));
+        this.enumKeys[name] = this.foldedName(match[1]);
+    }
+
+    /**
+     * The name PostgreSQL stores for a possibly qualified identifier's last part: a quoted
+     * name as written, an unquoted one in lower case.
+     * @param {string} qualified
+     * @returns {string}
+     */
+    foldedName(qualified) {
+        const parts = qualified.match(new RegExp(ID_PART, 'g'));
+        const last = parts[parts.length - 1];
+        return /^["`[]/.test(last) ? this.unquote(last) : last.toLowerCase();
     }
 
     /**
@@ -573,8 +587,9 @@ export class SQLParser {
     }
 
     /**
-     * Point column types that name a CREATE TYPE enum (quoted, schema-qualified or in another
-     * case, as PostgreSQL folds unquoted names) at the enum's name as declared.
+     * Point column types that name a CREATE TYPE enum (quoted or schema-qualified) at the
+     * enum's name as declared. Names match as PostgreSQL resolves them: unquoted names are
+     * folded to lower case, quoted ones must match exactly.
      */
     applyEnumTypes() {
         const names = Object.keys(this.enums);
@@ -583,10 +598,8 @@ export class SQLParser {
         for (const table of Object.values(this.tables)) {
             for (const column of table.columns) {
                 if (names.includes(column.type) || !identifier.test(column.type)) continue;
-                const bare = this.tableNameOf(column.type);
-                const name =
-                    names.find(n => n === bare) ||
-                    names.find(n => n.toLowerCase() === bare.toLowerCase());
+                const key = this.foldedName(column.type);
+                const name = Object.keys(this.enumKeys).find(n => this.enumKeys[n] === key);
                 if (name) column.type = name;
             }
         }

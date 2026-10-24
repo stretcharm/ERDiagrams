@@ -9,8 +9,8 @@ import {
     tableForeignKeys,
     tableIndexes,
     enumValues,
-} from './utils.js?v=20261024-175';
-import { layoutEngine } from './layout-engine.js?v=20261024-175';
+} from './utils.js?v=20261024-175-2';
+import { layoutEngine } from './layout-engine.js?v=20261024-175-2';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));

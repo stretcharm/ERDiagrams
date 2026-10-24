@@ -277,13 +277,54 @@ const UNDERSCORE_TYPES = new Set([
     'timestamp_ltz',
     'timestamp_ntz',
     'timestamp_tz',
+    'binary_float',
+    'binary_double',
 ]);
+// Multi-word built-in types, which Mermaid export (and hand-written YAML) may join with "_"
+const MULTI_WORD_TYPES = new Set([
+    'double precision',
+    'character varying',
+    'char varying',
+    'national character',
+    'national character varying',
+    'national char',
+    'nchar varying',
+    'bit varying',
+    'binary varying',
+    'timestamp with time zone',
+    'timestamp without time zone',
+    'timestamp with local time zone',
+    'time with time zone',
+    'time without time zone',
+    'interval year to month',
+    'interval day to second',
+    'long raw',
+    'long varchar',
+]);
+
+/**
+ * Whether a bare type with an underscore is a built-in type rather than an enum reference:
+ * a built-in name with an underscore, a multi-word type joined with "_"
+ * (double_precision), or a type with MySQL's UNSIGNED / ZEROFILL (int_unsigned).
+ * @param {string} type
+ * @returns {boolean}
+ */
+function isBuiltInUnderscoreType(type) {
+    const lower = type.toLowerCase();
+    const spaced = lower.replace(/_+/g, ' ').trim();
+    return (
+        UNDERSCORE_TYPES.has(lower) ||
+        MULTI_WORD_TYPES.has(spaced) ||
+        /^\w+ ((un)?signed|zerofill)( zerofill)?$/.test(spaced)
+    );
+}
 
 /**
  * Check the `enums` mapping (each a non-empty list of string values) and warn about column
  * types that look like a reference to an enum that isn't defined: one that differs from a
- * defined name only in case, or a bare name with an underscore (order_status), which no
- * common built-in type has.
+ * defined name only in case, or a bare name with an underscore (order_status) that is not
+ * a built-in type (see isBuiltInUnderscoreType). A domain or alias type with an underscore
+ * (phone_number) still warns: the YAML cannot tell it from an enum.
  * @param {Object} data - Parsed YAML data, with a valid `tables` mapping
  * @param {string[]} errors - Collects errors
  * @param {string[]} warnings - Collects warnings
@@ -313,7 +354,7 @@ function validateEnums(data, errors, warnings) {
                 warnings.push(
                     `${label}; enum names are case-sensitive — did you mean "${similar}"?`
                 );
-            } else if (type.includes('_') && !UNDERSCORE_TYPES.has(type.toLowerCase())) {
+            } else if (type.includes('_') && !isBuiltInUnderscoreType(type)) {
                 warnings.push(`${label}, which looks like an enum that "enums" does not define`);
             }
         });

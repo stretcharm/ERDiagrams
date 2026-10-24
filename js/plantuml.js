@@ -3,7 +3,7 @@
 // entity (information engineering) notation. Returns warnings describing
 // anything PlantUML can't represent.
 
-import { tableForeignKeys } from './utils.js?v=20261024-175';
+import { tableForeignKeys } from './utils.js?v=20261024-175-2';
 
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // Words that would be read as PlantUML keywords if used as a bare entity name
