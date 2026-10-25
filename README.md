@@ -25,7 +25,7 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
     - YAML downloaded as `schema.yml` or copied to the clipboard
     - Shareable links with the diagram compressed into the URL fragment
 - **SQL Import**: Paste `CREATE TABLE` / `ALTER TABLE` DDL (PostgreSQL, MySQL, SQLite or SQL Server, including `GO` batches and quoted/bracketed/schema-qualified names) to generate the YAML
-- **DBML Import**: Paste DBML to generate the YAML (tables, columns, inline and standalone refs, TableGroups, Notes); enums and indexes are ignored
+- **DBML Import**: Paste DBML to generate the YAML (tables, columns, inline and standalone refs, TableGroups, Notes, indexes and enums; the Project note becomes the schema `description`)
 - **Search & Filter**: Find tables by name, column or description (narrow with `table:`, `col:` or `type:`) and dim the rest, or narrow to a table's FK neighbours
 - **Schema Issues Panel**: `⚠ Issues (N)` lists FKs to missing tables/columns, tables without a primary key, orphan tables and FK/referenced-column type mismatches (case, length/precision and aliases like `INT`/`INTEGER`/`SERIAL` are ignored); click an issue to jump to the table
 - **Join Path Finder**: `🧭 Find join path` in the menu picks two tables, highlights the shortest FK path between them (other tables and connectors are dimmed) and generates the `SELECT … JOIN … ON …` SQL with a Copy button; with several FKs between the same two tables the first declared one is used

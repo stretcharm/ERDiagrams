@@ -250,6 +250,117 @@ function warnDuplicateIndexNames(tables, warnings) {
     });
 }
 
+const isValueList = value =>
+    Array.isArray(value) && value.length > 0 && value.every(v => typeof v === 'string');
+
+/**
+ * Values of the enum a column type names: `enums` must define one by exactly that name.
+ * @param {Object} enums - The model's `enums` mapping (may be undefined)
+ * @param {string} type - A column type
+ * @returns {string[]|null} The enum's values, or null if the type names no valid enum
+ */
+export function enumValues(enums, type) {
+    if (!isPlainObject(enums) || typeof type !== 'string' || !Object.hasOwn(enums, type)) {
+        return null;
+    }
+    return isValueList(enums[type]) ? enums[type] : null;
+}
+
+// Bare type names (no length, spaces or schema) that may name an enum
+const BARE_TYPE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// Built-in types whose names contain an underscore, so are not taken for enum references
+const UNDERSCORE_TYPES = new Set([
+    'sql_variant',
+    'txid_snapshot',
+    'pg_lsn',
+    'pg_snapshot',
+    'timestamp_ltz',
+    'timestamp_ntz',
+    'timestamp_tz',
+    'binary_float',
+    'binary_double',
+]);
+// Multi-word built-in types, which Mermaid export (and hand-written YAML) may join with "_"
+const MULTI_WORD_TYPES = new Set([
+    'double precision',
+    'character varying',
+    'char varying',
+    'national character',
+    'national character varying',
+    'national char',
+    'nchar varying',
+    'bit varying',
+    'binary varying',
+    'timestamp with time zone',
+    'timestamp without time zone',
+    'timestamp with local time zone',
+    'time with time zone',
+    'time without time zone',
+    'interval year to month',
+    'interval day to second',
+    'long raw',
+    'long varchar',
+]);
+
+/**
+ * Whether a bare type with an underscore is a built-in type rather than an enum reference:
+ * a built-in name with an underscore, a multi-word type joined with "_"
+ * (double_precision), or a type with MySQL's UNSIGNED / ZEROFILL (int_unsigned).
+ * @param {string} type
+ * @returns {boolean}
+ */
+function isBuiltInUnderscoreType(type) {
+    const lower = type.toLowerCase();
+    const spaced = lower.replace(/_+/g, ' ').trim();
+    return (
+        UNDERSCORE_TYPES.has(lower) ||
+        MULTI_WORD_TYPES.has(spaced) ||
+        /^\w+ ((un)?signed|zerofill)( zerofill)?$/.test(spaced)
+    );
+}
+
+/**
+ * Check the `enums` mapping (each a non-empty list of string values) and warn about column
+ * types that look like a reference to an enum that isn't defined: one that differs from a
+ * defined name only in case, or a bare name with an underscore (order_status) that is not
+ * a built-in type (see isBuiltInUnderscoreType). A domain or alias type with an underscore
+ * (phone_number) still warns: the YAML cannot tell it from an enum.
+ * @param {Object} data - Parsed YAML data, with a valid `tables` mapping
+ * @param {string[]} errors - Collects errors
+ * @param {string[]} warnings - Collects warnings
+ */
+function validateEnums(data, errors, warnings) {
+    const { enums } = data;
+    if (enums !== undefined && enums !== null && !isPlainObject(enums)) {
+        errors.push('"enums" must be a mapping of enum names to lists of values');
+        return;
+    }
+    Object.entries(enums || {}).forEach(([name, values]) => {
+        if (!isValueList(values)) {
+            errors.push(
+                `Enum "${name}" must be a non-empty list of string values (quote values such as 1 or true)`
+            );
+        }
+    });
+    const byLowerName = new Map(Object.keys(enums || {}).map(n => [n.toLowerCase(), n]));
+    Object.entries(data.tables).forEach(([tableName, table]) => {
+        (Array.isArray(table?.columns) ? table.columns : []).filter(isPlainObject).forEach(c => {
+            const type = c.type;
+            if (typeof type !== 'string' || !BARE_TYPE.test(type)) return;
+            if (enums && Object.hasOwn(enums, type)) return;
+            const label = `Column "${c.name}" in table "${tableName}" has type "${type}"`;
+            const similar = byLowerName.get(type.toLowerCase());
+            if (similar) {
+                warnings.push(
+                    `${label}; enum names are case-sensitive — did you mean "${similar}"?`
+                );
+            } else if (type.includes('_') && !isBuiltInUnderscoreType(type)) {
+                warnings.push(`${label}, which looks like an enum that "enums" does not define`);
+            }
+        });
+    });
+}
+
 export function validateYAML(data) {
     const errors = [];
     const warnings = [];
@@ -364,6 +475,11 @@ export function validateYAML(data) {
         validateTableIndexes(tableName, table, errors);
     });
     warnDuplicateIndexNames(data.tables, warnings);
+    validateEnums(data, errors, warnings);
+
+    if (data.description != null && typeof data.description !== 'string') {
+        errors.push('"description" must be a string');
+    }
 
     // Validate groups if they exist
     if (data.groups && !isPlainObject(data.groups)) {

@@ -1,5 +1,5 @@
 // SQL DDL Parser for ER Diagram Viewer
-// Parses CREATE TABLE, ALTER TABLE, and CREATE INDEX statements
+// Parses CREATE TABLE, ALTER TABLE, CREATE INDEX and CREATE TYPE ... AS ENUM statements
 // into the YAML schema format used by the diagram tool.
 
 // One identifier part: "quoted", `quoted`, [bracketed] or a bare word.
@@ -26,19 +26,23 @@ export class SQLParser {
         this.pendingForeignKeys = [];
         this.pendingKeys = [];
         this.pendingIndexes = [];
+        this.enums = {};
+        this.enumKeys = {};
         this.dialect = null;
     }
 
     /**
      * Parse a full SQL DDL string into a schema object.
      * @param {string} sql - Raw SQL DDL text
-     * @returns {{ tables: Object, groups: Object|undefined, dialect: string, errors: string[] }}
+     * @returns {{ tables: Object, enums: Object, dialect: string, errors: string[] }}
      */
     parse(sql) {
         this.tables = {};
         this.pendingForeignKeys = [];
         this.pendingKeys = [];
         this.pendingIndexes = [];
+        this.enums = {};
+        this.enumKeys = {};
         this.dialect = null;
         const errors = [];
 
@@ -71,6 +75,8 @@ export class SQLParser {
                     this.parseAlterTable(stmt);
                 } else if (/^\s*CREATE\s+(UNIQUE\s+)?(?:(?:NON)?CLUSTERED\s+)?INDEX/i.test(stmt)) {
                     this.parseCreateIndex(stmt);
+                } else if (/^\s*CREATE\s+TYPE\s/i.test(stmt)) {
+                    this.parseCreateType(stmt);
                 }
                 // Silently ignore other statement types (DROP, INSERT, etc.)
             } catch (e) {
@@ -85,9 +91,11 @@ export class SQLParser {
         this.applyPendingKeys(errors);
         this.applyPendingIndexes(errors);
         this.applyPendingForeignKeys(errors);
+        this.applyEnumTypes();
 
         return {
             tables: this.tables,
+            enums: this.enums,
             dialect: this.dialect || 'postgresql',
             errors,
         };
@@ -309,8 +317,14 @@ export class SQLParser {
         const name = this.unquote(tokens[0]);
         const upper = def.toUpperCase();
 
-        // Determine type
-        let type = this.extractType(tokens.slice(1), upper).replace(/^\[(\w+)\]/, '$1');
+        // Determine type; a MySQL ENUM('a', 'b') becomes an enum named <table>_<column>
+        const enumType = tokens
+            .slice(1)
+            .join(' ')
+            .match(/^ENUM\s*(\(.*)/is);
+        let type = enumType
+            ? this.addInlineEnum(`${tableName}_${name}`, this.enumLiterals(enumType[1]))
+            : this.extractType(tokens.slice(1), upper).replace(/^\[(\w+)\]/, '$1');
 
         const column = { name, type };
 
@@ -499,6 +513,94 @@ export class SQLParser {
                     ),
                     name: name && this.unquote(name),
                 });
+            }
+        }
+    }
+
+    // ──────────────────────────────────────────────
+    // Enum types
+    // ──────────────────────────────────────────────
+
+    /**
+     * Parse a PostgreSQL CREATE TYPE name AS ENUM ('a', 'b'). Other kinds of type (composite,
+     * range, domain) have no equivalent in the schema and are ignored.
+     * @param {string} stmt
+     */
+    parseCreateType(stmt) {
+        const match = stmt.match(
+            new RegExp(`^\\s*CREATE\\s+TYPE\\s+(${ID})\\s+AS\\s+ENUM\\s*\\(`, 'i')
+        );
+        if (!match) return;
+        const name = this.tableNameOf(match[1]);
+        this.enums[name] = this.enumLiterals(stmt.slice(match.index + match[0].length - 1));
+        this.enumKeys[name] = this.foldedName(match[1]);
+    }
+
+    /**
+     * The name PostgreSQL stores for a possibly qualified identifier's last part: a quoted
+     * name as written, an unquoted one in lower case.
+     * @param {string} qualified
+     * @returns {string}
+     */
+    foldedName(qualified) {
+        const parts = qualified.match(new RegExp(ID_PART, 'g'));
+        const last = parts[parts.length - 1];
+        return /^["`[]/.test(last) ? this.unquote(last) : last.toLowerCase();
+    }
+
+    /**
+     * Read an enum's ('a', 'it''s', ...) value list.
+     * @param {string} text - Text starting at the list's "("
+     * @returns {string[]} The values, unquoted
+     */
+    enumLiterals(text) {
+        const close = this.findClosingParen(text, 0);
+        if (close === -1) throw new Error('Malformed ENUM value list');
+        const values = this.splitTopLevel(text.slice(1, close), ',').map(item => {
+            const literal = item.match(/^[EN]?'((?:[^']|'')*)'$/is);
+            if (!literal) throw new Error(`Unsupported ENUM value ${item}`);
+            return literal[1].replace(/''/g, "'");
+        });
+        if (!values.length) throw new Error('ENUM has no values');
+        return values;
+    }
+
+    /**
+     * Add an inline (MySQL) enum under `name`, or `name_2`, ... if another enum with
+     * different values has that name.
+     * @param {string} name - Preferred enum name
+     * @param {string[]} values
+     * @returns {string} The name used
+     */
+    addInlineEnum(name, values) {
+        let unique = name;
+        for (
+            let n = 2;
+            Object.hasOwn(this.enums, unique) &&
+            JSON.stringify(this.enums[unique]) !== JSON.stringify(values);
+            n++
+        ) {
+            unique = `${name}_${n}`;
+        }
+        this.enums[unique] = values;
+        return unique;
+    }
+
+    /**
+     * Point column types that name a CREATE TYPE enum (quoted or schema-qualified) at the
+     * enum's name as declared. Names match as PostgreSQL resolves them: unquoted names are
+     * folded to lower case, quoted ones must match exactly.
+     */
+    applyEnumTypes() {
+        const names = Object.keys(this.enums);
+        if (!names.length) return;
+        const identifier = new RegExp(`^${ID}$`);
+        for (const table of Object.values(this.tables)) {
+            for (const column of table.columns) {
+                if (names.includes(column.type) || !identifier.test(column.type)) continue;
+                const key = this.foldedName(column.type);
+                const name = Object.keys(this.enumKeys).find(n => this.enumKeys[n] === key);
+                if (name) column.type = name;
             }
         }
     }
@@ -1004,6 +1106,15 @@ export class SQLParser {
         lines.push(`# dialect: ${schema.dialect || 'postgresql'}`);
         lines.push(`# imported: ${new Date().toISOString()}`);
         lines.push('');
+        const enumNames = Object.keys(schema.enums || {});
+        if (enumNames.length) {
+            lines.push('enums:');
+            for (const name of enumNames) {
+                const values = schema.enums[name].map(v => this.yamlScalar(v));
+                lines.push(`  ${this.yamlScalar(name)}: [${values.join(', ')}]`);
+            }
+            lines.push('');
+        }
         lines.push('tables:');
 
         for (const [tableName, tableData] of Object.entries(schema.tables)) {

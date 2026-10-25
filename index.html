@@ -33,7 +33,7 @@
         ></script>
 
         <!-- Styles -->
-        <link rel="stylesheet" href="css/styles.css?v=20261021-174" />
+        <link rel="stylesheet" href="css/styles.css?v=20261024-175" />
     </head>
     <body data-theme="dark">
         <!-- Skip to main content link for accessibility -->
@@ -941,8 +941,9 @@ CREATE TABLE posts (
                 <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
                 <h3 id="dbmlModalTitle">🧱 Import DBML</h3>
                 <p>
-                    Paste DBML (dbdiagram.io) below. Tables, columns, refs, TableGroups and Notes
-                    are imported; enums, indexes and project settings are ignored.
+                    Paste DBML (dbdiagram.io) below. Tables, columns, refs, indexes, enums,
+                    TableGroups and Notes are imported; project settings other than its note are
+                    ignored.
                 </p>
                 <textarea
                     id="dbmlInput"
@@ -1333,20 +1334,20 @@ tables:     # required — table definitions</code></pre>
 
         <!-- JavaScript Modules -->
         <script type="module" src="js/config.js?v=20261006-4"></script>
-        <script type="module" src="js/utils.js?v=20261021-174"></script>
-        <script type="module" src="js/state.js?v=20261021-174"></script>
-        <script type="module" src="js/layout-engine.js?v=20261021-37"></script>
-        <script type="module" src="js/diagram-renderer.js?v=20261021-37"></script>
-        <script type="module" src="js/export.js?v=20261021-37"></script>
-        <script type="module" src="js/sql-parser.js?v=20261021-174"></script>
-        <script type="module" src="js/mermaid.js?v=20261021-174"></script>
-        <script type="module" src="js/dbml.js?v=20261021-174"></script>
-        <script type="module" src="js/plantuml.js?v=20261021-174"></script>
-        <script type="module" src="js/data-dictionary.js?v=20261021-174"></script>
+        <script type="module" src="js/utils.js?v=20261024-175-2"></script>
+        <script type="module" src="js/state.js?v=20261024-175-2"></script>
+        <script type="module" src="js/layout-engine.js?v=20261024-175-2"></script>
+        <script type="module" src="js/diagram-renderer.js?v=20261024-175-2"></script>
+        <script type="module" src="js/export.js?v=20261024-175-2"></script>
+        <script type="module" src="js/sql-parser.js?v=20261024-175-2"></script>
+        <script type="module" src="js/mermaid.js?v=20261024-175-2"></script>
+        <script type="module" src="js/dbml.js?v=20261024-175-2"></script>
+        <script type="module" src="js/plantuml.js?v=20261024-175-2"></script>
+        <script type="module" src="js/data-dictionary.js?v=20261024-175-2"></script>
         <script type="module" src="js/join-path.js?v=20261006-11"></script>
-        <script type="module" src="js/schema-diff.js?v=20261021-174"></script>
+        <script type="module" src="js/schema-diff.js?v=20261024-175-2"></script>
         <script type="module" src="js/yaml-edit.js?v=20261021-174"></script>
-        <script type="module" src="js/app.js?v=20261021-37"></script>
+        <script type="module" src="js/app.js?v=20261024-175-2"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>

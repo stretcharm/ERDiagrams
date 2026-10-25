@@ -24,21 +24,21 @@ import {
     fileNameFromUrl,
     tableForeignKeys,
     tableIndexes,
-} from './utils.js?v=20261021-174';
-import { stateManager } from './state.js?v=20261021-174';
+} from './utils.js?v=20261024-175-2';
+import { stateManager } from './state.js?v=20261024-175-2';
 import {
     layoutEngine,
     alignPositions,
     distributePositions,
     tablesInBox,
-} from './layout-engine.js?v=20261021-37';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261021-37';
-import { exportManager } from './export.js?v=20261021-37';
-import { sqlParser } from './sql-parser.js?v=20261021-174';
-import { mermaidConverter } from './mermaid.js?v=20261021-174';
-import { dbmlConverter } from './dbml.js?v=20261021-174';
-import { plantUmlConverter } from './plantuml.js?v=20261021-174';
-import { dataDictionaryGenerator } from './data-dictionary.js?v=20261021-174';
+} from './layout-engine.js?v=20261024-175-2';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261024-175-2';
+import { exportManager } from './export.js?v=20261024-175-2';
+import { sqlParser } from './sql-parser.js?v=20261024-175-2';
+import { mermaidConverter } from './mermaid.js?v=20261024-175-2';
+import { dbmlConverter } from './dbml.js?v=20261024-175-2';
+import { plantUmlConverter } from './plantuml.js?v=20261024-175-2';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261024-175-2';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
     diffSchemas,
@@ -47,9 +47,10 @@ import {
     describeChange,
     describeForeignKey,
     describeIndex,
+    describeEnumChange,
     detectSchemaFormat,
     generateMigrationSQL,
-} from './schema-diff.js?v=20261021-174';
+} from './schema-diff.js?v=20261024-175-2';
 import {
     addColumnYaml,
     addGroupData,
@@ -340,7 +341,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261021-37', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261024-175-2', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions, fallback, error } }) => {
@@ -1649,7 +1650,10 @@ class ERDiagramApp {
             return false;
         }
 
-        const data = { tables: result.tables };
+        const data = {};
+        if (result.description) data.description = result.description;
+        if (Object.keys(result.enums).length > 0) data.enums = result.enums;
+        data.tables = result.tables;
         if (Object.keys(result.groups).length > 0) data.groups = result.groups;
         const yamlText = jsyaml.dump(data, { lineWidth: -1 });
         this.elements.yamlInput.value = yamlText;
@@ -4600,7 +4604,11 @@ class ERDiagramApp {
         let warnings = [];
         if (format === 'sql') {
             label = 'SQL';
-            text = exportManager.generateSQL(this.yamlData.tables, this.getSQLDialect());
+            text = exportManager.generateSQL(
+                this.yamlData.tables,
+                this.getSQLDialect(),
+                this.yamlData.enums
+            );
         } else if (format === 'mermaid') {
             label = 'Mermaid';
             ({ text, warnings } = mermaidConverter.toMermaid(this.yamlData));
@@ -4847,7 +4855,7 @@ class ERDiagramApp {
      * Parse the base schema text with the parser for its format.
      * @param {string} text
      * @param {string} [fileName] - Used to pick the format by extension
-     * @returns {{tables: Object|null, error: string|null}}
+     * @returns {{tables: Object|null, enums?: Object, error: string|null}}
      */
     parseDiffBase(text, fileName) {
         try {
@@ -4856,7 +4864,7 @@ class ERDiagramApp {
                 const data = jsyaml.load(text);
                 const validation = validateYAML(data);
                 if (!validation.valid) return { tables: null, error: validation.errors[0] };
-                return { tables: data.tables, error: null };
+                return { tables: data.tables, enums: data.enums, error: null };
             }
             const parser = { sql: sqlParser, mermaid: mermaidConverter, dbml: dbmlConverter }[
                 format
@@ -4866,9 +4874,9 @@ class ERDiagramApp {
                 return { tables: null, error: `no tables found in the ${format} text` };
             }
             // SQL goes through its YAML conversion, as on import
-            const tables =
-                format === 'sql' ? jsyaml.load(sqlParser.toYAML(result)).tables : result.tables;
-            return { tables, error: null };
+            const { tables, enums } =
+                format === 'sql' ? jsyaml.load(sqlParser.toYAML(result)) : result;
+            return { tables, enums, error: null };
         } catch (error) {
             return { tables: null, error: error.message };
         }
@@ -4888,12 +4896,12 @@ class ERDiagramApp {
             showToast('Load a diagram first', 'warning');
             return;
         }
-        const { tables, error } = this.parseDiffBase(text, fileName);
+        const { tables, enums, error } = this.parseDiffBase(text, fileName);
         if (error) {
             this.elements.diffStatus.textContent = `Could not read the base schema: ${error}`;
             return;
         }
-        this._diffBase = tables;
+        this._diffBase = { tables, enums };
         this.updateSchemaDiff();
     }
 
@@ -4911,7 +4919,8 @@ class ERDiagramApp {
             diff,
             this.yamlData.tables,
             dialect,
-            exportManager
+            exportManager,
+            this.yamlData.enums
         );
 
         const list = this.elements.diffList;
@@ -4922,7 +4931,16 @@ class ERDiagramApp {
         }
         const count =
             diff.addedTables.length + diff.removedTables.length + diff.changedTables.length;
-        this.elements.diffStatus.textContent = `${count} table${count === 1 ? '' : 's'} differ:`;
+        const enums = [
+            ...diff.enums.added.map(name => ({ table: name, details: ['added'] })),
+            ...diff.enums.removed.map(name => ({ table: name, details: ['removed'] })),
+            ...diff.enums.changed.map(e => ({ table: e.name, details: [describeEnumChange(e)] })),
+        ];
+        const counts = [
+            count && `${count} table${count === 1 ? '' : 's'}`,
+            enums.length && `${enums.length} enum${enums.length === 1 ? '' : 's'}`,
+        ].filter(Boolean);
+        this.elements.diffStatus.textContent = `${counts.join(' and ')} differ:`;
 
         const section = (title, kind, entries) => {
             if (entries.length === 0) return;
@@ -4936,8 +4954,8 @@ class ERDiagramApp {
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = `issues-item diff-${kind}`;
-                // Removed tables are not on the diagram, so there is nothing to jump to
-                if (kind === 'removed') btn.disabled = true;
+                // Removed tables and enums are not on the diagram, so there is nothing to jump to
+                if (kind === 'removed' || kind === 'enum') btn.disabled = true;
                 else btn.dataset.table = table;
                 btn.textContent = table;
                 if (details.length) {
@@ -4981,6 +4999,7 @@ class ERDiagramApp {
             'removed',
             diff.removedTables.map(table => ({ table, details: [] }))
         );
+        section('Enums', 'enum', enums);
     }
 
     /**

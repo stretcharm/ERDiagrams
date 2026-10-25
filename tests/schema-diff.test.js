@@ -9,6 +9,7 @@ import {
     describeChange,
     describeForeignKey,
     describeIndex,
+    describeEnumChange,
     detectSchemaFormat,
     generateMigrationSQL,
 } from '../js/schema-diff.js';
@@ -19,6 +20,7 @@ jest.mock('../js/utils.js', () => ({
     downloadFile: jest.fn(),
     tableForeignKeys: jest.requireActual('../js/utils.js').tableForeignKeys,
     tableIndexes: jest.requireActual('../js/utils.js').tableIndexes,
+    enumValues: jest.requireActual('../js/utils.js').enumValues,
 }));
 
 jest.mock('../js/diagram-renderer.js', () => ({
@@ -57,7 +59,12 @@ const BASE = {
 describe('diffSchemas', () => {
     test('identical schemas have no changes', () => {
         const diff = diffSchemas(BASE, clone(BASE));
-        expect(diff).toEqual({ addedTables: [], removedTables: [], changedTables: [] });
+        expect(diff).toEqual({
+            addedTables: [],
+            removedTables: [],
+            changedTables: [],
+            enums: { added: [], removed: [], changed: [] },
+        });
         expect(hasChanges(diff)).toBe(false);
     });
 
@@ -652,5 +659,181 @@ describe('index migration matches the SQL export (#174)', () => {
         expect(create).toBeGreaterThan(-1);
         expect(drop).toBeGreaterThan(create);
         expect(out.indexOf('DROP COLUMN `note`')).toBeGreaterThan(drop);
+    });
+});
+
+describe('enum types (#175)', () => {
+    const model = (enums, extraColumns = []) => ({
+        enums,
+        tables: {
+            orders: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'status', type: 'order_status', not_null: true, default: 'pending' },
+                    ...extraColumns,
+                ],
+            },
+        },
+    });
+    const base = model({ order_status: ['pending', 'shipped'], old_enum: ['x'] });
+    const migrate = (oldData, newData, dialect) =>
+        generateMigrationSQL(
+            diffSchemas(oldData, newData),
+            newData.tables,
+            dialect,
+            sql,
+            newData.enums
+        );
+
+    test('reports added, removed and changed enums', () => {
+        const current = model({ order_status: ['pending', 'paid', 'shipped'], mood: ['ok'] });
+        const diff = diffSchemas(base, current);
+        expect(diff.enums).toEqual({
+            added: ['mood'],
+            removed: ['old_enum'],
+            changed: [
+                {
+                    name: 'order_status',
+                    from: ['pending', 'shipped'],
+                    to: ['pending', 'paid', 'shipped'],
+                },
+            ],
+        });
+        expect(diff.changedTables).toEqual([]);
+        expect(hasChanges(diff)).toBe(true);
+        expect(describeEnumChange(diff.enums.changed[0])).toBe(
+            'values pending, shipped → pending, paid, shipped'
+        );
+        expect(hasChanges(diffSchemas(base, clone(base)))).toBe(false);
+    });
+
+    test('PostgreSQL creates, extends and drops types', () => {
+        const current = model(
+            { order_status: ['new', 'pending', 'paid', 'shipped', 'returned'], mood: ['ok'] },
+            [{ name: 'feeling', type: 'mood' }]
+        );
+        const out = migrate(base, current, 'postgresql');
+        expect(out).toContain(`-- Enum types\nCREATE TYPE "mood" AS ENUM ('ok');`);
+        expect(out).toContain(`ALTER TYPE "order_status" ADD VALUE 'new' BEFORE 'pending';`);
+        expect(out).toContain(`ALTER TYPE "order_status" ADD VALUE 'paid' BEFORE 'shipped';`);
+        expect(out).toContain(`ALTER TYPE "order_status" ADD VALUE 'returned';`);
+        expect(out).toContain('ALTER TABLE "orders" ADD COLUMN "feeling" "mood";');
+        expect(out).toMatch(/-- Removed enum types\nDROP TYPE "old_enum";\n$/);
+        expect(out.indexOf('CREATE TYPE')).toBeLessThan(out.indexOf('ADD COLUMN'));
+    });
+
+    test('PostgreSQL leaves removed or reordered values for review', () => {
+        const out = migrate(base, model({ order_status: ['shipped', 'pending'] }), 'postgresql');
+        expect(out).toContain(
+            '-- Review: enum order_status values pending, shipped → shipped, pending; PostgreSQL cannot remove or reorder enum values, so the type must be recreated'
+        );
+        expect(out).not.toContain('ALTER TYPE');
+    });
+
+    test('new tables use new enums without creating the types twice', () => {
+        const current = model({ order_status: ['pending', 'shipped'], mood: ['ok'] });
+        current.tables.people = {
+            columns: [
+                { name: 'id', type: 'INT', primary_key: true },
+                { name: 'feeling', type: 'mood' },
+            ],
+        };
+        const out = migrate(base, current, 'postgresql');
+        expect(out.match(/CREATE TYPE "mood"/g)).toHaveLength(1);
+        expect(out).toContain('"feeling" "mood"');
+    });
+
+    test('MySQL restates the columns of a changed enum', () => {
+        const out = migrate(base, model({ order_status: ['pending', 'paid'] }), 'mysql');
+        expect(out).toContain(
+            "ALTER TABLE `orders` MODIFY COLUMN `status` ENUM('pending', 'paid') NOT NULL DEFAULT 'pending';"
+        );
+        expect(out).not.toContain('CREATE TYPE');
+        expect(out).not.toContain('DROP TYPE');
+    });
+
+    test('SQLite and SQL Server flag CHECK constraints for review', () => {
+        const current = model({ order_status: ['pending', 'paid'] }, [
+            { name: 'next', type: 'order_status' },
+        ]);
+        const sqlite = migrate(base, current, 'sqlite');
+        expect(sqlite).toContain(
+            '-- Review: enum order_status values pending, shipped → pending, paid; update the CHECK constraint on orders.status'
+        );
+        // A new column gets its CHECK constraint with it
+        expect(sqlite).toContain(
+            `ALTER TABLE "orders" ADD COLUMN "next" TEXT CHECK ("next" IN ('pending', 'paid'));`
+        );
+        expect(migrate(base, current, 'sqlserver')).toContain(
+            'update the CHECK constraint on orders.status'
+        );
+    });
+});
+
+describe('enum review fixes (#175)', () => {
+    const model = (enums, statusType) => ({
+        enums,
+        tables: {
+            orders: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'status', type: statusType },
+                ],
+            },
+        },
+    });
+    const enums = { order_status: ['pending', 'paid'] };
+    const migrate = (oldData, newData, dialect) =>
+        generateMigrationSQL(
+            diffSchemas(oldData, newData),
+            newData.tables,
+            dialect,
+            sql,
+            newData.enums
+        );
+
+    test('PostgreSQL casts a column changed to or from an enum', () => {
+        const toEnum = migrate(model(enums, 'TEXT'), model(enums, 'order_status'), 'postgresql');
+        expect(toEnum).toContain(
+            'ALTER TABLE "orders" ALTER COLUMN "status" TYPE "order_status" USING "status"::"order_status";'
+        );
+        const fromEnum = migrate(model(enums, 'order_status'), model(enums, 'TEXT'), 'postgresql');
+        expect(fromEnum).toContain(
+            'ALTER TABLE "orders" ALTER COLUMN "status" TYPE TEXT USING "status"::TEXT;'
+        );
+        // Other type changes keep the plain form
+        expect(migrate(model(enums, 'TEXT'), model(enums, 'VARCHAR(10)'), 'postgresql')).toContain(
+            'ALTER TABLE "orders" ALTER COLUMN "status" TYPE VARCHAR(10);'
+        );
+    });
+
+    test('SQL Server adds the CHECK for a column changed to an enum', () => {
+        const out = migrate(model(enums, 'TEXT'), model(enums, 'order_status'), 'sqlserver');
+        expect(out).toContain('ALTER TABLE [orders] ALTER COLUMN [status] NVARCHAR(7) NULL;');
+        expect(out).toContain(
+            "ALTER TABLE [orders] ADD CHECK ([status] IN (N'pending', N'paid'));"
+        );
+    });
+
+    test('SQL Server flags the old CHECK of a column changed from an enum, before altering it', () => {
+        const out = migrate(model(enums, 'order_status'), model(enums, 'TEXT'), 'sqlserver');
+        const review = out.indexOf(
+            '-- Review: first drop the CHECK constraint that limits status to the values of enum order_status'
+        );
+        expect(review).toBeGreaterThan(-1);
+        expect(review).toBeLessThan(out.indexOf('ALTER COLUMN [status]'));
+        expect(out).not.toContain('ADD CHECK');
+    });
+
+    test('PostgreSQL does not drop a removed enum that columns still use', () => {
+        const out = migrate(
+            model({ ...enums, mood: ['ok'] }, 'mood'),
+            model(enums, 'mood'),
+            'postgresql'
+        );
+        expect(out).toContain(
+            '-- Review: enum mood was removed but orders.status still use it; change their types before DROP TYPE "mood"'
+        );
+        expect(out).not.toContain('DROP TYPE "mood";');
     });
 });

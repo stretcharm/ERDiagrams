@@ -734,6 +734,12 @@ input:focus {
     border-radius: 0.25rem;
 }
 
+/* An enum type: hover it for the values */
+.field-type-enum {
+    text-decoration: underline dotted;
+    cursor: help;
+}
+
 .field-type-row {
     display: flex;
     align-items: center;
