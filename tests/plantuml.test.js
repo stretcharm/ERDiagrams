@@ -172,3 +172,39 @@ describe('PlantUmlConverter', () => {
         );
     });
 });
+
+describe('PlantUmlConverter composite foreign keys (#173)', () => {
+    const compositeSchema = {
+        tables: {
+            order_lines: {
+                columns: [
+                    { name: 'order_id', type: 'INT', primary_key: true },
+                    { name: 'line_no', type: 'INT', primary_key: true },
+                ],
+            },
+            shipments: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'order_id', type: 'INT' },
+                    { name: 'line_no', type: 'INT' },
+                ],
+                foreign_keys: [
+                    {
+                        columns: ['order_id', 'line_no'],
+                        references: { table: 'order_lines', columns: ['order_id', 'line_no'] },
+                        cardinality: 'many-to-one',
+                        on_delete: 'CASCADE',
+                    },
+                ],
+            },
+        },
+    };
+
+    test('writes a composite FK as one relationship and marks its columns FK', () => {
+        const { text } = new PlantUmlConverter().toPlantUml(compositeSchema);
+        expect(text).toContain('    order_id : INT <<FK>>');
+        expect(text).toContain('    line_no : INT <<FK>>');
+        expect(text.match(/shipments \}o--\|\| order_lines/g)).toHaveLength(1);
+        expect(text).toContain('shipments }o--|| order_lines : order_id, line_no');
+    });
+});

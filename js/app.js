@@ -10,41 +10,92 @@ import {
     patchTableViewYaml,
     clamp,
     zoomAnchoredPan,
+    pinchTransform,
     withAlpha,
     downloadFile,
     lintSchema,
     upsertView,
     replaceTopLevelYamlBlock,
+    searchTables,
     deepClone,
     createSVGElement,
-} from './utils.js?v=20261007-1';
-import { stateManager } from './state.js?v=20261007-1';
-import { layoutEngine } from './layout-engine.js?v=20261007-1';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261007-4';
-import { exportManager } from './export.js?v=20261007-4';
-import { sqlParser } from './sql-parser.js?v=20261002-4';
-import { mermaidConverter } from './mermaid.js?v=20261007-1';
-import { dbmlConverter } from './dbml.js?v=20261007-1';
-import { plantUmlConverter } from './plantuml.js?v=20261007-1';
-import { dataDictionaryGenerator } from './data-dictionary.js?v=20261006-10';
+    getUrlParams,
+    parseSourceUrl,
+    fileNameFromUrl,
+    tableForeignKeys,
+    tableIndexes,
+} from './utils.js?v=20261024-175-2';
+import { stateManager } from './state.js?v=20261024-175-2';
+import {
+    layoutEngine,
+    alignPositions,
+    distributePositions,
+    tablesInBox,
+} from './layout-engine.js?v=20261024-175-2';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261024-175-2';
+import { exportManager } from './export.js?v=20261024-175-2';
+import { sqlParser } from './sql-parser.js?v=20261024-175-2';
+import { mermaidConverter } from './mermaid.js?v=20261024-175-2';
+import { dbmlConverter } from './dbml.js?v=20261024-175-2';
+import { plantUmlConverter } from './plantuml.js?v=20261024-175-2';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261024-175-2';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
     diffSchemas,
     hasChanges,
     diffMarks,
     describeChange,
+    describeForeignKey,
+    describeIndex,
+    describeEnumChange,
     detectSchemaFormat,
     generateMigrationSQL,
-} from './schema-diff.js?v=20261007-2';
+} from './schema-diff.js?v=20261024-175-2';
 import {
     addColumnYaml,
+    addGroupData,
+    addGroupYaml,
+    addTableYaml,
     deleteColumnYaml,
+    deleteGroupData,
+    deleteGroupYaml,
+    deleteTableData,
+    deleteTableYaml,
+    moveTableToGroupData,
+    moveTableToGroupYaml,
+    renameColumnData,
     renameColumnYaml,
+    renameTableData,
+    renameTableYaml,
     setForeignKeyYaml,
-} from './yaml-edit.js?v=20261007-1';
+    setGroupColorData,
+    setGroupColorYaml,
+    setGroupNameData,
+    setGroupNameYaml,
+    setTableDescriptionYaml,
+} from './yaml-edit.js?v=20261021-174';
 
 // Share links longer than this may be rejected by some browsers, servers or chat apps
 const MAX_SHARE_URL_LENGTH = 8192;
+
+// Colours given to new groups, in order, skipping any an existing group already uses
+const NEW_GROUP_COLORS = [
+    '#4a9eff',
+    '#ff6b6b',
+    '#4caf50',
+    '#ffb74d',
+    '#ab47bc',
+    '#26c6da',
+    '#ec407a',
+    '#8d6e63',
+];
+
+// File types the open-file picker offers (each is routed by detectSchemaFormat)
+const OPEN_FILE_EXTENSIONS = ['.yml', '.yaml', '.sql', '.dbml', '.mmd', '.mermaid'];
+
+// Loading a schema from a ?src= URL: give up after this long, and refuse bigger responses
+const SRC_FETCH_TIMEOUT_MS = 10000;
+const SRC_MAX_BYTES = 2 * 1024 * 1024;
 
 // Elements that can take focus inside a modal
 const MODAL_FOCUSABLE =
@@ -72,6 +123,10 @@ class ERDiagramApp {
         this.dragOffset = { x: 0, y: 0 };
         this._dragRenderScheduled = false;
         this.isPanning = false;
+        this._panPointerId = null;
+        this._dragPointerId = null;
+        this._touchPointers = new Map();
+        this._pinch = null;
         this.spaceKeyDown = false;
         this.modalStack = [];
         this.panStart = { x: 0, y: 0 };
@@ -81,18 +136,28 @@ class ERDiagramApp {
         this.editorOpen = false;
         this.editorSyncPaused = false;
         this._editorDebounceTimer = null;
+        // File System Access handle of the opened YAML file, so Ctrl+S can write back to it
+        this._fileHandle = null;
 
         // Resize state
         this._isResizing = false;
 
+        // Selected table names (Shift/Ctrl+click, Shift+drag on the canvas)
+        this._selection = new Set();
+        // Rubber-band selection in progress, or null
+        this._marquee = null;
+
         // Search state
         this._searchMatches = [];
+        this._searchColumnMatches = {};
         this._searchMatchIndex = 0;
         this._neighbourFilterActive = false;
         this._activeHighlightTarget = null;
         this._joinPathActive = false;
         // Base ("old") tables loaded into the schema diff panel, or null
         this._diffBase = null;
+        // Set while a ?src= load runs: loadYAMLText then asks before replacing the saved diagram
+        this._confirmReplaceSaved = false;
 
         // Focus/solo mode state
         this._focusedGroup = null;
@@ -136,6 +201,9 @@ class ERDiagramApp {
 
         // Check for URL data
         await this.checkURLData();
+
+        // Then a ?src= URL (a share link in the fragment wins, as it is an explicit snapshot)
+        if (!this.yamlData) await this.loadFromSourceParam();
 
         // Restore the saved diagram, or load sample data when nothing is saved
         if (!this.yamlData) {
@@ -193,6 +261,8 @@ class ERDiagramApp {
             dbmlParseErrors: document.getElementById('dbmlParseErrors'),
             // Drop overlay
             dropOverlay: document.getElementById('dropOverlay'),
+            // Open-file picker
+            openFileInput: document.getElementById('openFileInput'),
             // Settings modal/button
             settingsModal: document.getElementById('settingsModal'),
             settingsBtn: document.getElementById('settingsBtn'),
@@ -204,10 +274,19 @@ class ERDiagramApp {
             searchResultCount: document.getElementById('searchResultCount'),
             searchNeighboursBtn: document.getElementById('searchNeighboursBtn'),
             searchFocusBtn: document.getElementById('searchFocusBtn'),
+            searchGroupBtn: document.getElementById('searchGroupBtn'),
             viewSelect: document.getElementById('viewSelect'),
             saveViewBtn: document.getElementById('saveViewBtn'),
             deleteViewBtn: document.getElementById('deleteViewBtn'),
             clearSearchBtn: document.getElementById('clearSearchBtn'),
+            // Table selection
+            selectionControlGroup: document.getElementById('selectionControlGroup'),
+            selectionCount: document.getElementById('selectionCount'),
+            arrangeSelect: document.getElementById('arrangeSelect'),
+            selectionFitBtn: document.getElementById('selectionFitBtn'),
+            selectionGroupBtn: document.getElementById('selectionGroupBtn'),
+            selectionViewBtn: document.getElementById('selectionViewBtn'),
+            clearSelectionBtn: document.getElementById('clearSelectionBtn'),
             minimapCanvas: document.getElementById('minimapCanvas'),
             minimapContainer: document.getElementById('minimapContainer'),
             // Schema issues
@@ -262,25 +341,36 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261007-1', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261024-175-2', {
                 type: 'module',
             });
-            this._layoutWorker.onmessage = ({ data: { id, positions } }) => {
+            this._layoutWorker.onmessage = ({ data: { id, positions, fallback, error } }) => {
                 // Superseded requests resolve to null — callers must check for that
                 const isStale = id !== this._layoutRequestId;
+                if (fallback && !isStale) this._warnElkFallback(fallback);
                 const resolve = this._pendingLayouts.get(id);
                 if (resolve) {
+                    const args = this._pendingLayoutArgs.get(id);
                     this._pendingLayouts.delete(id);
                     this._pendingLayoutArgs.delete(id);
+                    if (error && !isStale) {
+                        // The worker failed this request: lay it out here instead
+                        console.warn(`Layout worker failed, laying out on main thread: ${error}`);
+                        resolve(this._calculatePositionsSync(...args));
+                        return;
+                    }
                     resolve(isStale ? null : positions);
                 }
             };
             this._layoutWorker.onerror = () => {
                 this._layoutWorker = null;
+                if (this._pendingLayouts.size > 0 && layoutEngine.layoutType === 'elk') {
+                    this._warnElkFallback('layout worker failed');
+                }
                 // Resolve any in-flight requests synchronously so callers awaiting
                 // _calculatePositionsAsync never hang forever
                 for (const [id, resolve] of this._pendingLayouts) {
-                    resolve(layoutEngine.calculatePositions(...this._pendingLayoutArgs.get(id)));
+                    resolve(this._layoutOnMainThread(...this._pendingLayoutArgs.get(id)));
                 }
                 this._pendingLayouts.clear();
                 this._pendingLayoutArgs.clear();
@@ -290,9 +380,34 @@ class ERDiagramApp {
         }
     }
 
+    _warnElkFallback(reason) {
+        console.warn(`ELK layout unavailable, used Hierarchical instead: ${reason}`);
+        showToast('ELK layout unavailable, used Hierarchical instead', 'warning');
+    }
+
+    // ELK only runs in the layout worker; on the main thread use Hierarchical
+    _layoutOnMainThread(tableNames, tablesData, groups) {
+        if (layoutEngine.layoutType !== 'elk') {
+            return layoutEngine.calculatePositions(tableNames, tablesData, groups);
+        }
+        layoutEngine.setLayoutType('hierarchical');
+        try {
+            return layoutEngine.calculatePositions(tableNames, tablesData, groups);
+        } finally {
+            layoutEngine.setLayoutType('elk');
+        }
+    }
+
+    _calculatePositionsSync(tableNames, tablesData, groups) {
+        if (layoutEngine.layoutType === 'elk') {
+            this._warnElkFallback('layout worker not available');
+        }
+        return this._layoutOnMainThread(tableNames, tablesData, groups);
+    }
+
     _calculatePositionsAsync(tableNames, tablesData, groups) {
         if (!this._layoutWorker) {
-            return Promise.resolve(layoutEngine.calculatePositions(tableNames, tablesData, groups));
+            return Promise.resolve(this._calculatePositionsSync(tableNames, tablesData, groups));
         }
         const id = ++this._layoutRequestId;
         return new Promise(resolve => {
@@ -320,6 +435,15 @@ class ERDiagramApp {
         document
             .getElementById('loadYamlBtn')
             .addEventListener('click', () => this.showYamlModal());
+        document.getElementById('openFileBtn').addEventListener('click', () => this.chooseFile());
+        document
+            .getElementById('openFileModalBtn')
+            .addEventListener('click', () => this.chooseFile());
+        this.elements.openFileInput.addEventListener('change', () => {
+            const file = this.elements.openFileInput.files[0];
+            this.elements.openFileInput.value = '';
+            if (file) this.openFile(file);
+        });
         document
             .getElementById('loadDiagramBtn')
             .addEventListener('click', () => this.loadFromYaml());
@@ -342,6 +466,12 @@ class ERDiagramApp {
             .addEventListener('click', () => this.optimizeLayout());
         document.getElementById('exportPNGBtn').addEventListener('click', () => this.exportAsPNG());
         document.getElementById('exportSVGBtn').addEventListener('click', () => this.exportAsSVG());
+        document
+            .getElementById('exportYamlBtn')
+            .addEventListener('click', () => this.downloadYaml());
+        document
+            .getElementById('copyYamlMenuBtn')
+            .addEventListener('click', () => this.copyYamlToClipboard());
         document.getElementById('exportSQLBtn').addEventListener('click', () => this.exportAsSQL());
         document
             .getElementById('exportMermaidBtn')
@@ -499,10 +629,28 @@ class ERDiagramApp {
             this.applyColumnEdit(event.detail);
         });
 
+        // Table rename/delete/description emitted by renderer
+        this.elements.canvas.addEventListener('er:table-edit', event => {
+            this.applyTableEdit(event.detail);
+        });
+
+        // Double-click empty canvas to add a table there
+        this.elements.viewport.addEventListener('dblclick', e => {
+            const isBackground =
+                e.target === this.elements.viewport ||
+                e.target === this.elements.canvas ||
+                e.target.id === 'connections';
+            if (isBackground) this.addTableAt(e);
+        });
+
         // Drag from a column's FK handle onto another column to add a foreign key
-        this.elements.canvas.addEventListener('mousedown', e => {
+        this.elements.canvas.addEventListener('pointerdown', e => {
             const handle = e.target.closest('.field-fk-handle');
             if (handle && e.button === 0) this.startForeignKeyDrag(e, handle);
+        });
+        // A mouse press on the handle must not focus it or start a text selection
+        this.elements.canvas.addEventListener('mousedown', e => {
+            if (e.target.closest('.field-fk-handle') && e.button === 0) e.preventDefault();
         });
 
         // Group focus button (delegated from canvas)
@@ -544,15 +692,47 @@ class ERDiagramApp {
             if (groupEl) this.fitToGroup(groupEl.getAttribute('data-group-key'));
         });
 
+        // Rename / delete buttons and colour picker inside group title bars
+        this.elements.canvas.addEventListener('click', e => {
+            const btn = e.target.closest('.group-rename-btn, .group-delete-btn');
+            const groupKey = btn?.closest('[data-group-key]')?.getAttribute('data-group-key');
+            if (!groupKey) return;
+            e.stopPropagation();
+            const action = btn.classList.contains('group-rename-btn') ? 'rename' : 'delete';
+            this.applyGroupEdit(action, groupKey);
+        });
+        this.elements.canvas.addEventListener('change', e => {
+            if (!e.target.matches('.group-color-input')) return;
+            const groupKey = e.target.closest('[data-group-key]')?.getAttribute('data-group-key');
+            if (groupKey) this.applyGroupEdit('color', groupKey, e.target.value);
+        });
+
         // Keyboard shortcuts and pan modifier key state
         document.addEventListener('keydown', e => this.handleKeyboard(e));
         document.addEventListener('keyup', e => this.handleKeyboard(e));
 
-        // Pointer events for panning (mouse, touch, pen)
-        this.elements.viewport.addEventListener('pointerdown', e => this.startPan(e));
-        document.addEventListener('pointermove', e => this.handlePan(e));
-        document.addEventListener('pointerup', () => this.endPan());
-        document.addEventListener('pointercancel', () => this.endPan());
+        // Pointer events for panning (mouse, touch, pen) and two-finger pinch zoom
+        this.elements.viewport.addEventListener('pointerdown', e => {
+            this.trackPointerDown(e);
+            if (!this.startMarquee(e)) this.startPan(e);
+        });
+        document.addEventListener('pointermove', e => {
+            this.trackPointerMove(e);
+            this.updateMarquee(e);
+            this.handlePan(e);
+        });
+        const endPointer = e => {
+            this.endMarquee(e);
+            this.endPan(e);
+            this.trackPointerEnd(e);
+        };
+        document.addEventListener('pointerup', endPointer);
+        document.addEventListener('pointercancel', endPointer);
+        // A plain click on a group's box (not its title bar) clears the selection, like empty canvas
+        this.elements.viewport.addEventListener('click', e => {
+            if (!e.target.classList.contains('table-group')) return;
+            if (!e.shiftKey && !e.ctrlKey && !e.metaKey) this.clearSelection();
+        });
         this.elements.viewport.addEventListener('wheel', e => this.handleWheel(e), {
             passive: false,
         });
@@ -589,6 +769,7 @@ class ERDiagramApp {
                     this.elements.menuBtn.focus();
                 }
                 this.toggleDiffPanel(false);
+                this.clearSelection();
             } else if (e.key === 'Tab' && this.modalStack.length) {
                 this.trapModalFocus(e);
             }
@@ -712,6 +893,10 @@ class ERDiagramApp {
             });
         }
 
+        this.elements.searchGroupBtn.addEventListener('click', () =>
+            this.assignTablesToGroup([...this._searchMatches])
+        );
+
         // Saved views
         this.elements.viewSelect.addEventListener('change', e => {
             if (e.target.value) this.enterViewMode(e.target.value);
@@ -719,6 +904,23 @@ class ERDiagramApp {
         });
         this.elements.saveViewBtn.addEventListener('click', () => this.saveCurrentView());
         this.elements.deleteViewBtn.addEventListener('click', () => this.deleteCurrentView());
+
+        // Selected tables
+        this.elements.arrangeSelect.addEventListener('change', e => {
+            const action = e.target.value;
+            e.target.value = '';
+            if (action) this.arrangeSelection(action);
+        });
+        this.elements.selectionFitBtn.addEventListener('click', () =>
+            this.fitToTables([...this._selection], 'the selection')
+        );
+        this.elements.selectionGroupBtn.addEventListener('click', () =>
+            this.assignTablesToGroup([...this._selection])
+        );
+        this.elements.selectionViewBtn.addEventListener('click', () =>
+            this.saveCurrentView([...this._selection])
+        );
+        this.elements.clearSelectionBtn.addEventListener('click', () => this.clearSelection());
 
         // Schema issues panel
         this.elements.issuesBtn.addEventListener('click', () => this.toggleIssuesPanel());
@@ -835,6 +1037,86 @@ class ERDiagramApp {
             this.elements.yamlInput.value = urlData;
             this.loadFromYaml();
             showToast('Loaded diagram from URL', 'success');
+        }
+    }
+
+    /**
+     * Load the schema named by the ?src= URL parameter, if any. Failures are reported in a
+     * toast and leave the saved diagram (or the sample) to load as usual.
+     *
+     * The fetched text goes through the normal importers. The saved diagram is only
+     * replaced after the user agrees (see loadYAMLText); declining keeps it.
+     */
+    async loadFromSourceParam() {
+        const raw = getUrlParams().src;
+        if (raw === undefined) return;
+
+        const { url, error } = parseSourceUrl(raw);
+        if (!url) {
+            showToast(`Could not load ?src=: ${error}`, 'error', 6000);
+            return;
+        }
+        const host = new URL(url).host;
+
+        showToast(`Loading diagram from ${host}...`, 'info');
+        const text = await this.fetchSourceText(url);
+        if (text === null) return;
+
+        // Fetched once; a reload must not fetch it again and ask to replace the diagram
+        const pageUrl = new URL(window.location.href);
+        pageUrl.searchParams.delete('src');
+        window.history.replaceState(window.history.state, '', pageUrl);
+
+        this._confirmReplaceSaved = true;
+        try {
+            await this.openText(text, fileNameFromUrl(url) || host);
+        } finally {
+            this._confirmReplaceSaved = false;
+        }
+    }
+
+    /**
+     * Fetch schema text from an https URL, with a timeout and a size cap. Shows an error
+     * toast and returns null on failure.
+     * @param {string} url - A URL accepted by parseSourceUrl
+     * @returns {Promise<string|null>}
+     */
+    async fetchSourceText(url) {
+        const host = new URL(url).host;
+        const fail = reason => {
+            showToast(`Could not load ${host}: ${reason}`, 'error', 8000);
+            return null;
+        };
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), SRC_FETCH_TIMEOUT_MS);
+        try {
+            const response = await fetch(url, {
+                signal: controller.signal,
+                credentials: 'omit',
+                referrerPolicy: 'no-referrer',
+            });
+            if (!response.ok) {
+                return fail(`the server answered ${response.status} ${response.statusText}`.trim());
+            }
+            if (response.url && parseSourceUrl(response.url).url === null) {
+                return fail('it redirected to a URL that is not https');
+            }
+            const declared = Number(response.headers.get('content-length'));
+            if (declared > SRC_MAX_BYTES) return fail('the file is larger than 2 MB');
+            const text = await response.text();
+            if (text.length > SRC_MAX_BYTES) return fail('the file is larger than 2 MB');
+            return text;
+        } catch (error) {
+            if (error.name === 'AbortError') {
+                return fail(`no response within ${SRC_FETCH_TIMEOUT_MS / 1000} seconds`);
+            }
+            // fetch() reports CORS blocks and network failures alike as a TypeError
+            return fail(
+                'the request failed. The server may be unreachable or may not allow requests from this site (CORS).'
+            );
+        } finally {
+            clearTimeout(timer);
         }
     }
 
@@ -1044,6 +1326,20 @@ class ERDiagramApp {
     }
 
     /**
+     * Ask before incoming text replaces the saved diagram. No question is asked when
+     * nothing is saved, the saved diagram is the untouched sample, or it is identical.
+     * @param {string} incomingYaml
+     * @returns {boolean} Whether loading may go ahead
+     */
+    confirmReplaceSavedDiagram(incomingYaml) {
+        const saved = (stateManager.get('yamlData') || '').trim();
+        if (!saved || saved === incomingYaml.trim() || saved === SAMPLE_DATA.trim()) return true;
+        return window.confirm(
+            'This link loads a diagram from another source. Replace the diagram saved in this browser?'
+        );
+    }
+
+    /**
      * Load YAML text into the diagram (core method).
      * Updates editor panel if open.
      * @param {string} yamlText
@@ -1065,12 +1361,24 @@ class ERDiagramApp {
                 return false;
             }
 
+            // A ?src= load must not silently replace a different saved diagram
+            if (this._confirmReplaceSaved && !this.confirmReplaceSavedDiagram(yamlText)) {
+                // An importer may have opened its modal to show parse errors
+                this.hideSQLModal();
+                this.hideMermaidModal();
+                this.hideDBMLModal();
+                showToast('Kept your saved diagram', 'info');
+                return false;
+            }
+
             // Leave focus mode (restoring the full layout) before replacing the model
             this._dropFocusMode();
             // Matches from the previous model are stale
             this.clearSearch();
+            this.clearSelection();
 
             // Store data
+            this._fileHandle = null; // a different model than the opened file
             this.yamlData = data;
             this.updateIssuesPanel();
             this.resetPathFinder();
@@ -1213,7 +1521,7 @@ class ERDiagramApp {
         }
 
         const relCount = Object.values(result.tables).reduce(
-            (sum, t) => sum + t.columns.filter(c => c.foreign_key).length,
+            (sum, t) => sum + tableForeignKeys(t).length,
             0
         );
         showToast(
@@ -1342,7 +1650,10 @@ class ERDiagramApp {
             return false;
         }
 
-        const data = { tables: result.tables };
+        const data = {};
+        if (result.description) data.description = result.description;
+        if (Object.keys(result.enums).length > 0) data.enums = result.enums;
+        data.tables = result.tables;
         if (Object.keys(result.groups).length > 0) data.groups = result.groups;
         const yamlText = jsyaml.dump(data, { lineWidth: -1 });
         this.elements.yamlInput.value = yamlText;
@@ -1356,7 +1667,7 @@ class ERDiagramApp {
         }
 
         const relCount = Object.values(result.tables).reduce(
-            (sum, t) => sum + t.columns.filter(c => c.foreign_key).length,
+            (sum, t) => sum + tableForeignKeys(t).length,
             0
         );
         showToast(`Imported ${tableCount} tables and ${relCount} refs from DBML`, 'success');
@@ -1427,6 +1738,8 @@ class ERDiagramApp {
 
                 // Valid YAML — reload diagram without re-syncing back to editor
                 this.yamlData = data;
+                // The whole diagram is laid out afresh, so drop the old selection
+                this.clearSelection();
                 this.updateIssuesPanel();
                 this.resetPathFinder();
                 this.updateSchemaDiff();
@@ -1480,16 +1793,62 @@ class ERDiagramApp {
     }
 
     /**
+     * The current YAML text: the editor's while it is open (it may have unapplied edits),
+     * else the loaded one (the textarea is not synced while the editor is closed).
+     * @returns {string}
+     */
+    getYamlText() {
+        const editorText = this.editorOpen ? this.elements.editorTextarea.value : '';
+        return editorText || stateManager.get('yamlData') || '';
+    }
+
+    /**
      * Copy the current YAML to clipboard.
      */
     async copyYamlToClipboard() {
-        const text = this.elements.editorTextarea.value || stateManager.get('yamlData') || '';
+        const text = this.getYamlText();
         if (!text) {
             showToast('No YAML to copy', 'warning');
             return;
         }
         const ok = await copyToClipboard(text);
         showToast(ok ? 'YAML copied to clipboard' : 'Failed to copy', ok ? 'success' : 'error');
+    }
+
+    /**
+     * Download the current YAML as schema.yml.
+     * @returns {boolean} Whether there was YAML to download
+     */
+    downloadYaml() {
+        const text = this.getYamlText();
+        if (!text) {
+            showToast('No YAML to download', 'warning');
+            return false;
+        }
+        downloadFile(text, 'schema.yml', 'text/yaml');
+        showToast('YAML downloaded as schema.yml', 'success');
+        return true;
+    }
+
+    /**
+     * Save the YAML: write back to the opened file where the browser allows it (File System
+     * Access API), otherwise download it.
+     */
+    async saveYaml() {
+        if (this._fileHandle) {
+            const text = this.getYamlText();
+            try {
+                const writable = await this._fileHandle.createWritable();
+                await writable.write(text);
+                await writable.close();
+                showToast(`Saved ${this._fileHandle.name}`, 'success');
+                return;
+            } catch (error) {
+                console.warn('Could not write back to the opened file:', error);
+                this._fileHandle = null;
+            }
+        }
+        this.downloadYaml();
     }
 
     // ──────────────────────────────────────────────
@@ -1503,15 +1862,16 @@ class ERDiagramApp {
         const handle = this.elements.editorResizeHandle;
         if (!handle) return;
 
-        handle.addEventListener('mousedown', e => {
+        handle.addEventListener('pointerdown', e => {
             e.preventDefault();
             this._isResizing = true;
+            handle.setPointerCapture?.(e.pointerId);
             handle.classList.add('dragging');
             document.body.style.cursor = 'col-resize';
             document.body.style.userSelect = 'none';
         });
 
-        document.addEventListener('mousemove', e => {
+        document.addEventListener('pointermove', e => {
             if (!this._isResizing) return;
             const panel = this.elements.editorPanel;
             const containerRect = panel.parentElement.getBoundingClientRect();
@@ -1520,7 +1880,7 @@ class ERDiagramApp {
             panel.style.width = clamped + 'px';
         });
 
-        document.addEventListener('mouseup', () => {
+        const endResize = () => {
             if (this._isResizing) {
                 this._isResizing = false;
                 const handle = this.elements.editorResizeHandle;
@@ -1530,7 +1890,9 @@ class ERDiagramApp {
                 // Refresh visible set and relationships after resize
                 afterLayout(() => this.refreshViewport());
             }
-        });
+        };
+        document.addEventListener('pointerup', endResize);
+        document.addEventListener('pointercancel', endResize);
     }
 
     // ──────────────────────────────────────────────
@@ -1576,55 +1938,77 @@ class ERDiagramApp {
             const files = e.dataTransfer?.files;
             if (!files || files.length === 0) return;
 
-            const file = files[0];
-            const reader = new FileReader();
-
-            reader.onload = async evt => {
-                const content = evt.target.result;
-                const ext = file.name.split('.').pop().toLowerCase();
-
-                if (ext === 'mmd' || ext === 'mermaid') {
-                    this.elements.mermaidInput.value = content;
-                    this.importMermaid();
-                } else if (ext === 'dbml') {
-                    this.elements.dbmlInput.value = content;
-                    this.importDBML();
-                } else if (ext === 'sql') {
-                    // Import as SQL
-                    this.elements.sqlInput.value = content;
-                    if (await this.importSQL()) {
-                        showToast(`Imported SQL from ${file.name}`, 'success');
-                    }
-                } else if (ext === 'yml' || ext === 'yaml') {
-                    // Load as YAML
-                    this.elements.yamlInput.value = content;
-                    if (await this.loadYAMLText(content)) {
-                        showToast(`Loaded YAML from ${file.name}`, 'success');
-                    }
-                } else {
-                    // Try to detect content type
-                    const trimmed = content.trim();
-                    if (/^\s*erDiagram\b/m.test(trimmed)) {
-                        this.elements.mermaidInput.value = content;
-                        this.importMermaid();
-                    } else if (/^\s*Table\s+\S+(\s+as\s+\w+)?\s*(\[.*\])?\s*\{/im.test(trimmed)) {
-                        this.elements.dbmlInput.value = content;
-                        this.importDBML();
-                    } else if (
-                        /^\s*CREATE\s+TABLE/im.test(trimmed) ||
-                        /^\s*ALTER\s+TABLE/im.test(trimmed)
-                    ) {
-                        this.elements.sqlInput.value = content;
-                        this.importSQL();
-                    } else {
-                        this.elements.yamlInput.value = content;
-                        this.loadYAMLText(content);
-                    }
-                }
-            };
-
-            reader.readAsText(file);
+            this.openFile(files[0]);
         });
+    }
+
+    /**
+     * Pick a file to open: with the File System Access API where available (so the YAML
+     * can be saved back to it), otherwise the hidden file input.
+     */
+    async chooseFile() {
+        if (!window.showOpenFilePicker) {
+            this.elements.openFileInput.click();
+            return;
+        }
+        try {
+            const [handle] = await window.showOpenFilePicker({
+                types: [
+                    {
+                        description: 'Schema files',
+                        accept: { 'text/plain': OPEN_FILE_EXTENSIONS },
+                    },
+                ],
+            });
+            await this.openFile(await handle.getFile(), handle);
+        } catch (error) {
+            if (error.name !== 'AbortError') {
+                console.error('Could not open file:', error);
+                showToast('Could not open the file', 'error');
+            }
+        }
+    }
+
+    /**
+     * Open a schema file (picked or dropped), importing it by its extension or, failing
+     * that, its content.
+     * @param {File} file
+     * @param {FileSystemFileHandle} [handle] - Kept for Ctrl+S when the file is YAML
+     */
+    async openFile(file, handle = null) {
+        await this.openText(await file.text(), file.name, handle);
+    }
+
+    /**
+     * Import schema text, routed to an importer by the file name's extension or, failing
+     * that, the content. Shared by opened files and ?src= URLs.
+     * @param {string} content
+     * @param {string} name - File name (shown in toasts; its extension picks the format)
+     * @param {FileSystemFileHandle} [handle] - Kept for Ctrl+S when the text is YAML
+     */
+    async openText(content, name, handle = null) {
+        this.hideYamlModal();
+
+        switch (detectSchemaFormat(content, name)) {
+            case 'mermaid':
+                this.elements.mermaidInput.value = content;
+                await this.importMermaid();
+                break;
+            case 'dbml':
+                this.elements.dbmlInput.value = content;
+                await this.importDBML();
+                break;
+            case 'sql':
+                this.elements.sqlInput.value = content;
+                await this.importSQL();
+                break;
+            default:
+                this.elements.yamlInput.value = content;
+                if (await this.loadYAMLText(content)) {
+                    this._fileHandle = handle;
+                    showToast(`Loaded YAML from ${name}`, 'success');
+                }
+        }
     }
 
     /**
@@ -1633,17 +2017,44 @@ class ERDiagramApp {
     makeDraggable() {
         const tables = this.elements.canvas.querySelectorAll('.table');
 
+        const isTableControl = e =>
+            e.target.closest('.table-view-toggle') ||
+            e.target.closest('.table-control-btn') ||
+            e.target.closest('.field-action-btn');
+
         tables.forEach(table => {
+            // A mouse press on the table must not focus it or start a text selection
             table.onmousedown = e => {
-                if (
-                    e.target.closest('.table-view-toggle') ||
-                    e.target.closest('.table-control-btn') ||
-                    e.target.closest('.field-action-btn')
-                )
+                if (isTableControl(e)) return;
+                e.preventDefault();
+            };
+
+            table.onpointerdown = e => {
+                if (isTableControl(e)) return;
+                // A second finger while a table is being dragged is a pinch, not another drag
+                if (this.isDragging && e.pointerType !== 'mouse') return;
+
+                // Shift/Ctrl/Cmd+click adds the table to the selection (or takes it out)
+                const tableName = table.getAttribute('data-table-name');
+                if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                    this.toggleTableSelection(tableName);
                     return;
+                }
+                if (!this._selection.has(tableName)) this.clearSelection();
+                // Dragging a selected table moves the whole selection with it
+                this._dragGroup = this._selection.size > 1 ? this.selectionRects() : null;
+                if (this._dragGroup) {
+                    const rects = Object.values(this._dragGroup);
+                    this._dragGroupMin = {
+                        x: Math.min(...rects.map(r => r.x)),
+                        y: Math.min(...rects.map(r => r.y)),
+                    };
+                }
 
                 this.isDragging = true;
                 this.dragElement = table;
+                this._dragPointerId = e.pointerId;
+                table.setPointerCapture?.(e.pointerId);
 
                 const canvasRect = this.elements.canvas.getBoundingClientRect();
                 const zoom = stateManager.get('zoom');
@@ -1660,9 +2071,9 @@ class ERDiagramApp {
                 };
 
                 table.classList.add('dragging');
-                e.preventDefault();
             };
         });
+        this.syncSelection();
 
         if (this._dragListenersBound) {
             return;
@@ -1670,8 +2081,10 @@ class ERDiagramApp {
 
         this._dragListenersBound = true;
 
-        document.addEventListener('mousemove', e => {
-            if (!this.isDragging || !this.dragElement) return;
+        document.addEventListener('pointermove', e => {
+            if (!this.isDragging || !this.dragElement || e.pointerId !== this._dragPointerId) {
+                return;
+            }
 
             const canvasRect = this.elements.canvas.getBoundingClientRect();
             const zoom = stateManager.get('zoom');
@@ -1683,45 +2096,179 @@ class ERDiagramApp {
             const x = worldMouseX - this.dragOffset.x;
             const y = worldMouseY - this.dragOffset.y;
 
-            this.dragElement.style.left = Math.max(0, x) + 'px';
-            this.dragElement.style.top = Math.max(0, y) + 'px';
+            if (this._dragGroup) {
+                // Move every selected table by the same offset, stopping at the canvas edge
+                const start = this._dragGroup[this.dragElement.getAttribute('data-table-name')];
+                const dx = Math.max(x - start.x, -this._dragGroupMin.x);
+                const dy = Math.max(y - start.y, -this._dragGroupMin.y);
+                const positions = {};
+                Object.entries(this._dragGroup).forEach(([name, rect]) => {
+                    positions[name] = { x: rect.x + dx, y: rect.y + dy };
+                });
+                diagramRenderer.applyTablePositions(positions);
+            } else {
+                this.dragElement.style.left = Math.max(0, x) + 'px';
+                this.dragElement.style.top = Math.max(0, y) + 'px';
+            }
 
             // Reroute only the dragged table's own connections, coalesced to
             // one redraw per animation frame, so dragging stays smooth on
             // large diagrams instead of fully re-routing every connection on
-            // every raw mousemove event.
+            // every raw pointermove event.
             if (!this._dragRenderScheduled) {
                 this._dragRenderScheduled = true;
                 requestAnimationFrame(() => {
                     this._dragRenderScheduled = false;
                     if (!this.isDragging || !this.dragElement) return;
                     this.redrawRelationships({
-                        onlyTable: this.dragElement.getAttribute('data-table-name'),
+                        onlyTable: this._dragGroup
+                            ? new Set(Object.keys(this._dragGroup))
+                            : this.dragElement.getAttribute('data-table-name'),
                     });
                 });
             }
         });
 
-        document.addEventListener('mouseup', () => {
-            if (this.isDragging && this.dragElement) {
-                this.dragElement.classList.remove('dragging');
-                this.isDragging = false;
-                this.dragElement = null;
+        const endDragFor = e => {
+            if (e.pointerId === this._dragPointerId) this.endTableDrag();
+        };
+        document.addEventListener('pointerup', endDragFor);
+        document.addEventListener('pointercancel', endDragFor);
+    }
 
-                // Save positions
-                this.saveTablePositions();
+    /**
+     * Finish dragging the current table and persist its position.
+     */
+    endTableDrag() {
+        if (this.isDragging && this.dragElement) {
+            this.dragElement.classList.remove('dragging');
+            this.isDragging = false;
+            this.dragElement = null;
+            this._dragPointerId = null;
+            this._dragGroup = null;
 
-                // Full re-render so any connection whose route might now clip
-                // the moved table (only possible during the partial redraws
-                // above) is corrected once dragging actually stops.
-                afterLayout(() => {
-                    if (this.yamlData?.groups) {
-                        diagramRenderer.refitGroups(this.yamlData.groups);
-                    }
-                    this.redrawRelationships();
-                });
+            this.commitTableMove();
+        }
+    }
+
+    /**
+     * Save table positions after a move (one undo step) and redraw what depends on them.
+     */
+    commitTableMove() {
+        // Save positions
+        this.saveTablePositions();
+
+        // Full re-render so any connection whose route might now clip
+        // the moved table (only possible during the partial redraws
+        // above) is corrected once dragging actually stops.
+        afterLayout(() => {
+            if (this.yamlData?.groups) {
+                diagramRenderer.refitGroups(this.yamlData.groups);
+            }
+            this.redrawRelationships();
+        });
+    }
+
+    /**
+     * Current rects of the selected tables.
+     * @returns {Object} Map of table name to {x, y, width, height}
+     */
+    selectionRects() {
+        const rects = {};
+        this._selection.forEach(name => {
+            const rect = diagramRenderer.getTableRect(name);
+            if (rect) rects[name] = rect;
+        });
+        return rects;
+    }
+
+    /**
+     * Replace the selection.
+     * @param {Iterable<string>} tableNames - Tables to select
+     */
+    setSelection(tableNames) {
+        this._selection = new Set(tableNames);
+        this.syncSelection();
+    }
+
+    /**
+     * Add a table to the selection, or take it out if it is already selected.
+     * @param {string} tableName - Table clicked
+     */
+    toggleTableSelection(tableName) {
+        if (!this._selection.delete(tableName)) this._selection.add(tableName);
+        this.syncSelection();
+    }
+
+    clearSelection() {
+        if (this._selection.size === 0) return;
+        this._selection.clear();
+        this.syncSelection();
+    }
+
+    /**
+     * Drop selected tables that are no longer drawn, mark the selected ones and
+     * show the selection controls while anything is selected.
+     */
+    syncSelection() {
+        const collapsedMembers = this.getCollapsedMemberTableNames();
+        this._selection.forEach(name => {
+            if (!diagramRenderer.tables.has(name) || collapsedMembers.has(name)) {
+                this._selection.delete(name);
             }
         });
+        this.elements.canvas.querySelectorAll('.table').forEach(el => {
+            el.classList.toggle(
+                'selected',
+                this._selection.has(el.getAttribute('data-table-name'))
+            );
+        });
+
+        const count = this._selection.size;
+        this.elements.selectionControlGroup.style.display = count > 0 ? '' : 'none';
+        this.elements.selectionCount.textContent = `${count} selected`;
+        this.elements.arrangeSelect.querySelectorAll('option[data-min]').forEach(option => {
+            option.disabled = count < Number(option.dataset.min);
+        });
+    }
+
+    /**
+     * Move tables to new positions as one undo step.
+     * @param {Object} positions - Map of table name to {x, y}
+     */
+    moveTables(positions) {
+        diagramRenderer.applyTablePositions(positions);
+        this.commitTableMove();
+    }
+
+    /**
+     * Align or distribute the selected tables.
+     * @param {string} action - 'align-<left|centre|right|top|middle|bottom>' or
+     *                          'distribute-<horizontal|vertical>'
+     */
+    arrangeSelection(action) {
+        const rects = this.selectionRects();
+        if (Object.keys(rects).length < 2) return;
+        const [kind, how] = action.split('-');
+        this.moveTables(
+            kind === 'align' ? alignPositions(rects, how) : distributePositions(rects, how)
+        );
+    }
+
+    /**
+     * Move the selected tables by an offset, stopping at the canvas edge.
+     * @param {number} dx - Horizontal offset
+     * @param {number} dy - Vertical offset
+     */
+    nudgeSelection(dx, dy) {
+        const positions = {};
+        let moved = false;
+        Object.entries(this.selectionRects()).forEach(([name, rect]) => {
+            positions[name] = { x: Math.max(0, rect.x + dx), y: Math.max(0, rect.y + dy) };
+            moved = moved || positions[name].x !== rect.x || positions[name].y !== rect.y;
+        });
+        // Already at the canvas edge: no move, so no empty undo step
+        if (moved) this.moveTables(positions);
     }
 
     /**
@@ -1824,10 +2371,10 @@ class ERDiagramApp {
 
         const collisionOptions = {};
         if (Object.keys(groupOf).length > 0) collisionOptions.groupOf = groupOf;
-        if (layoutEngine.layoutType === 'hierarchical') collisionOptions.axis = 'x';
+        if (layoutEngine.isLayeredLayout()) collisionOptions.axis = 'x';
 
         const corrected = JSON.parse(JSON.stringify(positions));
-        if (layoutEngine.layoutType === 'hierarchical' && !data.groups) {
+        if (layoutEngine.isLayeredLayout() && !data.groups) {
             layoutEngine.pushLayersDown(corrected, data.tables);
         }
         layoutEngine.resolveCollisions(corrected, data.tables, collisionOptions);
@@ -1869,16 +2416,19 @@ class ERDiagramApp {
         this._minimapCanvas = canvas;
         this._minimapCtx = canvas.getContext('2d');
 
-        canvas.addEventListener('mousedown', e => {
+        canvas.addEventListener('pointerdown', e => {
             this._minimapDragging = true;
+            canvas.setPointerCapture?.(e.pointerId);
             this._panToMinimapPoint(e);
         });
-        document.addEventListener('mousemove', e => {
+        document.addEventListener('pointermove', e => {
             if (this._minimapDragging) this._panToMinimapPoint(e);
         });
-        document.addEventListener('mouseup', () => {
+        const endMinimapDrag = () => {
             this._minimapDragging = false;
-        });
+        };
+        document.addEventListener('pointerup', endMinimapDrag);
+        document.addEventListener('pointercancel', endMinimapDrag);
 
         const toggleBtn = document.getElementById('minimapToggleBtn');
         if (toggleBtn) {
@@ -2022,10 +2572,16 @@ class ERDiagramApp {
     fitToGroup(groupKey) {
         const groupData = this.yamlData?.groups?.[groupKey];
         if (!groupData?.tables?.length) return;
+        this.fitToTables(groupData.tables, `"${groupData.name || groupKey}"`);
+    }
 
-        const tableRects = groupData.tables
-            .map(t => diagramRenderer.getTableRect(t))
-            .filter(Boolean);
+    /**
+     * Zoom/pan to fit a set of tables.
+     * @param {string[]} tableNames - Tables to fit
+     * @param {string} label - What was fitted, for the toast
+     */
+    fitToTables(tableNames, label) {
+        const tableRects = tableNames.map(t => diagramRenderer.getTableRect(t)).filter(Boolean);
 
         if (tableRects.length === 0) return;
 
@@ -2057,7 +2613,7 @@ class ERDiagramApp {
         const panY = (vh - contentH * zoom) / 2 - minY * zoom;
 
         this.setViewTransform(zoom, { x: panX, y: panY });
-        showToast(`Fitted to "${groupData.name || groupKey}"`, 'info', 1500);
+        showToast(`Fitted to ${label}`, 'info', 1500);
     }
 
     /**
@@ -2253,7 +2809,8 @@ class ERDiagramApp {
         layoutEngine.setLayoutType(layout);
         this.relayoutFromData(false);
 
-        showToast(`Layout: ${layout}`, 'info', 2000);
+        const option = [...this.elements.layoutSelect.options].find(o => o.value === layout);
+        showToast(`Layout: ${option ? option.text : layout}`, 'info', 2000);
     }
 
     /**
@@ -2436,22 +2993,42 @@ class ERDiagramApp {
             const newName = input?.trim();
             if (!newName || newName === columnName) return;
             this.commitSchemaEdit(
-                data => {
-                    findColumn(data).name = newName;
-                    // Keep foreign keys that point at the column
-                    Object.values(data.tables).forEach(table =>
-                        (table.columns || []).forEach(column => {
-                            const fk = column.foreign_key;
-                            if (fk?.table === tableName && fk.column === columnName) {
-                                fk.column = newName;
-                            }
-                        })
-                    );
-                },
+                // Keeps foreign keys (composite ones too) that name the column
+                data => renameColumnData(data, tableName, columnName, newName),
                 text => renameColumnYaml(text, tableName, columnName, newName),
                 `Renamed ${tableName}.${columnName} to ${newName}`
             );
         } else if (action === 'delete') {
+            // A composite FK can't lose one of its columns, here or in the table it references
+            const usedBy = Object.entries(this.yamlData.tables).flatMap(([name, t]) =>
+                tableForeignKeys(t)
+                    .filter(fk => fk.tableLevel)
+                    .filter(
+                        fk =>
+                            (name === tableName && fk.columns.includes(columnName)) ||
+                            (fk.refTable === tableName && fk.refColumns.includes(columnName))
+                    )
+                    .map(fk => `${name} (${fk.columns.join(', ')}) → ${fk.refTable}`)
+            );
+            if (usedBy.length > 0) {
+                showToast(
+                    `Can't delete ${tableName}.${columnName}: used by foreign key ${usedBy.join(', ')}`,
+                    'warning',
+                    6000
+                );
+                return;
+            }
+            const indexedBy = tableIndexes(this.yamlData.tables[tableName])
+                .filter(ix => ix.columns.includes(columnName))
+                .map(ix => `${ix.name ? `${ix.name} ` : ''}(${ix.columns.join(', ')})`);
+            if (indexedBy.length > 0) {
+                showToast(
+                    `Can't delete ${tableName}.${columnName}: used by index ${indexedBy.join(', ')}`,
+                    'warning',
+                    6000
+                );
+                return;
+            }
             if (!window.confirm(`Delete column ${tableName}.${columnName} from the YAML?`)) return;
             this.commitSchemaEdit(
                 data => {
@@ -2465,14 +3042,323 @@ class ERDiagramApp {
     }
 
     /**
+     * Add a table with an `id` primary key where empty canvas was double-clicked.
+     * @param {MouseEvent} e - dblclick on the canvas background
+     */
+    addTableAt(e) {
+        if (!this.yamlData?.tables) {
+            showToast('Load a diagram before adding tables', 'info');
+            return;
+        }
+        if (this._focusedGroup || this._focusedTable || this._focusedView) {
+            showToast('Leave focus mode to add a table', 'info');
+            return;
+        }
+        const rect = this.elements.viewport.getBoundingClientRect();
+        const zoom = stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM;
+        const pan = this.currentTransform || { x: 0, y: 0 };
+        const position = {
+            x: Math.round((e.clientX - rect.left - pan.x) / zoom),
+            y: Math.round((e.clientY - rect.top - pan.y) / zoom),
+        };
+
+        const name = window.prompt('New table name:', '')?.trim();
+        if (!name) return;
+        if (this.yamlData.tables[name]) {
+            showToast(`A table named ${name} already exists`, 'warning');
+            return;
+        }
+        const column = { name: 'id', type: 'INTEGER', primary_key: true };
+        this.commitSchemaEdit(
+            data => {
+                data.tables[name] = { columns: [{ ...column }] };
+            },
+            text => addTableYaml(text, name, column),
+            `Added table ${name}`,
+            positions => {
+                positions[name] = position;
+            }
+        );
+    }
+
+    /**
+     * Rename or delete a table, or edit its description, from the table header.
+     * @param {Object} detail - {action: 'rename'|'delete'|'description', tableName}
+     */
+    applyTableEdit(detail) {
+        const { action, tableName } = detail || {};
+        const table = this.yamlData?.tables?.[tableName];
+        if (!table) return;
+        // Search matches would point at a table that is gone
+        const clearStaleSearch = () => {
+            if (this._searchMatches.includes(tableName)) this.clearSearch();
+        };
+
+        if (action === 'rename') {
+            const newName = window.prompt(`Rename table ${tableName} to:`, tableName)?.trim();
+            if (!newName || newName === tableName) return;
+            if (this.yamlData.tables[newName]) {
+                showToast(`A table named ${newName} already exists`, 'warning');
+                return;
+            }
+            clearStaleSearch();
+            this.commitSchemaEdit(
+                data => renameTableData(data, tableName, newName),
+                text => renameTableYaml(text, tableName, newName),
+                `Renamed table ${tableName} to ${newName}`,
+                positions => {
+                    if (positions[tableName]) positions[newName] = positions[tableName];
+                    delete positions[tableName];
+                }
+            );
+        } else if (action === 'delete') {
+            // Column and composite FKs from other tables; a self-reference doesn't block it
+            const references = Object.entries(this.yamlData.tables).flatMap(([name, t]) =>
+                name === tableName
+                    ? []
+                    : tableForeignKeys(t)
+                          .filter(fk => fk.refTable === tableName)
+                          .map(fk =>
+                              fk.tableLevel
+                                  ? `${name} (${fk.columns.join(', ')})`
+                                  : `${name}.${fk.columns[0]}`
+                          )
+            );
+            if (references.length > 0) {
+                showToast(
+                    `Can't delete ${tableName}: referenced by ${references.join(', ')}`,
+                    'warning',
+                    6000
+                );
+                return;
+            }
+            if (
+                !window.confirm(
+                    `Delete table ${tableName} from the YAML? It is also removed from any groups and saved views.`
+                )
+            ) {
+                return;
+            }
+            clearStaleSearch();
+            this.commitSchemaEdit(
+                data => deleteTableData(data, tableName),
+                text => deleteTableYaml(text, tableName),
+                `Deleted table ${tableName}`,
+                positions => {
+                    delete positions[tableName];
+                }
+            );
+        } else if (action === 'description') {
+            const input = window.prompt(
+                `Description for ${tableName} (blank removes it):`,
+                table.description || ''
+            );
+            if (input === null) return;
+            const description = input.trim();
+            if (description === (table.description || '')) return;
+            this.commitSchemaEdit(
+                data => {
+                    if (!description) {
+                        delete data.tables[tableName].description;
+                    } else if ('description' in data.tables[tableName]) {
+                        data.tables[tableName].description = description;
+                    } else {
+                        // Written as the table's first key, as in the YAML
+                        data.tables[tableName] = { description, ...data.tables[tableName] };
+                    }
+                },
+                text => setTableDescriptionYaml(text, tableName, description),
+                description
+                    ? `Updated the description of ${tableName}`
+                    : `Removed the description of ${tableName}`
+            );
+        } else if (action === 'group') {
+            this.assignTablesToGroup([tableName]);
+        }
+    }
+
+    /**
+     * Rename, recolour or delete a group from its title bar. Renaming changes the display
+     * `name` only: the key, which collapsed state and focus mode use, is kept.
+     * @param {'rename'|'color'|'delete'} action - Edit to make
+     * @param {string} groupKey - Group key under `groups:`
+     * @param {string} [value] - New colour, for 'color'
+     */
+    applyGroupEdit(action, groupKey, value) {
+        const group = this.yamlData?.groups?.[groupKey];
+        if (!group) return;
+        const label = group.name || groupKey;
+
+        if (action === 'rename') {
+            const name = window.prompt(`Rename group "${label}" to:`, label)?.trim();
+            if (!name || name === group.name) return;
+            this.commitSchemaEdit(
+                data => setGroupNameData(data, groupKey, name),
+                text => setGroupNameYaml(text, groupKey, name),
+                `Renamed group "${label}" to "${name}"`
+            );
+        } else if (action === 'color') {
+            if (value.toLowerCase() === (group.color || '').toLowerCase()) return;
+            this.commitSchemaEdit(
+                data => setGroupColorData(data, groupKey, value),
+                text => setGroupColorYaml(text, groupKey, value),
+                `Changed the colour of "${label}"`
+            );
+        } else if (action === 'delete') {
+            if (
+                !window.confirm(
+                    `Delete group "${label}" from the YAML? Its tables stay on the diagram, ungrouped.`
+                )
+            ) {
+                return;
+            }
+            const deleted = this.commitSchemaEdit(
+                data => deleteGroupData(data, groupKey),
+                text => deleteGroupYaml(text, groupKey),
+                `Deleted group "${label}"`
+            );
+            // A later group with the same key shouldn't start collapsed
+            const collapsed = { ...(stateManager.get('collapsedGroups') || {}) };
+            if (deleted && groupKey in collapsed) {
+                delete collapsed[groupKey];
+                stateManager.setState({ collapsedGroups: collapsed }, undefined, false);
+            }
+        }
+    }
+
+    /**
+     * Move tables to the group named in a prompt: an existing group (matched by name, ignoring
+     * case, or by key), a new group (created with the next unused colour), or — left blank —
+     * none. One edit and one undo step however many tables move.
+     * @param {string[]} tables - Table keys: one table's, or the search matches
+     */
+    assignTablesToGroup(tables) {
+        if (!this.yamlData || tables.length === 0) return;
+        if (this._focusedGroup || this._focusedTable || this._focusedView) {
+            showToast('Leave focus mode to change groups', 'info');
+            return;
+        }
+        const groups = this.yamlData.groups || {};
+        const groupsOf = table =>
+            Object.keys(groups).filter(k => groups[k].tables?.includes(table));
+        const what = tables.length === 1 ? tables[0] : `${tables.length} tables`;
+        const current = tables.length === 1 ? groupsOf(tables[0])[0] : undefined;
+        const names = Object.entries(groups).map(([key, group]) => group.name || key);
+        const input = window.prompt(
+            `Move ${what} to which group?` +
+                (names.length > 0 ? `\nGroups: ${names.join(', ')}` : '') +
+                '\nA new name creates a group; leave blank to ungroup.',
+            current ? groups[current].name || current : ''
+        );
+        if (input === null) return;
+        const name = input.trim();
+        const target = name
+            ? Object.keys(groups).find(
+                  key =>
+                      key === name || (groups[key].name || key).toLowerCase() === name.toLowerCase()
+              )
+            : null;
+        const moving = tables.filter(table => {
+            const inGroups = groupsOf(table);
+            if (!name) return inGroups.length > 0;
+            return !target || inGroups.length !== 1 || inGroups[0] !== target;
+        });
+        if (moving.length === 0) {
+            showToast(name ? `Already in "${name}"` : `${what} is not in a group`, 'info');
+            return;
+        }
+
+        // An empty group isn't drawn, so say so rather than have it vanish silently
+        const emptied = Object.keys(groups)
+            .filter(k => k !== target && groups[k].tables?.length > 0)
+            .filter(k => groups[k].tables.every(t => moving.includes(t)))
+            .map(k => `"${groups[k].name || k}"`);
+        const note = emptied.length > 0 ? ` (${emptied.join(', ')} now empty)` : '';
+        const moveAll = (text, groupKey) =>
+            moving.reduce((t, table) => t && moveTableToGroupYaml(t, table, groupKey), text);
+        // One table moved on its own is placed beside its new group, or out of its old box
+        const position = tables.length === 1 ? this._groupMovePosition(tables[0], target) : null;
+        const editPositions = position
+            ? positions => {
+                  positions[tables[0]] = position;
+              }
+            : null;
+
+        if (name && !target) {
+            const base =
+                name
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, '_')
+                    .replace(/^_+|_+$/g, '') || 'group';
+            let key = base;
+            for (let i = 2; key in groups; i++) key = `${base}_${i}`;
+            const used = new Set(Object.values(groups).map(g => (g.color || '').toLowerCase()));
+            const color =
+                NEW_GROUP_COLORS.find(c => !used.has(c)) ||
+                NEW_GROUP_COLORS[Object.keys(groups).length % NEW_GROUP_COLORS.length];
+            const group = { name, color, tables: moving };
+            this.commitSchemaEdit(
+                data => {
+                    moving.forEach(table => moveTableToGroupData(data, table, null));
+                    addGroupData(data, key, group);
+                },
+                text => {
+                    const ungrouped = moveAll(text, null);
+                    return ungrouped && addGroupYaml(ungrouped, key, group);
+                },
+                `Created group "${name}"${note}`,
+                editPositions
+            );
+            return;
+        }
+        this.commitSchemaEdit(
+            data => moving.forEach(table => moveTableToGroupData(data, table, target)),
+            text => moveAll(text, target),
+            (target ? `Moved ${what} to "${groups[target].name || target}"` : `Ungrouped ${what}`) +
+                note,
+            editPositions
+        );
+    }
+
+    /**
+     * Where a table moving between groups goes: below the other tables of the group it joins,
+     * else below the box of the group it leaves, so no box stretches across the diagram to
+     * reach it or still covers it.
+     * @param {string} tableName - Table that moves
+     * @param {string|null} toKey - Group it joins, if an existing one
+     * @returns {{x: number, y: number}|null} null to leave it where it is
+     */
+    _groupMovePosition(tableName, toKey) {
+        const gap = 40;
+        const groups = this.yamlData.groups || {};
+        const rects = (toKey ? groups[toKey].tables : [])
+            .filter(t => t !== tableName)
+            .map(t => diagramRenderer.getTableRect(t))
+            .filter(Boolean);
+        if (rects.length > 0) {
+            return {
+                x: Math.round(Math.min(...rects.map(r => r.x))),
+                y: Math.round(Math.max(...rects.map(r => r.y + r.height)) + gap),
+            };
+        }
+        const fromKey = Object.keys(groups).find(k => groups[k].tables?.includes(tableName));
+        const box = fromKey && diagramRenderer.tableGroups.get(fromKey);
+        if (!box || box.collapsed) return null;
+        return {
+            x: box.element.offsetLeft,
+            y: box.element.offsetTop + box.element.offsetHeight + gap,
+        };
+    }
+
+    /**
      * Drag a rubber-band line from a column's FK handle; dropping it on another
      * column makes the source column a foreign key to it.
-     * @param {MouseEvent} e - mousedown on the handle
+     * @param {PointerEvent} e - pointerdown on the handle
      * @param {HTMLElement} handle - The FK handle button
      */
     startForeignKeyDrag(e, handle) {
-        e.preventDefault();
         e.stopPropagation();
+        handle.setPointerCapture?.(e.pointerId);
         const source = handle.closest('.field');
         const rect = handle.getBoundingClientRect();
         const x = rect.left + rect.width / 2;
@@ -2483,12 +3369,17 @@ class ERDiagramApp {
         document.body.appendChild(overlay);
 
         const move = ev => {
+            if (ev.pointerId !== e.pointerId) return;
             line.setAttribute('x2', ev.clientX);
             line.setAttribute('y2', ev.clientY);
         };
-        const up = ev => {
-            document.removeEventListener('mousemove', move);
+        const finish = (ev, drop) => {
+            if (ev.pointerId !== e.pointerId) return;
+            document.removeEventListener('pointermove', move);
+            document.removeEventListener('pointerup', up);
+            document.removeEventListener('pointercancel', cancel);
             overlay.remove();
+            if (!drop) return;
             const target = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.field');
             if (!target || target === source) return;
             this.addForeignKey(
@@ -2496,8 +3387,11 @@ class ERDiagramApp {
                 { table: target.dataset.table, column: target.dataset.field }
             );
         };
-        document.addEventListener('mousemove', move);
-        document.addEventListener('mouseup', up, { once: true });
+        const up = ev => finish(ev, true);
+        const cancel = ev => finish(ev, false);
+        document.addEventListener('pointermove', move);
+        document.addEventListener('pointerup', up);
+        document.addEventListener('pointercancel', cancel);
     }
 
     /**
@@ -2548,8 +3442,11 @@ class ERDiagramApp {
      * @param {Function} mutate - Changes the model copy
      * @param {Function} patch - (yamlText) => patched text, or null if it can't be patched
      * @param {string} message - Success toast
+     * @param {Function} [editPositions] - Adjusts the table positions map (keyed by the old
+     *     table names) for an added, renamed, deleted or regrouped table
+     * @returns {boolean} Whether the edit was made
      */
-    commitSchemaEdit(mutate, patch, message) {
+    commitSchemaEdit(mutate, patch, message, editPositions = null) {
         // Don't overwrite editor text that hasn't been loaded yet
         if (
             this.editorOpen &&
@@ -2557,14 +3454,14 @@ class ERDiagramApp {
                 (stateManager.get('yamlData') || '').trim()
         ) {
             showToast('Apply or fix the YAML editor changes before editing the diagram', 'warning');
-            return;
+            return false;
         }
         const next = deepClone(this.yamlData);
         mutate(next);
         const validation = validateYAML(next);
         if (!validation.valid) {
             showToast(validation.errors[0], 'error');
-            return;
+            return false;
         }
 
         // Patch the loaded text, not the modal/editor box, which may hold unloaded pasted text
@@ -2583,6 +3480,16 @@ class ERDiagramApp {
             );
         }
 
+        if (editPositions) {
+            // Positions are still keyed by the old names here; same sources as the re-render
+            const wasFocused = this._dropFocusMode();
+            const live = wasFocused ? {} : this.getCurrentTablePositions();
+            const positions =
+                Object.keys(live).length > 0 ? live : stateManager.get('tablePositions') || {};
+            editPositions(positions);
+            stateManager.setState({ tablePositions: positions }, undefined, false);
+        }
+
         this.yamlData = next;
         // The re-render below records the undo step (with the new YAML)
         this.persistYamlFromData(patched, false);
@@ -2595,6 +3502,7 @@ class ERDiagramApp {
             this.redrawRelationships();
         });
         showToast(message, 'success', 2000);
+        return true;
     }
 
     /**
@@ -2800,16 +3708,105 @@ class ERDiagramApp {
     }
 
     /**
+     * Whether a pointer target is empty canvas (or the connections overlay), not a table.
+     * @param {Element} target - Event target
+     * @returns {boolean}
+     */
+    isCanvasBackground(target) {
+        return (
+            target === this.elements.viewport ||
+            target === this.elements.canvas ||
+            target.id === 'connections' ||
+            !!target.closest('#connections')
+        );
+    }
+
+    /**
+     * Start a rubber-band selection on Shift/Ctrl/Cmd+drag over empty canvas.
+     * @param {PointerEvent} e - pointerdown on the viewport
+     * @returns {boolean} True if a rubber band started (so no pan)
+     */
+    startMarquee(e) {
+        if (this._pinch || e.button !== 0 || !(e.shiftKey || e.ctrlKey || e.metaKey)) {
+            return false;
+        }
+        // A group's box counts as canvas here, so the band can start inside a group
+        const onGroupBox = e.target.classList.contains('table-group');
+        if (!this.isCanvasBackground(e.target) && !onGroupBox) return false;
+
+        e.preventDefault();
+        const rect = this.elements.viewport.getBoundingClientRect();
+        const el = document.createElement('div');
+        el.className = 'selection-marquee';
+        this.elements.viewport.appendChild(el);
+        this.elements.viewport.setPointerCapture?.(e.pointerId);
+        this._marquee = {
+            pointerId: e.pointerId,
+            x: e.clientX - rect.left,
+            y: e.clientY - rect.top,
+            el,
+        };
+        this.updateMarquee(e);
+        return true;
+    }
+
+    /**
+     * Resize the rubber band to the pointer.
+     * @param {PointerEvent} e - pointermove
+     */
+    updateMarquee(e) {
+        const marquee = this._marquee;
+        if (!marquee || e.pointerId !== marquee.pointerId) return;
+        const rect = this.elements.viewport.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        marquee.box = {
+            x: Math.min(marquee.x, x),
+            y: Math.min(marquee.y, y),
+            width: Math.abs(x - marquee.x),
+            height: Math.abs(y - marquee.y),
+        };
+        marquee.el.style.left = `${marquee.box.x}px`;
+        marquee.el.style.top = `${marquee.box.y}px`;
+        marquee.el.style.width = `${marquee.box.width}px`;
+        marquee.el.style.height = `${marquee.box.height}px`;
+    }
+
+    /**
+     * Finish the rubber band: add the tables it touches to the selection.
+     * @param {PointerEvent} e - pointerup / pointercancel
+     */
+    endMarquee(e) {
+        const marquee = this._marquee;
+        if (!marquee || e.pointerId !== marquee.pointerId) return;
+        marquee.el.remove();
+        this._marquee = null;
+
+        const zoom = stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM;
+        const pan = this.currentTransform || { x: 0, y: 0 };
+        const box = {
+            x: (marquee.box.x - pan.x) / zoom,
+            y: (marquee.box.y - pan.y) / zoom,
+            width: marquee.box.width / zoom,
+            height: marquee.box.height / zoom,
+        };
+        const collapsedMembers = this.getCollapsedMemberTableNames();
+        const rects = {};
+        diagramRenderer.tables.forEach((entry, name) => {
+            if (!collapsedMembers.has(name)) rects[name] = diagramRenderer.getTableRect(name);
+        });
+        this.setSelection([...this._selection, ...tablesInBox(rects, box)]);
+    }
+
+    /**
      * Start panning
      */
     startPan(e) {
+        if (this._pinch) return;
+
         const isMiddleClick = e.button === 1;
         const isPanModifier = this.spaceKeyDown;
-        const isBackgroundTarget =
-            e.target === this.elements.viewport ||
-            e.target === this.elements.canvas ||
-            e.target.id === 'connections' ||
-            !!e.target.closest('#connections');
+        const isBackgroundTarget = this.isCanvasBackground(e.target);
 
         if (!isMiddleClick && !isPanModifier && !isBackgroundTarget) {
             return;
@@ -2819,9 +3816,23 @@ class ERDiagramApp {
             e.preventDefault();
         }
 
+        this.beginPan(e.pointerId, e.clientX, e.clientY);
+        // A plain click on empty canvas (no drag) clears the selection
+        this._panClickClears = isBackgroundTarget && !isMiddleClick && !isPanModifier;
+    }
+
+    /**
+     * Start a pan driven by one pointer.
+     * @param {number} pointerId - Pointer that drives the pan
+     * @param {number} x - Pointer clientX
+     * @param {number} y - Pointer clientY
+     */
+    beginPan(pointerId, x, y) {
         this.isPanning = true;
-        this.elements.viewport.setPointerCapture?.(e.pointerId);
-        this.panStart = { x: e.clientX, y: e.clientY };
+        this._panPointerId = pointerId;
+        this.elements.viewport.setPointerCapture?.(pointerId);
+        this.panStart = { x, y };
+        this._panClickClears = false;
         this.panOrigin = { ...this.currentTransform };
         this.elements.viewport.classList.add('panning');
     }
@@ -2830,7 +3841,7 @@ class ERDiagramApp {
      * Handle panning
      */
     handlePan(e) {
-        if (!this.isPanning || this.isDragging) return;
+        if (!this.isPanning || this.isDragging || e.pointerId !== this._panPointerId) return;
 
         const zoom = stateManager.get('zoom');
         this.currentTransform = {
@@ -2851,13 +3862,117 @@ class ERDiagramApp {
 
     /**
      * End panning
+     * @param {PointerEvent} [e] - Releasing pointer; ignored unless it is the one driving the pan
      */
-    endPan() {
+    endPan(e) {
+        if (e && e.pointerId !== this._panPointerId) return;
         if (this.isPanning) {
+            const moved = e
+                ? Math.hypot(e.clientX - this.panStart.x, e.clientY - this.panStart.y)
+                : 0;
+            if (this._panClickClears && moved < 4) this.clearSelection();
             this.isPanning = false;
+            this._panPointerId = null;
             this.elements.viewport.classList.remove('panning');
             stateManager.setState({ pan: { ...this.currentTransform } });
         }
+    }
+
+    /**
+     * Track a non-mouse pointer pressed on the viewport; a second one starts a pinch.
+     * (Mouse is excluded: it can never be a second finger and must not leave stale entries.)
+     * @param {PointerEvent} e - pointerdown on the viewport
+     */
+    trackPointerDown(e) {
+        if (e.pointerType === 'mouse') return;
+        this._touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this._touchPointers.size === 2) this.startPinch();
+    }
+
+    /**
+     * Update a tracked pointer's position and apply the pinch if one is active.
+     * @param {PointerEvent} e - pointermove
+     */
+    trackPointerMove(e) {
+        const pointer = this._touchPointers.get(e.pointerId);
+        if (!pointer) return;
+        pointer.x = e.clientX;
+        pointer.y = e.clientY;
+        if (this._pinch) this.updatePinch();
+    }
+
+    /**
+     * Forget a lifted pointer. If it ended a pinch, re-pinch with two remaining
+     * fingers or resume panning with the last one from where it is now.
+     * @param {PointerEvent} e - pointerup / pointercancel
+     */
+    trackPointerEnd(e) {
+        if (!this._touchPointers.delete(e.pointerId)) return;
+        if (!this._pinch?.ids.includes(e.pointerId)) return;
+
+        this._pinch = null;
+        if (this._touchPointers.size >= 2) {
+            this.startPinch();
+        } else if (this._touchPointers.size === 1) {
+            const [id, pos] = [...this._touchPointers.entries()][0];
+            this.beginPan(id, pos.x, pos.y);
+        }
+    }
+
+    /**
+     * Midpoint (relative to the viewport) and distance of the two pinching fingers.
+     * @param {number[]} ids - Pointer ids of the pinching fingers
+     * @returns {{mid: {x: number, y: number}, distance: number}} Gesture metrics
+     */
+    getPinchMetrics(ids) {
+        const rect = this.elements.viewport.getBoundingClientRect();
+        const a = this._touchPointers.get(ids[0]);
+        const b = this._touchPointers.get(ids[1]);
+        return {
+            mid: { x: (a.x + b.x) / 2 - rect.left, y: (a.y + b.y) / 2 - rect.top },
+            distance: Math.hypot(a.x - b.x, a.y - b.y),
+        };
+    }
+
+    /**
+     * Begin a two-finger pinch, cancelling any one-finger pan or table drag.
+     */
+    startPinch() {
+        this.endPan();
+        if (this.isDragging) this.endTableDrag();
+        if (this._marquee) {
+            this._marquee.el.remove();
+            this._marquee = null;
+        }
+
+        const ids = [...this._touchPointers.keys()].slice(0, 2);
+        const { mid, distance } = this.getPinchMetrics(ids);
+        this._pinch = {
+            ids,
+            startZoom: stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM,
+            startPan: { ...(this.currentTransform || stateManager.get('pan') || { x: 0, y: 0 }) },
+            startMid: mid,
+            startDistance: Math.max(distance, 1),
+        };
+    }
+
+    /**
+     * Apply the current pinch: zoom around the gesture midpoint, following it as it moves.
+     */
+    updatePinch() {
+        const pinch = this._pinch;
+        const { mid, distance } = this.getPinchMetrics(pinch.ids);
+        const next = pinchTransform(
+            pinch.startZoom,
+            pinch.startPan,
+            pinch.startMid,
+            mid,
+            pinch.startDistance,
+            distance,
+            CONFIG.CANVAS.MIN_ZOOM,
+            CONFIG.CANVAS.MAX_ZOOM
+        );
+        this.setViewTransform(next.zoom, next.pan);
     }
 
     /**
@@ -2883,9 +3998,6 @@ class ERDiagramApp {
             return;
         }
 
-        // Don't handle shortcuts when typing in input fields
-        if (typingInField) return;
-
         // Only handle on keydown from here on
         if (e.type !== 'keydown') return;
 
@@ -2893,12 +4005,16 @@ class ERDiagramApp {
         const anyModalOpen = document.querySelector('.modal.show');
         if (anyModalOpen && e.key !== 'Escape') return;
 
-        // Ctrl+S: Copy YAML to clipboard
-        if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+        // Ctrl+S: save YAML (write back to the opened file, else download). Also while
+        // typing, so it works from the YAML editor
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
             e.preventDefault();
-            this.copyYamlToClipboard();
+            this.saveYaml();
             return;
         }
+
+        // Don't handle shortcuts when typing in input fields
+        if (typingInField) return;
 
         // Ctrl+Z: undo, Ctrl+Y / Ctrl+Shift+Z: redo
         if (e.ctrlKey || e.metaKey) {
@@ -2955,6 +4071,19 @@ class ERDiagramApp {
                 e.preventDefault();
                 this.elements.keyboardHelp.classList.toggle('show');
                 break;
+            case 'ArrowLeft':
+            case 'ArrowRight':
+            case 'ArrowUp':
+            case 'ArrowDown': {
+                // Arrow keys nudge the selected tables (Shift: 10px)
+                if (this._selection.size === 0) break;
+                e.preventDefault();
+                const step = e.shiftKey ? 10 : 1;
+                const dx = { ArrowLeft: -step, ArrowRight: step }[e.key] || 0;
+                const dy = { ArrowUp: -step, ArrowDown: step }[e.key] || 0;
+                this.nudgeSelection(dx, dy);
+                break;
+            }
         }
     }
 
@@ -2998,7 +4127,7 @@ class ERDiagramApp {
         const activeSettings = stateManager.get('settings');
         layoutEngine.setRenderSettings(activeSettings);
 
-        const positions = layoutEngine.calculatePositions(groupTableKeys, focusedTablesData, null);
+        const positions = this._layoutOnMainThread(groupTableKeys, focusedTablesData, null);
         this._renderFocusLayout(positions, { focusedGroup: groupKey }, groupData.name || groupKey);
     }
 
@@ -3102,7 +4231,7 @@ class ERDiagramApp {
         } else {
             const activeSettings = stateManager.get('settings');
             layoutEngine.setRenderSettings(activeSettings);
-            positions = layoutEngine.calculatePositions(
+            positions = this._layoutOnMainThread(
                 Object.keys(this.yamlData.tables),
                 this.yamlData.tables,
                 this.yamlData.groups
@@ -3230,19 +4359,23 @@ class ERDiagramApp {
                 tablesData[t] = this.yamlData.tables[t];
             });
             layoutEngine.setRenderSettings(stateManager.get('settings'));
-            positions = layoutEngine.calculatePositions(tables, tablesData, null);
+            positions = this._layoutOnMainThread(tables, tablesData, null);
         }
         this._renderFocusLayout(positions, { focusedTables: tables }, view.name || viewKey);
     }
 
     /**
      * Save the tables on screen as a view in the YAML, with their current positions:
-     * the tables shown in focus mode (group, table or view), otherwise the search matches.
+     * the given tables, else the tables shown in focus mode (group, table or view), otherwise
+     * the search matches.
+     * @param {string[]} [selected] - Tables to save, e.g. the selected tables
      */
-    saveCurrentView() {
+    saveCurrentView(selected = null) {
         if (!this.yamlData) return;
         let tables = [...this._searchMatches];
-        if (this._focusedGroup) {
+        if (selected) {
+            tables = selected;
+        } else if (this._focusedGroup) {
             // The renderer also holds stubs for outside tables; save just the group's own
             const groupTables = this.yamlData.groups[this._focusedGroup].tables || [];
             tables = groupTables.filter(t => this.yamlData.tables[t]);
@@ -3471,7 +4604,11 @@ class ERDiagramApp {
         let warnings = [];
         if (format === 'sql') {
             label = 'SQL';
-            text = exportManager.generateSQL(this.yamlData.tables, this.getSQLDialect());
+            text = exportManager.generateSQL(
+                this.yamlData.tables,
+                this.getSQLDialect(),
+                this.yamlData.enums
+            );
         } else if (format === 'mermaid') {
             label = 'Mermaid';
             ({ text, warnings } = mermaidConverter.toMermaid(this.yamlData));
@@ -3588,7 +4725,7 @@ class ERDiagramApp {
      * @param {string} tableName
      */
     showIssueTable(tableName) {
-        this.elements.tableSearchInput.value = tableName;
+        this.elements.tableSearchInput.value = `table:${tableName}`;
         this.onSearchInput();
         // The name can also be a substring of other tables; jump to the exact match
         const index = this._searchMatches.indexOf(tableName);
@@ -3718,7 +4855,7 @@ class ERDiagramApp {
      * Parse the base schema text with the parser for its format.
      * @param {string} text
      * @param {string} [fileName] - Used to pick the format by extension
-     * @returns {{tables: Object|null, error: string|null}}
+     * @returns {{tables: Object|null, enums?: Object, error: string|null}}
      */
     parseDiffBase(text, fileName) {
         try {
@@ -3727,7 +4864,7 @@ class ERDiagramApp {
                 const data = jsyaml.load(text);
                 const validation = validateYAML(data);
                 if (!validation.valid) return { tables: null, error: validation.errors[0] };
-                return { tables: data.tables, error: null };
+                return { tables: data.tables, enums: data.enums, error: null };
             }
             const parser = { sql: sqlParser, mermaid: mermaidConverter, dbml: dbmlConverter }[
                 format
@@ -3737,9 +4874,9 @@ class ERDiagramApp {
                 return { tables: null, error: `no tables found in the ${format} text` };
             }
             // SQL goes through its YAML conversion, as on import
-            const tables =
-                format === 'sql' ? jsyaml.load(sqlParser.toYAML(result)).tables : result.tables;
-            return { tables, error: null };
+            const { tables, enums } =
+                format === 'sql' ? jsyaml.load(sqlParser.toYAML(result)) : result;
+            return { tables, enums, error: null };
         } catch (error) {
             return { tables: null, error: error.message };
         }
@@ -3759,12 +4896,12 @@ class ERDiagramApp {
             showToast('Load a diagram first', 'warning');
             return;
         }
-        const { tables, error } = this.parseDiffBase(text, fileName);
+        const { tables, enums, error } = this.parseDiffBase(text, fileName);
         if (error) {
             this.elements.diffStatus.textContent = `Could not read the base schema: ${error}`;
             return;
         }
-        this._diffBase = tables;
+        this._diffBase = { tables, enums };
         this.updateSchemaDiff();
     }
 
@@ -3782,7 +4919,8 @@ class ERDiagramApp {
             diff,
             this.yamlData.tables,
             dialect,
-            exportManager
+            exportManager,
+            this.yamlData.enums
         );
 
         const list = this.elements.diffList;
@@ -3793,7 +4931,16 @@ class ERDiagramApp {
         }
         const count =
             diff.addedTables.length + diff.removedTables.length + diff.changedTables.length;
-        this.elements.diffStatus.textContent = `${count} table${count === 1 ? '' : 's'} differ:`;
+        const enums = [
+            ...diff.enums.added.map(name => ({ table: name, details: ['added'] })),
+            ...diff.enums.removed.map(name => ({ table: name, details: ['removed'] })),
+            ...diff.enums.changed.map(e => ({ table: e.name, details: [describeEnumChange(e)] })),
+        ];
+        const counts = [
+            count && `${count} table${count === 1 ? '' : 's'}`,
+            enums.length && `${enums.length} enum${enums.length === 1 ? '' : 's'}`,
+        ].filter(Boolean);
+        this.elements.diffStatus.textContent = `${counts.join(' and ')} differ:`;
 
         const section = (title, kind, entries) => {
             if (entries.length === 0) return;
@@ -3807,8 +4954,8 @@ class ERDiagramApp {
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = `issues-item diff-${kind}`;
-                // Removed tables are not on the diagram, so there is nothing to jump to
-                if (kind === 'removed') btn.disabled = true;
+                // Removed tables and enums are not on the diagram, so there is nothing to jump to
+                if (kind === 'removed' || kind === 'enum') btn.disabled = true;
                 else btn.dataset.table = table;
                 btn.textContent = table;
                 if (details.length) {
@@ -3839,6 +4986,10 @@ class ERDiagramApp {
                     ...t.changedColumns.map(
                         c => `${c.name}: ${c.changes.map(describeChange).join(', ')}`
                     ),
+                    ...t.addedForeignKeys.map(fk => `+ FK ${describeForeignKey(fk)}`),
+                    ...t.removedForeignKeys.map(fk => `− FK ${describeForeignKey(fk)} (removed)`),
+                    ...t.addedIndexes.map(ix => `+ index ${describeIndex(ix)}`),
+                    ...t.removedIndexes.map(ix => `− index ${describeIndex(ix)} (removed)`),
                     ...(t.description ? ['description changed'] : []),
                 ],
             }))
@@ -3848,6 +4999,7 @@ class ERDiagramApp {
             'removed',
             diff.removedTables.map(table => ({ table, details: [] }))
         );
+        section('Enums', 'enum', enums);
     }
 
     /**
@@ -3873,8 +5025,10 @@ class ERDiagramApp {
             return;
         }
 
-        const allNames = this.yamlData ? Object.keys(this.yamlData.tables) : [];
-        this._searchMatches = allNames.filter(name => name.toLowerCase().includes(query));
+        const result = searchTables(this.yamlData?.tables, query);
+        this._searchMatches = result.tables;
+        this._searchColumnMatches = result.columns;
+        diagramRenderer.setColumnMatches(result.columns);
         this._searchMatchIndex = 0;
 
         const count = this._searchMatches.length;
@@ -3883,11 +5037,13 @@ class ERDiagramApp {
         this.elements.clearSearchBtn.style.display = 'inline-flex';
         this.elements.searchNeighboursBtn.style.display = count > 0 ? 'inline-flex' : 'none';
         this.elements.searchFocusBtn.style.display = count > 0 ? 'inline-flex' : 'none';
+        this.elements.searchGroupBtn.style.display = count > 0 ? 'inline-flex' : 'none';
 
         if (count > 0) {
             this.focusSearchMatch(0);
         } else {
             this._activeHighlightTarget = null;
+            this.elements.searchResultCount.title = '';
             diagramRenderer.clearHighlights();
             if (this._neighbourFilterActive) {
                 this.applyNeighbourFilter(null);
@@ -3915,7 +5071,12 @@ class ERDiagramApp {
         this.panToTable(tableName);
 
         const count = this._searchMatches.length;
-        this.elements.searchResultCount.textContent = `${index + 1}/${count}`;
+        const columns = this._searchColumnMatches[tableName] || [];
+        const columnHint = columns.length
+            ? ` · ${columns.slice(0, 3).join(', ')}${columns.length > 3 ? '…' : ''}`
+            : '';
+        this.elements.searchResultCount.textContent = `${index + 1}/${count}${columnHint}`;
+        this.elements.searchResultCount.title = columns.join(', ');
     }
 
     panToTable(tableName) {
@@ -3969,17 +5130,21 @@ class ERDiagramApp {
     clearSearch() {
         this.elements.tableSearchInput.value = '';
         this.elements.searchResultCount.textContent = '';
+        this.elements.searchResultCount.title = '';
         this.elements.clearSearchBtn.style.display = 'none';
         this.elements.searchNeighboursBtn.style.display = 'none';
         this.elements.searchNeighboursBtn.classList.remove('active');
         this.elements.searchFocusBtn.style.display = 'none';
+        this.elements.searchGroupBtn.style.display = 'none';
 
         this._searchMatches = [];
+        this._searchColumnMatches = {};
         this._searchMatchIndex = 0;
         this._neighbourFilterActive = false;
         this._activeHighlightTarget = null;
 
         diagramRenderer.clearHighlights();
+        diagramRenderer.setColumnMatches(null);
         this.applyNeighbourFilter(null);
     }
 }

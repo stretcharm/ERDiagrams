@@ -9,7 +9,7 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
 - **Dynamic ER Diagram Rendering**: Visualize database schemas from YAML with tables, relationships, and groups
 - **Interactive Drag & Drop**: Reposition tables and groups with smooth animations
 - **Multiple Themes**: Dark, Light, Forest, Ocean, and Sunset themes with automatic detection
-- **Flexible Layouts**: Grid, Circular, and Hierarchical layout algorithms
+- **Flexible Layouts**: Grid, Circular, and Hierarchical layout algorithms, plus an optional Hierarchical (ELK) layout powered by [elkjs](https://github.com/kieler/elkjs)
 - **Smart Collision Detection**: Automatic prevention of table overlaps
 - **Relationship Visualization**: Multiple line styles (Curved, Orthogonal, Straight) with cardinality labels
 
@@ -22,11 +22,11 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
     - DBML (dbdiagram.io)
     - PlantUML (entity notation)
     - Data dictionary (Markdown or standalone HTML, grouped by `groups`)
-    - YAML copied to the clipboard
+    - YAML downloaded as `schema.yml` or copied to the clipboard
     - Shareable links with the diagram compressed into the URL fragment
 - **SQL Import**: Paste `CREATE TABLE` / `ALTER TABLE` DDL (PostgreSQL, MySQL, SQLite or SQL Server, including `GO` batches and quoted/bracketed/schema-qualified names) to generate the YAML
-- **DBML Import**: Paste DBML to generate the YAML (tables, columns, inline and standalone refs, TableGroups, Notes); enums and indexes are ignored
-- **Search & Filter**: Find tables by name and dim the rest, or narrow to a table's FK neighbours
+- **DBML Import**: Paste DBML to generate the YAML (tables, columns, inline and standalone refs, TableGroups, Notes, indexes and enums; the Project note becomes the schema `description`)
+- **Search & Filter**: Find tables by name, column or description (narrow with `table:`, `col:` or `type:`) and dim the rest, or narrow to a table's FK neighbours
 - **Schema Issues Panel**: `⚠ Issues (N)` lists FKs to missing tables/columns, tables without a primary key, orphan tables and FK/referenced-column type mismatches (case, length/precision and aliases like `INT`/`INTEGER`/`SERIAL` are ignored); click an issue to jump to the table
 - **Join Path Finder**: `🧭 Find join path` in the menu picks two tables, highlights the shortest FK path between them (other tables and connectors are dimmed) and generates the `SELECT … JOIN … ON …` SQL with a Copy button; with several FKs between the same two tables the first declared one is used
 - **Schema Diff**: `⇄ Compare schema` in the menu loads a base (old) version as YAML, SQL DDL, Mermaid or DBML (paste or pick a file) and compares the current diagram against it: added and changed tables/columns are highlighted on the diagram, a summary lists every change (including removed tables and columns), and a draft `ALTER` migration script for the last-used SQL dialect can be copied
@@ -77,7 +77,7 @@ npm start
 
 ### Quick Start
 
-1. Click **"Load YAML"** to paste your schema, or **"Import SQL"** to paste DDL
+1. Click **"Open file…"** to open a `.yml`, `.sql`, `.dbml` or `.mmd` file, **"Load YAML"** to paste your schema, or **"Import SQL"** to paste DDL
 2. Or click **"Sample"** to load example data
 3. Drag tables to rearrange them
 4. Use zoom controls or mouse wheel to zoom in/out
@@ -126,9 +126,11 @@ tables:
 | `E`                       | Toggle the YAML editor       |
 | `Ctrl+Z`                  | Undo                         |
 | `Ctrl+Y` / `Ctrl+Shift+Z` | Redo                         |
-| `Ctrl+S`                  | Copy YAML to clipboard       |
+| `Ctrl+S`                  | Save YAML (see below)        |
 | `?`                       | Show/hide keyboard shortcuts |
 | `Esc`                     | Close modals and dialogs     |
+
+`Ctrl+S` writes the YAML back to the file you opened with **Open file…** in browsers that support the File System Access API (Chromium-based ones); otherwise, or when the diagram came from anywhere else, it downloads `schema.yml`. **Copy YAML** in the menu (and the editor's Copy button) still copies it to the clipboard.
 
 ### Mouse Controls
 
@@ -136,6 +138,7 @@ tables:
 - **Pan canvas**: Click and drag on empty space
 - **Zoom**: Use zoom buttons, the mouse wheel or a trackpad pinch (zoom follows the cursor)
 - **Table header icons**: Toggle detailed/simple view, column mode and row limit for that table
+- **Visual editing**: Double-click empty canvas to add a table; hover a table for ✎ rename, ¶ description and × delete, or a column for ✎ rename, × delete and ⇢ drag-to-add a foreign key; **+** in a header adds a column; ▣ above a table moves it to a group or creates one (**Group** by the search box does it for every match), and hovering a group's title shows ✎ rename, a colour picker and × delete. Edits are written into the YAML in place (comments kept), one undo step each — see [YAML_FORMAT.md](documentation/YAML_FORMAT.md#editing-tables-and-columns-on-the-diagram)
 
 ## 🏗️ Architecture
 
@@ -208,6 +211,11 @@ ERDiagrams/
 #### `layout-worker.js`
 
 - Runs layout calculation in a Web Worker so large diagrams don't block the UI
+- Loads the vendored ELK library (`vendor/elkjs/`) only when the Hierarchical (ELK) layout is selected; falls back to Hierarchical if ELK cannot load or run
+
+#### `elk-layout.js`
+
+- Maps tables, groups (compound nodes) and FKs to an ELK layered graph and ELK's result back to table positions
 
 #### `export.js`
 
@@ -346,6 +354,17 @@ The application automatically saves your work to localStorage:
 
 **Copy Link** generates a URL with the diagram embedded. The YAML is compressed and stored in the `#data=` fragment, so it is never sent to a server. Very large diagrams may produce links too long for some apps; a warning is shown when that happens.
 
+**Load from a URL (`?src=`)** keeps a link short and always current. Open the viewer with `?src=<url>` and it fetches the schema from that URL on load, for example a raw GitHub file linked from a README:
+
+```
+https://your-viewer.example/?src=https://raw.githubusercontent.com/you/repo/main/schema.yml
+```
+
+- The file is routed by its extension: `.yml`/`.yaml` as YAML, `.sql`, `.dbml`, `.mmd`/`.mermaid` through the matching importer (anything else is detected from its content). The text goes through the same validation as any other import.
+- Only `https:` URLs are accepted, and the server must allow cross-origin requests (CORS); raw.githubusercontent.com does. Requests time out after 10 seconds and files over 2 MB are refused. Failures show an error toast and the saved diagram (or the sample) loads as usual.
+- If a different diagram is already saved in your browser, you are asked before it is replaced; choose Cancel to keep it. Nothing is asked when nothing is saved, the saved diagram is the untouched sample, or it already matches.
+- A `#data=` share link takes precedence over `?src=` when both are present.
+
 ## 🎯 Performance Optimization
 
 - **Caching**: Table dimensions are cached to avoid recalculation
@@ -433,7 +452,7 @@ tables:
 
 ## 📄 License
 
-This project is open-source and available under the MIT License.
+This project is open-source and available under the MIT License. The vendored elkjs bundle in `vendor/elkjs/` is distributed under the Eclipse Public License 2.0 (see `vendor/elkjs/LICENSE.md`).
 
 ## 🤝 Contributing
 

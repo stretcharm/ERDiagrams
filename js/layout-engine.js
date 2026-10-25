@@ -1,7 +1,7 @@
 // Layout Engine for ER Diagram Viewer
 
 import { CONFIG, SPACING_MULTIPLIERS } from './config.js?v=20261006-4';
-import { rectanglesOverlap } from './utils.js?v=20261007-1';
+import { rectanglesOverlap, tableForeignKeys } from './utils.js?v=20261024-175-2';
 
 /**
  * Layout Engine class for calculating table positions
@@ -32,6 +32,14 @@ export class LayoutEngine {
      */
     setLayoutType(layoutType) {
         this.layoutType = layoutType;
+    }
+
+    /**
+     * Whether the current layout arranges tables in FK layers (Hierarchical or ELK)
+     * @returns {boolean}
+     */
+    isLayeredLayout() {
+        return this.layoutType === 'hierarchical' || this.layoutType === 'elk';
     }
 
     /**
@@ -143,9 +151,20 @@ export class LayoutEngine {
                 ? parsedLimit
                 : this.renderSettings.maxVisibleColumns;
 
+        // Columns in a table-level (composite) FK count as FK columns, as in the renderer
+        const compositeFkColumns = new Set(
+            tableForeignKeys(tableData)
+                .filter(fk => fk.tableLevel)
+                .flatMap(fk => fk.columns)
+        );
         const filtered =
             mode === 'key-ref-only'
-                ? sourceColumns.filter(column => column.primary_key || column.foreign_key)
+                ? sourceColumns.filter(
+                      column =>
+                          column.primary_key ||
+                          column.foreign_key ||
+                          compositeFkColumns.has(column.name)
+                  )
                 : sourceColumns;
 
         return filtered.slice(0, maxVisibleColumns);
@@ -439,9 +458,10 @@ export class LayoutEngine {
     /**
      * Calculate hierarchical layout using a Sugiyama-style pipeline:
      *   1. Split the FK graph into connected components (laid out independently)
-     *   2. Per component: assign layers (longest-path + tightening), split long
-     *      edges into dummy-node chains, minimize crossings (barycentric +
-     *      transpose), assign coordinates with measured widths + median alignment
+     *   2. Per component: assign layers (longest-path + tightening + width
+     *      balancing), split long edges into dummy-node chains, minimize
+     *      crossings (barycentric + transpose), assign coordinates with
+     *      measured widths + median alignment
      *   3. Shelf-pack the finished component blocks side by side
      * @param {Array} tableNames - Array of table names
      * @param {Object} tablesData - Table data object
@@ -465,8 +485,8 @@ export class LayoutEngine {
         const seen = new Set();
         const edges = [];
         tableNames.forEach(name => {
-            tablesData?.[name]?.columns?.forEach(col => {
-                const target = col.foreign_key?.table;
+            tableForeignKeys(tablesData?.[name]).forEach(fk => {
+                const target = fk.refTable;
                 const key = `${name}→${target}`;
                 if (target && nameSet.has(target) && target !== name && !seen.has(key)) {
                     seen.add(key);
@@ -536,7 +556,12 @@ export class LayoutEngine {
      * @returns {Object} {positions, width, height} with positions at origin (0,0)
      */
     _layoutHierarchicalComponent(names, edges, tablesData, gaps = null) {
-        const layers = this._tightenLayers(this._assignSugiyamaLayers(names, edges), edges);
+        const maxPerLayer = Math.max(4, Math.ceil(Math.sqrt(names.length)) + 2);
+        const layers = this._balanceLayers(
+            this._tightenLayers(this._assignSugiyamaLayers(names, edges), edges),
+            edges,
+            maxPerLayer
+        );
         const {
             layers: orderedLayers,
             segments,
@@ -591,6 +616,67 @@ export class LayoutEngine {
         const rebucketed = Array.from({ length: maxLayer + 1 }, () => []);
         layers.flat().forEach(n => rebucketed[layerOf.get(n)].push(n));
         return rebucketed.filter(layer => layer.length > 0);
+    }
+
+    /**
+     * Balance layer widths with a Coffman–Graham-style width bound so
+     * fan-in-heavy schemas don't produce one enormous layer. Nodes are
+     * scheduled bottom-up onto the lowest layer that is at or above their
+     * current layer, above all their successors, and not yet full. Nodes tied
+     * to a predecessor in the layer directly above keep their slot first;
+     * the rest (typically FK-owning leaf tables) overflow upward, and the
+     * resulting long edges become dummy chains like any other.
+     * @param {Array} layers - Layer arrays from _tightenLayers
+     * @param {Array} edges - [{from, to}]
+     * @param {number} maxPerLayer - Maximum nodes per layer
+     * @returns {Array} Balanced layer arrays (input returned if none is overfull)
+     */
+    _balanceLayers(layers, edges, maxPerLayer) {
+        if (layers.every(layer => layer.length <= maxPerLayer)) return layers;
+
+        const pref = new Map();
+        layers.forEach((layer, i) => layer.forEach(n => pref.set(n, i)));
+
+        // Only forward edges constrain layering; back-edges are ignored downstream
+        const succs = new Map([...pref.keys()].map(n => [n, []]));
+        const slack = new Map([...pref.keys()].map(n => [n, Infinity]));
+        edges.forEach(({ from, to }) => {
+            if (pref.get(to) > pref.get(from)) {
+                succs.get(from).push(to);
+                slack.set(to, Math.min(slack.get(to), pref.get(to) - pref.get(from) - 1));
+            }
+        });
+
+        // levelOf counts layers up from the bottom
+        const levelOf = new Map();
+        const balanced = [];
+        let pending = [];
+        for (let k = 0; levelOf.size < pref.size; k++) {
+            const l = layers.length - 1 - k;
+            const candidates = l >= 0 ? pending.concat(layers[l]) : pending;
+            const ready = candidates.filter(n => succs.get(n).every(s => levelOf.get(s) < k));
+            // Round-robin over shared successors so each row of an overflowing
+            // fan-in spreads across all its targets instead of a staircase
+            const seen = new Map();
+            const rank = new Map();
+            ready.forEach(n => {
+                const anchor = succs.get(n)[0] ?? n;
+                rank.set(n, seen.get(anchor) ?? 0);
+                seen.set(anchor, rank.get(n) + 1);
+            });
+            ready.sort(
+                (a, b) =>
+                    slack.get(a) - slack.get(b) ||
+                    rank.get(a) - rank.get(b) ||
+                    pref.get(b) - pref.get(a)
+            );
+
+            const placed = ready.slice(0, maxPerLayer);
+            placed.forEach(n => levelOf.set(n, k));
+            balanced.unshift(placed);
+            pending = candidates.filter(n => !levelOf.has(n));
+        }
+        return balanced.filter(layer => layer.length > 0);
     }
 
     /**
@@ -687,9 +773,9 @@ export class LayoutEngine {
     /**
      * Coordinate assignment with measured node dimensions. Nodes start at
      * packed slots, then median-alignment sweeps pull each node under the
-     * average of its neighbours (dummy chains straighten long edges).
-     * Oversized layers wrap into sub-rows so fan-in-heavy schemas keep a
-     * usable aspect ratio. Returns a block normalized to origin (0,0).
+     * median of its neighbours (dummy chains straighten long edges).
+     * Layer widths are already bounded by _balanceLayers. Returns a block
+     * normalized to origin (0,0).
      * @param {Array} layers - Ordered layer arrays (may contain dummy nodes)
      * @param {Array} segments - Adjacent-layer edges
      * @param {Set} dummyNodes - Ids of dummy nodes
@@ -701,42 +787,26 @@ export class LayoutEngine {
         const multiplier = SPACING_MULTIPLIERS[this.spacing];
         const gapX = gaps?.gapX ?? CONFIG.TABLE.PADDING * multiplier;
         const gapY = gaps?.gapY ?? CONFIG.TABLE.PADDING * 2 * multiplier;
-        const dummyWidth = 24;
+        // Dummy chains only steer alignment (the renderer routes connectors
+        // itself), so they get a narrow footprint: a bundle of long edges
+        // must not push a balanced layer's tables far apart.
+        const dummyWidth = 8;
+        const dummyGap = 8;
 
         const widthOf = n =>
             dummyNodes.has(n) ? dummyWidth : this.getTableDimensions(n, tablesData[n]).width;
         const heightOf = n =>
             dummyNodes.has(n) ? 0 : this.getTableDimensions(n, tablesData[n]).height;
+        const minSep = (a, b) =>
+            (widthOf(a) + widthOf(b)) / 2 +
+            (dummyNodes.has(a) || dummyNodes.has(b) ? dummyGap : gapX);
 
-        const realCount = layers.flat().filter(n => !dummyNodes.has(n)).length;
-        const maxPerRow = Math.max(4, Math.ceil(Math.sqrt(realCount)) + 2);
-        // Only real tables decide wrapping; dummy nodes are zero-height pass-throughs
-        const realLayers = layers.map(layer => layer.filter(n => !dummyNodes.has(n)));
-        const wrapped = realLayers.map(layer => layer.length > maxPerRow);
-
-        // Initial x-centres: pack each layer left-to-right. Wrapped layers are
-        // packed into sub-rows immediately (their x doesn't depend on Y), so
-        // the alignment sweeps below see the same final x every other layer uses.
+        // Initial x-centres: pack each layer left-to-right
         const center = new Map();
-        const wrappedRowOf = new Map();
-        layers.forEach((layer, l) => {
-            if (!wrapped[l]) {
-                let cursor = 0;
-                layer.forEach(n => {
-                    center.set(n, cursor + widthOf(n) / 2);
-                    cursor += widthOf(n) + gapX;
-                });
-                return;
-            }
-            const real = realLayers[l];
-            for (let i = 0; i < real.length; i += maxPerRow) {
-                let cursor = 0;
-                real.slice(i, i + maxPerRow).forEach(n => {
-                    center.set(n, cursor + widthOf(n) / 2);
-                    wrappedRowOf.set(n, i / maxPerRow);
-                    cursor += widthOf(n) + gapX;
-                });
-            }
+        layers.forEach(layer => {
+            layer.forEach((n, i) => {
+                center.set(n, i === 0 ? 0 : center.get(layer[i - 1]) + minSep(layer[i - 1], n));
+            });
         });
 
         const upNbrs = new Map();
@@ -752,64 +822,51 @@ export class LayoutEngine {
             upNbrs.get(to)?.push(from);
         });
 
-        // Dummies in a wrapped layer take no sub-row slot: they sit at the mean
-        // x-centre of their neighbours so the long edge passes straight through.
-        const placeWrappedDummies = (l, nbrs) => {
-            layers[l].forEach(n => {
-                if (!dummyNodes.has(n)) return;
-                const list = nbrs.get(n);
-                if (list.length === 0) return;
-                center.set(n, list.reduce((sum, nb) => sum + center.get(nb), 0) / list.length);
+        // Tables align to the real table at the far end of each dummy chain, so
+        // a bundle of long edges can't drag a table away from its relatives;
+        // dummies align to their chain neighbours to keep long edges straight.
+        const realEnds = nbrs => {
+            const resolved = new Map();
+            nbrs.forEach((list, n) => {
+                if (dummyNodes.has(n)) {
+                    resolved.set(n, list);
+                    return;
+                }
+                resolved.set(
+                    n,
+                    list.map(nb => {
+                        let end = nb;
+                        while (dummyNodes.has(end)) end = nbrs.get(end)[0];
+                        return end;
+                    })
+                );
             });
+            return resolved;
         };
+        const upAlign = realEnds(upNbrs);
+        const downAlign = realEnds(downNbrs);
 
-        // Median-alignment sweeps (top-down then bottom-up); wrapped layers
-        // keep their packed order and only serve as alignment anchors.
+        // Median-alignment sweeps (top-down then bottom-up)
         for (let iter = 0; iter < 3; iter++) {
             for (let l = 1; l < layers.length; l++) {
-                if (wrapped[l]) placeWrappedDummies(l, upNbrs);
-                else this._alignLayerToNeighbors(layers[l], center, widthOf, upNbrs, gapX);
+                this._alignLayerToNeighbors(layers[l], center, upAlign, minSep);
             }
             for (let l = layers.length - 2; l >= 0; l--) {
-                if (wrapped[l]) placeWrappedDummies(l, downNbrs);
-                else this._alignLayerToNeighbors(layers[l], center, widthOf, downNbrs, gapX);
+                this._alignLayerToNeighbors(layers[l], center, downAlign, minSep);
             }
         }
 
-        // Y assignment; wrapped layers stack sub-rows inside their band using
-        // the same x-centres the alignment sweeps just aligned neighbours to.
+        // Y assignment: one band per layer, as tall as its tallest table
         const positions = {};
         let bandTop = 0;
-        layers.forEach((layer, l) => {
-            if (!wrapped[l]) {
-                let bandHeight = 0;
-                layer.forEach(n => {
-                    if (dummyNodes.has(n)) return;
-                    positions[n] = { x: center.get(n) - widthOf(n) / 2, y: bandTop };
-                    bandHeight = Math.max(bandHeight, heightOf(n));
-                });
-                bandTop += Math.max(bandHeight, 40) + gapY;
-            } else {
-                const rowCount = Math.ceil(realLayers[l].length / maxPerRow);
-                const rowHeights = new Array(rowCount).fill(0);
-                layer.forEach(n => {
-                    if (dummyNodes.has(n)) return;
-                    const r = wrappedRowOf.get(n);
-                    rowHeights[r] = Math.max(rowHeights[r], heightOf(n));
-                });
-                const rowY = [bandTop];
-                for (let r = 1; r < rowCount; r++) {
-                    rowY[r] = rowY[r - 1] + Math.max(rowHeights[r - 1], 40) + gapY;
-                }
-                layer.forEach(n => {
-                    if (dummyNodes.has(n)) return;
-                    positions[n] = {
-                        x: center.get(n) - widthOf(n) / 2,
-                        y: rowY[wrappedRowOf.get(n)],
-                    };
-                });
-                bandTop = rowY[rowCount - 1] + Math.max(rowHeights[rowCount - 1], 40) + gapY;
-            }
+        layers.forEach(layer => {
+            let bandHeight = 0;
+            layer.forEach(n => {
+                if (dummyNodes.has(n)) return;
+                positions[n] = { x: center.get(n) - widthOf(n) / 2, y: bandTop };
+                bandHeight = Math.max(bandHeight, heightOf(n));
+            });
+            bandTop += Math.max(bandHeight, 40) + gapY;
         });
 
         // Normalize the block to origin (0,0)
@@ -830,31 +887,31 @@ export class LayoutEngine {
     }
 
     /**
-     * Move one layer's nodes toward the mean x-centre of their neighbours in
+     * Move one layer's nodes toward the median x-centre of their neighbours in
      * the adjacent (already fixed) layer while preserving node order and
      * minimum gaps. The projection is an isotonic regression
      * (pool-adjacent-violators) on gap-adjusted centres, which yields the
      * closest valid arrangement to the desired centres.
      * @param {Array} layer - Node ids in order
      * @param {Map} center - Node id → x-centre (updated in place)
-     * @param {Function} widthOf - Node id → width
-     * @param {Map} nbrs - Node id → neighbour ids in the fixed layer
-     * @param {number} gapX - Minimum horizontal gap
+     * @param {Map} nbrs - Node id → neighbour ids whose centres are fixed
+     * @param {Function} minSep - (left, right) → minimum centre-to-centre distance
      */
-    _alignLayerToNeighbors(layer, center, widthOf, nbrs, gapX) {
+    _alignLayerToNeighbors(layer, center, nbrs, minSep) {
         if (layer.length === 0) return;
 
         const desired = layer.map(n => {
             const list = nbrs.get(n) || [];
             if (list.length === 0) return center.get(n);
-            return list.reduce((sum, nb) => sum + center.get(nb), 0) / list.length;
+            const xs = list.map(nb => center.get(nb)).sort((a, b) => a - b);
+            const mid = Math.floor(xs.length / 2);
+            return xs.length % 2 === 1 ? xs[mid] : (xs[mid - 1] + xs[mid]) / 2;
         });
 
         // Offsets turn "x[i+1] - x[i] >= minSep" into "y[i+1] >= y[i]"
         const offsets = [0];
         for (let i = 1; i < layer.length; i++) {
-            const minSep = (widthOf(layer[i - 1]) + widthOf(layer[i])) / 2 + gapX;
-            offsets[i] = offsets[i - 1] + minSep;
+            offsets[i] = offsets[i - 1] + minSep(layer[i - 1], layer[i]);
         }
 
         // Pool-adjacent-violators on (desired - offset)
@@ -1050,8 +1107,8 @@ export class LayoutEngine {
         const edgeWeights = {};
         keys.forEach(gk => {
             groupedTables[gk].forEach(tName => {
-                (tablesData?.[tName]?.columns || []).forEach(col => {
-                    const target = tableToGroup[col.foreign_key?.table];
+                tableForeignKeys(tablesData?.[tName]).forEach(fk => {
+                    const target = tableToGroup[fk.refTable];
                     if (target && target !== gk) {
                         const pairKey = gk < target ? `${gk}|${target}` : `${target}|${gk}`;
                         edgeWeights[pairKey] = (edgeWeights[pairKey] || 0) + 1;
@@ -1505,8 +1562,8 @@ export class LayoutEngine {
         const edges = [];
         blocks.forEach(block => {
             block.tables.forEach(tableName => {
-                (tablesData?.[tableName]?.columns || []).forEach(col => {
-                    const targetGroup = tableToGroup[col.foreign_key?.table];
+                tableForeignKeys(tablesData?.[tableName]).forEach(fk => {
+                    const targetGroup = tableToGroup[fk.refTable];
                     const key = `${block.key}→${targetGroup}`;
                     if (targetGroup && targetGroup !== block.key && !seen.has(key)) {
                         seen.add(key);
@@ -1837,7 +1894,7 @@ export class LayoutEngine {
         // Hierarchical layouts encode FK direction as top-down layer depth —
         // optimizing must never move a table to a different Y band, so Y is
         // locked and only X (within-layer position) is force-adjusted.
-        const lockY = this.layoutType === 'hierarchical';
+        const lockY = this.isLayeredLayout();
         const collisionOptions = lockY ? { axis: 'x' } : {};
         const maxIterations = 60;
         // Stop once no table moves more than this in an iteration, rather
@@ -2174,3 +2231,66 @@ export class LayoutEngine {
 
 // Create singleton instance
 export const layoutEngine = new LayoutEngine();
+
+/**
+ * Line tables up on one edge or centre line of their combined bounding box.
+ * @param {Object} rects - Map of table name to {x, y, width, height}
+ * @param {'left'|'centre'|'right'|'top'|'middle'|'bottom'} edge - Edge to align to
+ *        ('centre' is the vertical centre line, 'middle' the horizontal one)
+ * @returns {Object} Map of table name to new {x, y}
+ */
+export function alignPositions(rects, edge) {
+    const list = Object.values(rects);
+    const left = Math.min(...list.map(r => r.x));
+    const right = Math.max(...list.map(r => r.x + r.width));
+    const top = Math.min(...list.map(r => r.y));
+    const bottom = Math.max(...list.map(r => r.y + r.height));
+    const place = {
+        left: r => ({ x: left, y: r.y }),
+        centre: r => ({ x: Math.round((left + right - r.width) / 2), y: r.y }),
+        right: r => ({ x: right - r.width, y: r.y }),
+        top: r => ({ x: r.x, y: top }),
+        middle: r => ({ x: r.x, y: Math.round((top + bottom - r.height) / 2) }),
+        bottom: r => ({ x: r.x, y: bottom - r.height }),
+    }[edge];
+    const positions = {};
+    Object.entries(rects).forEach(([name, rect]) => {
+        positions[name] = place(rect);
+    });
+    return positions;
+}
+
+/**
+ * Space tables so the gaps between them are equal along one axis, keeping the
+ * first and last table (by position on that axis) where they are.
+ * @param {Object} rects - Map of table name to {x, y, width, height}
+ * @param {'horizontal'|'vertical'} axis - Axis to distribute along
+ * @returns {Object} Map of table name to new {x, y}
+ */
+export function distributePositions(rects, axis) {
+    const [pos, size] = axis === 'horizontal' ? ['x', 'width'] : ['y', 'height'];
+    const sorted = Object.entries(rects).sort(([, a], [, b]) => a[pos] - b[pos]);
+    const first = sorted[0][1];
+    const last = sorted[sorted.length - 1][1];
+    const span = last[pos] + last[size] - first[pos];
+    const used = sorted.reduce((sum, [, r]) => sum + r[size], 0);
+    const gap = sorted.length > 1 ? (span - used) / (sorted.length - 1) : 0;
+
+    const positions = {};
+    let next = first[pos];
+    sorted.forEach(([name, rect]) => {
+        positions[name] = { x: rect.x, y: rect.y, [pos]: Math.round(next) };
+        next += rect[size] + gap;
+    });
+    return positions;
+}
+
+/**
+ * Tables whose rect overlaps a (rubber-band) box; touching it is enough.
+ * @param {Object} rects - Map of table name to {x, y, width, height}
+ * @param {Object} box - Box {x, y, width, height}, in the same coordinates
+ * @returns {string[]} Names of the tables inside or crossing the box
+ */
+export function tablesInBox(rects, box) {
+    return Object.keys(rects).filter(name => rectanglesOverlap(rects[name], box));
+}

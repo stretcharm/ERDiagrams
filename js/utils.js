@@ -56,6 +56,9 @@ const VALID_CARDINALITIES = new Set(['one-to-one', 'one-to-many', 'many-to-one',
 
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+const isNameList = value =>
+    Array.isArray(value) && value.length > 0 && value.every(v => typeof v === 'string' && v !== '');
+
 /**
  * Look up the table and column a foreign key points at.
  * @param {Object} tables - The model's tables map
@@ -68,6 +71,294 @@ function resolveFkTarget(tables, fk) {
     const refCols = Array.isArray(refTable?.columns) ? refTable.columns : [];
     const refColumn = refCols.find(c => c?.name === fk.column);
     return refColumn ? { refColumn } : { missing: 'column' };
+}
+
+/**
+ * Every foreign key of one table in a common shape: each column's `foreign_key`
+ * mapping, then each entry of the table-level (composite) `foreign_keys` list.
+ * Non-object entries, and table-level entries without a `columns` list or a
+ * `references` mapping, are skipped; validateYAML reports those.
+ * @param {Object} table - One table's data
+ * @returns {Array<{columns: string[], refTable: string, refColumns: string[],
+ *     cardinality?: string, on_delete?: string, on_update?: string, tableLevel: boolean}>}
+ */
+export function tableForeignKeys(table) {
+    const fks = [];
+    (Array.isArray(table?.columns) ? table.columns : []).forEach(column => {
+        const fk = column?.foreign_key;
+        if (!isPlainObject(fk)) return;
+        fks.push({
+            columns: [column.name],
+            refTable: fk.table,
+            refColumns: [fk.column],
+            cardinality: fk.cardinality,
+            on_delete: fk.on_delete,
+            on_update: fk.on_update,
+            tableLevel: false,
+        });
+    });
+    (Array.isArray(table?.foreign_keys) ? table.foreign_keys : []).forEach(fk => {
+        if (!isPlainObject(fk) || !Array.isArray(fk.columns) || !fk.columns.length) return;
+        if (!isPlainObject(fk.references)) return;
+        fks.push({
+            columns: fk.columns,
+            refTable: fk.references.table,
+            refColumns: Array.isArray(fk.references.columns) ? fk.references.columns : [],
+            cardinality: fk.cardinality,
+            on_delete: fk.on_delete,
+            on_update: fk.on_update,
+            tableLevel: true,
+        });
+    });
+    return fks;
+}
+
+/**
+ * Check a table's table-level `foreign_keys` list.
+ * @param {Object} tables - The model's tables map
+ * @param {string} tableName - Table holding the list
+ * @param {Object} table - The table's data
+ * @param {string[]} errors - Collects errors
+ * @param {string[]} warnings - Collects warnings
+ */
+function validateTableForeignKeys(tables, tableName, table, errors, warnings) {
+    if (table.foreign_keys === undefined || table.foreign_keys === null) return;
+    if (!Array.isArray(table.foreign_keys)) {
+        errors.push(`"foreign_keys" in table "${tableName}" must be a list`);
+        return;
+    }
+    const ownColumns = new Set(table.columns.filter(isPlainObject).map(c => c.name));
+
+    table.foreign_keys.forEach((fk, index) => {
+        const label = `Foreign key ${index + 1} in "foreign_keys" of table "${tableName}"`;
+        const where = `foreign key ${index + 1} in "foreign_keys" of table "${tableName}"`;
+        if (!isPlainObject(fk)) {
+            errors.push(`${label} must be an object`);
+            return;
+        }
+        if (!isNameList(fk.columns)) {
+            errors.push(`${label} must have a non-empty "columns" list of column names`);
+        } else {
+            fk.columns
+                .filter(name => !ownColumns.has(name))
+                .forEach(name => {
+                    errors.push(`${label} lists non-existent column "${name}"`);
+                });
+        }
+        const ref = fk.references;
+        if (!isPlainObject(ref)) {
+            errors.push(`${label} is missing a "references" mapping with table and columns`);
+        } else {
+            if (!ref.table) {
+                errors.push(`${label} is missing table reference`);
+            } else if (!Object.prototype.hasOwnProperty.call(tables, ref.table)) {
+                errors.push(`${label} references non-existent table "${ref.table}"`);
+            } else if (isNameList(ref.columns)) {
+                ref.columns
+                    .filter(column => resolveFkTarget(tables, { table: ref.table, column }).missing)
+                    .forEach(column => {
+                        errors.push(
+                            `${label} references non-existent column "${column}" on table "${ref.table}"`
+                        );
+                    });
+            }
+            if (!isNameList(ref.columns)) {
+                errors.push(`${label} must have a non-empty "references.columns" list`);
+            } else if (isNameList(fk.columns) && fk.columns.length !== ref.columns.length) {
+                errors.push(
+                    `${label} has ${fk.columns.length} column(s) but references ${ref.columns.length}`
+                );
+            }
+        }
+        if (fk.cardinality && !VALID_CARDINALITIES.has(fk.cardinality)) {
+            warnings.push(
+                `Invalid cardinality "${fk.cardinality}" in ${where} — expected one of: ${[...VALID_CARDINALITIES].join(', ')}`
+            );
+        }
+    });
+}
+
+/**
+ * A table's `indexes` entries that have a non-empty `columns` list; validateYAML
+ * reports the others.
+ * @param {Object} table - One table's data
+ * @returns {Array<{columns: string[], unique?: boolean, name?: string}>}
+ */
+export function tableIndexes(table) {
+    return (Array.isArray(table?.indexes) ? table.indexes : []).filter(
+        ix => isPlainObject(ix) && Array.isArray(ix.columns) && ix.columns.length > 0
+    );
+}
+
+/**
+ * Check a table's `indexes` list: each entry names existing columns of the table, with an
+ * optional boolean `unique` and string `name`.
+ * @param {string} tableName - Table holding the list
+ * @param {Object} table - The table's data
+ * @param {string[]} errors - Collects errors
+ */
+function validateTableIndexes(tableName, table, errors) {
+    if (table.indexes === undefined || table.indexes === null) return;
+    if (!Array.isArray(table.indexes)) {
+        errors.push(`"indexes" in table "${tableName}" must be a list`);
+        return;
+    }
+    const ownColumns = new Set(table.columns.filter(isPlainObject).map(c => c.name));
+    table.indexes.forEach((ix, index) => {
+        const label = `Index ${index + 1} in "indexes" of table "${tableName}"`;
+        if (!isPlainObject(ix)) {
+            errors.push(`${label} must be an object`);
+            return;
+        }
+        if (!isNameList(ix.columns)) {
+            errors.push(`${label} must have a non-empty "columns" list of column names`);
+        } else {
+            ix.columns
+                .filter(name => !ownColumns.has(name))
+                .forEach(name => {
+                    errors.push(`${label} lists non-existent column "${name}"`);
+                });
+        }
+        if (ix.unique !== undefined && typeof ix.unique !== 'boolean') {
+            errors.push(`${label} has a "unique" that is not true or false`);
+        }
+        if (ix.name !== undefined && (typeof ix.name !== 'string' || ix.name === '')) {
+            errors.push(`${label} has a "name" that is not a non-empty string`);
+        }
+    });
+}
+
+/**
+ * Warn about an index name used more than once: PostgreSQL and SQLite index names are
+ * unique per schema, so SQL export for them would fail.
+ * @param {Object} tables - The model's tables map
+ * @param {string[]} warnings - Collects warnings
+ */
+function warnDuplicateIndexNames(tables, warnings) {
+    const owners = new Map();
+    Object.entries(tables).forEach(([tableName, table]) => {
+        tableIndexes(table)
+            .filter(ix => typeof ix.name === 'string' && ix.name !== '')
+            .forEach(ix => owners.set(ix.name, [...(owners.get(ix.name) || []), tableName]));
+    });
+    owners.forEach((names, indexName) => {
+        if (names.length > 1) {
+            warnings.push(
+                `Index name "${indexName}" is used more than once (${names.join(', ')}); PostgreSQL and SQLite need index names to be unique`
+            );
+        }
+    });
+}
+
+const isValueList = value =>
+    Array.isArray(value) && value.length > 0 && value.every(v => typeof v === 'string');
+
+/**
+ * Values of the enum a column type names: `enums` must define one by exactly that name.
+ * @param {Object} enums - The model's `enums` mapping (may be undefined)
+ * @param {string} type - A column type
+ * @returns {string[]|null} The enum's values, or null if the type names no valid enum
+ */
+export function enumValues(enums, type) {
+    if (!isPlainObject(enums) || typeof type !== 'string' || !Object.hasOwn(enums, type)) {
+        return null;
+    }
+    return isValueList(enums[type]) ? enums[type] : null;
+}
+
+// Bare type names (no length, spaces or schema) that may name an enum
+const BARE_TYPE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// Built-in types whose names contain an underscore, so are not taken for enum references
+const UNDERSCORE_TYPES = new Set([
+    'sql_variant',
+    'txid_snapshot',
+    'pg_lsn',
+    'pg_snapshot',
+    'timestamp_ltz',
+    'timestamp_ntz',
+    'timestamp_tz',
+    'binary_float',
+    'binary_double',
+]);
+// Multi-word built-in types, which Mermaid export (and hand-written YAML) may join with "_"
+const MULTI_WORD_TYPES = new Set([
+    'double precision',
+    'character varying',
+    'char varying',
+    'national character',
+    'national character varying',
+    'national char',
+    'nchar varying',
+    'bit varying',
+    'binary varying',
+    'timestamp with time zone',
+    'timestamp without time zone',
+    'timestamp with local time zone',
+    'time with time zone',
+    'time without time zone',
+    'interval year to month',
+    'interval day to second',
+    'long raw',
+    'long varchar',
+]);
+
+/**
+ * Whether a bare type with an underscore is a built-in type rather than an enum reference:
+ * a built-in name with an underscore, a multi-word type joined with "_"
+ * (double_precision), or a type with MySQL's UNSIGNED / ZEROFILL (int_unsigned).
+ * @param {string} type
+ * @returns {boolean}
+ */
+function isBuiltInUnderscoreType(type) {
+    const lower = type.toLowerCase();
+    const spaced = lower.replace(/_+/g, ' ').trim();
+    return (
+        UNDERSCORE_TYPES.has(lower) ||
+        MULTI_WORD_TYPES.has(spaced) ||
+        /^\w+ ((un)?signed|zerofill)( zerofill)?$/.test(spaced)
+    );
+}
+
+/**
+ * Check the `enums` mapping (each a non-empty list of string values) and warn about column
+ * types that look like a reference to an enum that isn't defined: one that differs from a
+ * defined name only in case, or a bare name with an underscore (order_status) that is not
+ * a built-in type (see isBuiltInUnderscoreType). A domain or alias type with an underscore
+ * (phone_number) still warns: the YAML cannot tell it from an enum.
+ * @param {Object} data - Parsed YAML data, with a valid `tables` mapping
+ * @param {string[]} errors - Collects errors
+ * @param {string[]} warnings - Collects warnings
+ */
+function validateEnums(data, errors, warnings) {
+    const { enums } = data;
+    if (enums !== undefined && enums !== null && !isPlainObject(enums)) {
+        errors.push('"enums" must be a mapping of enum names to lists of values');
+        return;
+    }
+    Object.entries(enums || {}).forEach(([name, values]) => {
+        if (!isValueList(values)) {
+            errors.push(
+                `Enum "${name}" must be a non-empty list of string values (quote values such as 1 or true)`
+            );
+        }
+    });
+    const byLowerName = new Map(Object.keys(enums || {}).map(n => [n.toLowerCase(), n]));
+    Object.entries(data.tables).forEach(([tableName, table]) => {
+        (Array.isArray(table?.columns) ? table.columns : []).filter(isPlainObject).forEach(c => {
+            const type = c.type;
+            if (typeof type !== 'string' || !BARE_TYPE.test(type)) return;
+            if (enums && Object.hasOwn(enums, type)) return;
+            const label = `Column "${c.name}" in table "${tableName}" has type "${type}"`;
+            const similar = byLowerName.get(type.toLowerCase());
+            if (similar) {
+                warnings.push(
+                    `${label}; enum names are case-sensitive — did you mean "${similar}"?`
+                );
+            } else if (type.includes('_') && !isBuiltInUnderscoreType(type)) {
+                warnings.push(`${label}, which looks like an enum that "enums" does not define`);
+            }
+        });
+    });
 }
 
 export function validateYAML(data) {
@@ -175,12 +466,20 @@ export function validateYAML(data) {
             }
         });
 
+        // Several primary_key columns together form one composite primary key
         if (pkCount === 0) {
             warnings.push(`Table "${tableName}" has no primary key column`);
-        } else if (pkCount > 1) {
-            warnings.push(`Table "${tableName}" has ${pkCount} primary key columns`);
         }
+
+        validateTableForeignKeys(data.tables, tableName, table, errors, warnings);
+        validateTableIndexes(tableName, table, errors);
     });
+    warnDuplicateIndexNames(data.tables, warnings);
+    validateEnums(data, errors, warnings);
+
+    if (data.description != null && typeof data.description !== 'string') {
+        errors.push('"description" must be a string');
+    }
 
     // Validate groups if they exist
     if (data.groups && !isPlainObject(data.groups)) {
@@ -324,8 +623,8 @@ function typeFamily(type) {
  * Codes: fk-missing-table, fk-missing-column (error); no-primary-key, fk-type-mismatch
  * (warning); orphan-table (info) — a table with no FK to or from another table
  * (a self-reference alone still counts as orphan).
- * Malformed input (non-object tables/columns, FKs without table or column) is
- * validateYAML's job and is skipped here.
+ * Malformed input (non-object tables/columns, FKs without table or column, composite
+ * FKs whose column counts differ) is validateYAML's job and is skipped here.
  * @param {Object} data - Parsed YAML data
  * @returns {Array<{severity: string, code: string, table: string, column?: string, message: string}>}
  */
@@ -346,49 +645,60 @@ export function lintSchema(data) {
             });
         }
 
-        columns.forEach(column => {
-            const fk = column.foreign_key;
-            if (!isPlainObject(fk) || !fk.table || !fk.column) return;
-            const source = `${tableName}.${column.name}`;
-            const target = resolveFkTarget(tables, fk);
+        // Single-column and composite FKs alike; a composite one is checked column pair by pair
+        tableForeignKeys(table).forEach(fk => {
+            const refTable = fk.refTable;
+            if (!refTable || fk.refColumns.length !== fk.columns.length) return;
+            if (fk.refColumns.some(c => !c)) return;
 
-            if (target.missing === 'table') {
+            if (!Object.prototype.hasOwnProperty.call(tables, refTable)) {
+                const source =
+                    fk.columns.length === 1
+                        ? `${tableName}.${fk.columns[0]}`
+                        : `${tableName} (${fk.columns.join(', ')})`;
                 findings.push({
                     severity: 'error',
                     code: 'fk-missing-table',
                     table: tableName,
-                    column: column.name,
-                    message: `${source} references missing table "${fk.table}"`,
+                    column: fk.columns[0],
+                    message: `${source} references missing table "${refTable}"`,
                 });
                 return;
             }
 
-            if (fk.table !== tableName) {
+            if (refTable !== tableName) {
                 linked.add(tableName);
-                linked.add(fk.table);
+                linked.add(refTable);
             }
 
-            if (target.missing === 'column') {
-                findings.push({
-                    severity: 'error',
-                    code: 'fk-missing-column',
-                    table: tableName,
-                    column: column.name,
-                    message: `${source} references missing column "${fk.column}" on table "${fk.table}"`,
-                });
-                return;
-            }
+            fk.columns.forEach((columnName, i) => {
+                const refColumnName = fk.refColumns[i];
+                const source = `${tableName}.${columnName}`;
+                const target = resolveFkTarget(tables, { table: refTable, column: refColumnName });
 
-            const refType = target.refColumn.type;
-            if (column.type && refType && typeFamily(column.type) !== typeFamily(refType)) {
-                findings.push({
-                    severity: 'warning',
-                    code: 'fk-type-mismatch',
-                    table: tableName,
-                    column: column.name,
-                    message: `${source} (${column.type}) doesn't match ${fk.table}.${fk.column} (${refType})`,
-                });
-            }
+                if (target.missing === 'column') {
+                    findings.push({
+                        severity: 'error',
+                        code: 'fk-missing-column',
+                        table: tableName,
+                        column: columnName,
+                        message: `${source} references missing column "${refColumnName}" on table "${refTable}"`,
+                    });
+                    return;
+                }
+
+                const column = columns.find(c => c.name === columnName);
+                const refType = target.refColumn.type;
+                if (column?.type && refType && typeFamily(column.type) !== typeFamily(refType)) {
+                    findings.push({
+                        severity: 'warning',
+                        code: 'fk-type-mismatch',
+                        table: tableName,
+                        column: columnName,
+                        message: `${source} (${column.type}) doesn't match ${refTable}.${refColumnName} (${refType})`,
+                    });
+                }
+            });
         });
     });
 
@@ -473,6 +783,37 @@ export function zoomAnchoredPan(zoom, pan, newZoom, anchor) {
     return {
         x: anchor.x - (anchor.x - pan.x) * ratio,
         y: anchor.y - (anchor.y - pan.y) * ratio,
+    };
+}
+
+/**
+ * Zoom and pan for a two-finger pinch: scales by the change in finger distance
+ * around the gesture's starting midpoint, and follows the midpoint as it moves.
+ * @param {number} startZoom - Zoom when the gesture began
+ * @param {{x: number, y: number}} startPan - Pan when the gesture began
+ * @param {{x: number, y: number}} startMid - Midpoint of the fingers at the start, relative to the viewport
+ * @param {{x: number, y: number}} mid - Current midpoint of the fingers, relative to the viewport
+ * @param {number} startDistance - Distance between the fingers at the start
+ * @param {number} distance - Current distance between the fingers
+ * @param {number} minZoom - Lowest allowed zoom
+ * @param {number} maxZoom - Highest allowed zoom
+ * @returns {{zoom: number, pan: {x: number, y: number}}} New view transform
+ */
+export function pinchTransform(
+    startZoom,
+    startPan,
+    startMid,
+    mid,
+    startDistance,
+    distance,
+    minZoom,
+    maxZoom
+) {
+    const zoom = clamp(startZoom * (distance / startDistance), minZoom, maxZoom);
+    const anchored = zoomAnchoredPan(startZoom, startPan, zoom, startMid);
+    return {
+        zoom,
+        pan: { x: anchored.x + mid.x - startMid.x, y: anchored.y + mid.y - startMid.y },
     };
 }
 
@@ -606,6 +947,52 @@ export function updateUrlParams(params) {
         }
     });
     window.history.pushState({}, '', url);
+}
+
+/**
+ * Validate a `?src=` schema URL. Only https: URLs are accepted, and credentials in the
+ * URL are rejected.
+ * @param {string|null|undefined} raw - The raw parameter value
+ * @returns {{url: string|null, error: string|null}} The normalised URL, or why it was rejected
+ */
+export function parseSourceUrl(raw) {
+    const text = String(raw ?? '').trim();
+    if (!text) return { url: null, error: 'The source URL is empty' };
+
+    let parsed;
+    try {
+        parsed = new URL(text);
+    } catch {
+        return { url: null, error: 'The source URL is not a valid URL' };
+    }
+    if (parsed.protocol !== 'https:') {
+        return { url: null, error: 'Only https: source URLs are supported' };
+    }
+    if (parsed.username || parsed.password) {
+        return { url: null, error: 'Source URLs must not contain credentials' };
+    }
+    return { url: parsed.href, error: null };
+}
+
+/**
+ * The file name at the end of a URL's path (query and fragment ignored), used to pick an
+ * importer by extension.
+ * @param {string} url
+ * @returns {string} The decoded file name, or '' when the path has none
+ */
+export function fileNameFromUrl(url) {
+    let pathname;
+    try {
+        pathname = new URL(url).pathname;
+    } catch {
+        return '';
+    }
+    const last = pathname.split('/').pop() || '';
+    try {
+        return decodeURIComponent(last);
+    } catch {
+        return last;
+    }
 }
 
 /**
@@ -812,6 +1199,49 @@ export function upsertView(views, name, tables, positions) {
     });
     if (Object.keys(rounded).length > 0) view.positions = rounded;
     return { views: { ...(views || {}), [key]: view }, key };
+}
+
+/**
+ * Find the tables matching a search query. A plain query matches table names and
+ * descriptions and column names and descriptions; a `table:`, `col:` or `type:` prefix
+ * narrows it to table names, column names or column types. Matching is case-insensitive
+ * and substring-based.
+ * @param {Object} tables - Table definitions keyed by table name
+ * @param {string} query - Raw search text
+ * @returns {{tables: string[], columns: Object<string, string[]>}} Matching table names
+ *     (in schema order) and, per table, the names of its matching columns
+ */
+export function searchTables(tables, query) {
+    const result = { tables: [], columns: {} };
+    const prefixed = /^(table|col|type):/i.exec(query.trim());
+    const scope = prefixed ? prefixed[1].toLowerCase() : 'any';
+    const term = (prefixed ? query.trim().slice(prefixed[0].length) : query).trim().toLowerCase();
+    if (!term || !tables) return result;
+
+    const has = value => typeof value === 'string' && value.toLowerCase().includes(term);
+
+    Object.entries(tables).forEach(([name, table]) => {
+        const columns = Array.isArray(table?.columns) ? table.columns : [];
+        let tableMatch = false;
+        if (scope === 'table' || scope === 'any') {
+            tableMatch = has(name) || (scope === 'any' && has(table?.description));
+        }
+        const columnMatches = [];
+        if (scope !== 'table') {
+            columns.forEach(column => {
+                const hit =
+                    scope === 'type'
+                        ? has(column?.type)
+                        : has(column?.name) || (scope === 'any' && has(column?.description));
+                if (hit) columnMatches.push(column.name);
+            });
+        }
+        if (tableMatch || columnMatches.length > 0) {
+            result.tables.push(name);
+            if (columnMatches.length > 0) result.columns[name] = columnMatches;
+        }
+    });
+    return result;
 }
 
 /**

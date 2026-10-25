@@ -2,8 +2,18 @@
 // Renders the schema object ({ tables, groups, ... }) as Markdown or a standalone HTML
 // document: one section per table, grouped by `groups`, with a table of contents.
 
+import { tableForeignKeys, tableIndexes } from './utils.js?v=20261024-175-2';
+
 const OTHER_TABLES = 'Other tables';
-const COLUMN_HEADERS = ['Column', 'Type', 'Key', 'Nullable', 'References', 'Description'];
+const COLUMN_HEADERS = [
+    'Column',
+    'Type',
+    'Key',
+    'Nullable',
+    'Default',
+    'References',
+    'Description',
+];
 
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => HTML_ESCAPES[ch]);
@@ -68,10 +78,19 @@ export class DataDictionaryGenerator {
                     `| ${COLUMN_HEADERS.map(() => '---').join(' | ')} |`
                 );
                 for (const col of columns) {
-                    const cells = this.columnCells(col, anchors);
+                    const cells = this.columnCells(col, anchors, table);
                     lines.push(`| ${cells.map(c => escapeMarkdown(c.text)).join(' | ')} |`);
                 }
                 lines.push('');
+                const indexes = tableIndexes(table).map(ix => this.indexText(ix));
+                if (indexes.length) {
+                    lines.push(
+                        '**Indexes**',
+                        '',
+                        ...indexes.map(t => `- ${escapeMarkdown(t)}`),
+                        ''
+                    );
+                }
             }
         }
         return { text: lines.join('\n'), warnings };
@@ -130,14 +149,22 @@ export class DataDictionaryGenerator {
                     '<tbody>'
                 );
                 for (const col of columns) {
-                    const cells = this.columnCells(col, anchors).map(c =>
+                    const cells = this.columnCells(col, anchors, table).map(c =>
                         c.ref
                             ? `<td><a href="#${c.ref}">${escapeHtml(c.text)}</a></td>`
                             : `<td>${escapeHtml(c.text)}</td>`
                     );
                     out.push(`<tr>${cells.join('')}</tr>`);
                 }
-                out.push('</tbody>', '</table>', '</section>');
+                out.push('</tbody>', '</table>');
+                const indexes = tableIndexes(table).map(ix => this.indexText(ix));
+                if (indexes.length) {
+                    out.push(
+                        '<p><strong>Indexes</strong></p>',
+                        `<ul>${indexes.map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`
+                    );
+                }
+                out.push('</section>');
             }
         }
 
@@ -192,15 +219,29 @@ export class DataDictionaryGenerator {
     }
 
     /**
+     * One line describing an index, e.g. "ix_person_name: (last_name, first_name), unique".
+     * @param {{columns: string[], unique?: boolean, name?: string}} ix
+     * @returns {string}
+     */
+    indexText(ix) {
+        const text = `(${ix.columns.join(', ')})${ix.unique ? ', unique' : ''}`;
+        return ix.name ? `${ix.name}: ${text}` : text;
+    }
+
+    /**
      * Cell values for one column row; `ref` is the anchor of a referenced table, if any.
      * @param {Object} col
      * @param {Map<string, string>} anchors
+     * @param {Object} [table] - The column's table, for its table-level (composite) FKs
      * @returns {{ text: string, ref?: string }[]}
      */
-    columnCells(col, anchors) {
+    columnCells(col, anchors, table) {
+        const composite = col.foreign_key
+            ? null
+            : tableForeignKeys(table).find(f => f.tableLevel && f.columns.includes(col.name));
         const keys = [];
         if (col.primary_key) keys.push('PK');
-        if (col.foreign_key) keys.push('FK');
+        if (col.foreign_key || composite) keys.push('FK');
         const nullable = col.primary_key || col.not_null ? 'No' : 'Yes';
 
         const fk = col.foreign_key;
@@ -211,12 +252,20 @@ export class DataDictionaryGenerator {
                 text: `${target} (${fk.cardinality || 'many-to-one'})`,
                 ref: anchors.get(fk.table),
             };
+        } else if (composite && composite.refTable) {
+            // Each column of a composite FK shows the column it maps to
+            const refColumn = composite.refColumns[composite.columns.indexOf(col.name)];
+            reference = {
+                text: `${composite.refTable}.${refColumn} (${composite.cardinality || 'many-to-one'}, composite)`,
+                ref: anchors.get(composite.refTable),
+            };
         }
         return [
             { text: col.name },
             { text: col.type || '' },
             { text: keys.join(', ') },
             { text: nullable },
+            { text: col.default === undefined || col.default === null ? '' : String(col.default) },
             reference,
             { text: col.description || '' },
         ];

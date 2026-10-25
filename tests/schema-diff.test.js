@@ -7,6 +7,9 @@ import {
     hasChanges,
     diffMarks,
     describeChange,
+    describeForeignKey,
+    describeIndex,
+    describeEnumChange,
     detectSchemaFormat,
     generateMigrationSQL,
 } from '../js/schema-diff.js';
@@ -15,6 +18,9 @@ import { ExportManager } from '../js/export.js';
 jest.mock('../js/utils.js', () => ({
     showToast: jest.fn(),
     downloadFile: jest.fn(),
+    tableForeignKeys: jest.requireActual('../js/utils.js').tableForeignKeys,
+    tableIndexes: jest.requireActual('../js/utils.js').tableIndexes,
+    enumValues: jest.requireActual('../js/utils.js').enumValues,
 }));
 
 jest.mock('../js/diagram-renderer.js', () => ({
@@ -53,7 +59,12 @@ const BASE = {
 describe('diffSchemas', () => {
     test('identical schemas have no changes', () => {
         const diff = diffSchemas(BASE, clone(BASE));
-        expect(diff).toEqual({ addedTables: [], removedTables: [], changedTables: [] });
+        expect(diff).toEqual({
+            addedTables: [],
+            removedTables: [],
+            changedTables: [],
+            enums: { added: [], removed: [], changed: [] },
+        });
         expect(hasChanges(diff)).toBe(false);
     });
 
@@ -256,6 +267,8 @@ describe('detectSchemaFormat', () => {
         ['', 'model.mmd', 'mermaid'],
         ['', 'model.dbml', 'dbml'],
         ['erDiagram', 'model.yml', 'yaml'],
+        ['', 'model.mermaid', 'mermaid'],
+        ['CREATE TABLE t (id INT);', 'schema.YAML', 'yaml'],
         ['erDiagram\n  A ||--o{ B : has', undefined, 'mermaid'],
         ['Table users {\n  id int\n}', undefined, 'dbml'],
         ['CREATE TABLE t (id INT);', undefined, 'sql'],
@@ -300,7 +313,8 @@ describe('generateMigrationSQL', () => {
         expect(out).toContain('ALTER TABLE "users" ADD COLUMN "name" VARCHAR(100) NOT NULL;');
         expect(out).toContain('ALTER TABLE "users" ALTER COLUMN "email" TYPE VARCHAR(320);');
         expect(out).toContain('ALTER TABLE "users" ALTER COLUMN "email" SET NOT NULL;');
-        expect(out).toContain('-- Review: email default (none) → x');
+        expect(out).toContain(`ALTER TABLE "users" ALTER COLUMN "email" SET DEFAULT 'x';`);
+        expect(out).not.toContain('-- Review: email default');
         expect(out).toContain('ALTER TABLE "orders" DROP CONSTRAINT "fk_orders_user_id";');
         expect(out).toMatch(
             /ALTER TABLE "orders"\n {2}ADD CONSTRAINT "fk_orders_user_id"\n {2}FOREIGN KEY \("user_id"\)\n {2}REFERENCES "users" \("id"\)\n {2}ON DELETE CASCADE;/
@@ -309,7 +323,9 @@ describe('generateMigrationSQL', () => {
 
     test('mysql', () => {
         const out = migrate('mysql');
-        expect(out).toContain('ALTER TABLE `users` MODIFY COLUMN `email` VARCHAR(320) NOT NULL;');
+        expect(out).toContain(
+            "ALTER TABLE `users` MODIFY COLUMN `email` VARCHAR(320) NOT NULL DEFAULT 'x';"
+        );
         expect(out).toContain('ALTER TABLE `orders` DROP FOREIGN KEY `fk_orders_user_id`;');
         expect(out).toContain('ALTER TABLE `users` ADD COLUMN `name` VARCHAR(100) NOT NULL;');
     });
@@ -319,6 +335,47 @@ describe('generateMigrationSQL', () => {
         expect(out).toContain('ALTER TABLE [users] ALTER COLUMN [email] NVARCHAR(320) NOT NULL;');
         expect(out).toContain('ALTER TABLE [users] ADD [name] NVARCHAR(100) NOT NULL;');
         expect(out).toContain('ALTER TABLE [orders] DROP CONSTRAINT [fk_orders_user_id];');
+    });
+
+    test('default changes are scripted where the dialect allows it', () => {
+        const base = clone(BASE);
+        const changed = clone(BASE);
+        const email = changed.tables.users.columns[1];
+        email.default = 'a@b.c';
+        const script = dialect =>
+            generateMigrationSQL(diffSchemas(base, changed), changed.tables, dialect, sql);
+        expect(script('postgresql')).toContain(
+            `ALTER TABLE "users" ALTER COLUMN "email" SET DEFAULT 'a@b.c';`
+        );
+        expect(script('mysql')).toContain(
+            "ALTER TABLE `users` ALTER COLUMN `email` SET DEFAULT 'a@b.c';"
+        );
+        expect(script('sqlserver')).toContain('-- Review: email default (none) → a@b.c');
+
+        delete email.default;
+        base.tables.users.columns[1].default = 'old';
+        expect(script('postgresql')).toContain(
+            'ALTER TABLE "users" ALTER COLUMN "email" DROP DEFAULT;'
+        );
+    });
+
+    test('new columns carry their default', () => {
+        const withDefault = clone(BASE);
+        withDefault.tables.users.columns.push({
+            name: 'active',
+            type: 'BOOLEAN',
+            not_null: true,
+            default: 'true',
+        });
+        const out = generateMigrationSQL(
+            diffSchemas(BASE, withDefault),
+            withDefault.tables,
+            'postgresql',
+            sql
+        );
+        expect(out).toContain(
+            'ALTER TABLE "users" ADD COLUMN "active" BOOLEAN NOT NULL DEFAULT true;'
+        );
     });
 
     test('sqlite asks for a table rebuild instead of ALTER COLUMN', () => {
@@ -377,5 +434,406 @@ describe('review fixes', () => {
         );
         expect(out.indexOf('DROP CONSTRAINT')).toBeGreaterThan(-1);
         expect(out.indexOf('DROP TABLE "parent"')).toBeGreaterThan(out.indexOf('DROP CONSTRAINT'));
+    });
+});
+
+describe('composite foreign keys (#173)', () => {
+    const base = {
+        tables: {
+            lines: {
+                columns: [
+                    { name: 'order_id', type: 'INT', primary_key: true },
+                    { name: 'line_no', type: 'INT', primary_key: true },
+                ],
+            },
+            notes: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'order_id', type: 'INT' },
+                    { name: 'line_no', type: 'INT' },
+                ],
+            },
+        },
+    };
+    const compositeFk = {
+        columns: ['order_id', 'line_no'],
+        references: { table: 'lines', columns: ['order_id', 'line_no'] },
+        cardinality: 'many-to-one',
+    };
+    const withFk = fk => {
+        const data = clone(base);
+        data.tables.notes.foreign_keys = [fk];
+        return data;
+    };
+
+    test('reports an added composite FK on the table', () => {
+        const [entry] = diffSchemas(base, withFk(compositeFk)).changedTables;
+        expect(entry.name).toBe('notes');
+        expect(entry.changedColumns).toEqual([]);
+        expect(entry.addedForeignKeys).toEqual([
+            {
+                columns: ['order_id', 'line_no'],
+                table: 'lines',
+                refColumns: ['order_id', 'line_no'],
+                cardinality: 'many-to-one',
+                on_delete: null,
+                on_update: null,
+            },
+        ]);
+        expect(entry.removedForeignKeys).toEqual([]);
+        expect(describeForeignKey(entry.addedForeignKeys[0])).toBe(
+            '(order_id, line_no) → lines (order_id, line_no) (many-to-one)'
+        );
+    });
+
+    test('an unchanged composite FK is no change; action case is ignored', () => {
+        const a = withFk({ ...compositeFk, on_delete: 'cascade' });
+        const b = withFk({ ...compositeFk, on_delete: 'CASCADE' });
+        expect(hasChanges(diffSchemas(a, b))).toBe(false);
+    });
+
+    test('a changed composite FK is removed and added, and the migration drops then adds it', () => {
+        const next = withFk({ ...compositeFk, on_delete: 'CASCADE' });
+        const diff = diffSchemas(withFk(compositeFk), next);
+        const [entry] = diff.changedTables;
+        expect(entry.removedForeignKeys).toHaveLength(1);
+        expect(entry.addedForeignKeys[0].on_delete).toBe('CASCADE');
+
+        const out = generateMigrationSQL(diff, next.tables, 'postgresql', sql);
+        const drop = 'ALTER TABLE "notes" DROP CONSTRAINT "fk_notes_order_id_line_no";';
+        const add =
+            'ALTER TABLE "notes"\n  ADD CONSTRAINT "fk_notes_order_id_line_no"\n' +
+            '  FOREIGN KEY ("order_id", "line_no")\n' +
+            '  REFERENCES "lines" ("order_id", "line_no")\n  ON DELETE CASCADE;';
+        expect(out).toContain(drop);
+        expect(out).toContain(add);
+        expect(out.indexOf(drop)).toBeLessThan(out.indexOf(add));
+
+        const mysql = generateMigrationSQL(diff, next.tables, 'mysql', sql);
+        expect(mysql).toContain('DROP FOREIGN KEY `fk_notes_order_id_line_no`;');
+        expect(generateMigrationSQL(diff, next.tables, 'sqlite', sql)).toContain(
+            '-- SQLite: adding the FK on (order_id, line_no) requires rebuilding the table'
+        );
+    });
+
+    test('a removed composite FK is dropped before its columns', () => {
+        const next = clone(base);
+        next.tables.notes.columns = next.tables.notes.columns.slice(0, 1);
+        const out = generateMigrationSQL(
+            diffSchemas(withFk(compositeFk), next),
+            next.tables,
+            'postgresql',
+            sql
+        );
+        const drop = out.indexOf('DROP CONSTRAINT "fk_notes_order_id_line_no"');
+        expect(drop).toBeGreaterThan(-1);
+        expect(drop).toBeLessThan(out.indexOf('DROP COLUMN "order_id"'));
+    });
+});
+
+describe('indexes (#174)', () => {
+    const base = {
+        tables: {
+            person: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'first_name', type: 'TEXT' },
+                    { name: 'last_name', type: 'TEXT' },
+                ],
+                indexes: [{ columns: ['last_name', 'first_name'], name: 'ix_person_name' }],
+            },
+        },
+    };
+    const withIndexes = indexes => {
+        const data = clone(base);
+        data.tables.person.indexes = indexes;
+        return data;
+    };
+
+    test('reports added and removed indexes; unchanged ones are no change', () => {
+        expect(hasChanges(diffSchemas(base, clone(base)))).toBe(false);
+        const next = withIndexes([{ columns: ['first_name'], unique: true }]);
+        const [entry] = diffSchemas(base, next).changedTables;
+        expect(entry.name).toBe('person');
+        expect(entry.addedIndexes).toEqual([{ columns: ['first_name'], unique: true, name: null }]);
+        expect(entry.removedIndexes).toEqual([
+            { columns: ['last_name', 'first_name'], unique: false, name: 'ix_person_name' },
+        ]);
+        expect(describeIndex(entry.addedIndexes[0])).toBe('(first_name) unique');
+        expect(describeIndex(entry.removedIndexes[0])).toBe(
+            'ix_person_name (last_name, first_name)'
+        );
+    });
+
+    test('the migration drops removed indexes first and creates added ones', () => {
+        const next = withIndexes([{ columns: ['first_name'], unique: true }]);
+        next.tables.person.columns.pop();
+        const diff = diffSchemas(base, next);
+        const out = generateMigrationSQL(diff, next.tables, 'postgresql', sql);
+        const drop = out.indexOf('DROP INDEX "ix_person_name";');
+        expect(drop).toBeGreaterThan(-1);
+        expect(drop).toBeLessThan(out.indexOf('DROP COLUMN "last_name"'));
+        expect(out).toContain(
+            'CREATE UNIQUE INDEX "uq_person_first_name" ON "person" ("first_name");'
+        );
+        expect(generateMigrationSQL(diff, next.tables, 'mysql', sql)).toContain(
+            'DROP INDEX `ix_person_name` ON `person`;'
+        );
+    });
+});
+
+describe('index migration matches the SQL export (#174)', () => {
+    const base = {
+        tables: {
+            customers: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+            orders: {
+                columns: [
+                    { name: 'id', type: 'INTEGER', primary_key: true },
+                    {
+                        name: 'customer_id',
+                        type: 'INTEGER',
+                        foreign_key: { table: 'customers', column: 'id' },
+                    },
+                ],
+            },
+        },
+    };
+    const withIndexes = indexes => {
+        const data = clone(base);
+        data.tables.orders.indexes = indexes;
+        return data;
+    };
+    const migrate = (from, to, dialect = 'postgresql') =>
+        generateMigrationSQL(diffSchemas(from, to), to.tables, dialect, sql);
+
+    test('an unnamed index on the FK columns is the FK index the export already makes', () => {
+        const next = withIndexes([{ columns: ['customer_id'] }]);
+        expect(hasChanges(diffSchemas(base, next))).toBe(true);
+        expect(migrate(base, next)).not.toContain('INDEX');
+        expect(migrate(next, base, 'mysql')).not.toContain('INDEX');
+    });
+
+    test('a named index replacing the FK index is created before the FK index is dropped', () => {
+        const next = withIndexes([{ columns: ['customer_id', 'id'], name: 'ix_cust' }]);
+        const out = migrate(base, next, 'mysql');
+        const create = out.indexOf('CREATE INDEX `ix_cust` ON `orders` (`customer_id`, `id`);');
+        const drop = out.indexOf('DROP INDEX `idx_orders_customer_id` ON `orders`;');
+        expect(create).toBeGreaterThan(-1);
+        expect(drop).toBeGreaterThan(create);
+
+        // And back: the FK gets its own index again
+        expect(migrate(next, base)).toContain(
+            'CREATE INDEX "idx_orders_customer_id" ON "orders" ("customer_id");'
+        );
+        expect(migrate(next, base)).toContain('DROP INDEX "ix_cust";');
+    });
+
+    test('an index whose name is reused is dropped before it is recreated', () => {
+        const from = withIndexes([{ columns: ['id'], name: 'ix' }]);
+        const to = withIndexes([{ columns: ['id'], name: 'ix', unique: true }]);
+        const out = migrate(from, to);
+        expect(out.indexOf('DROP INDEX "ix";')).toBeGreaterThan(-1);
+        expect(out.indexOf('DROP INDEX "ix";')).toBeLessThan(
+            out.indexOf('CREATE UNIQUE INDEX "ix" ON "orders" ("id");')
+        );
+    });
+
+    test('on MySQL a reused name on the FK index is replaced in one statement', () => {
+        const from = withIndexes([{ columns: ['customer_id'], name: 'ix' }]);
+        const to = withIndexes([{ columns: ['customer_id', 'id'], name: 'ix' }]);
+        const out = migrate(from, to, 'mysql');
+        expect(out).toContain(
+            'ALTER TABLE `orders` DROP INDEX `ix`, ADD INDEX `ix` (`customer_id`, `id`);'
+        );
+        expect(out).not.toContain('DROP INDEX `ix` ON');
+    });
+
+    test('the FK index replacing a covering index on a removed column comes first', () => {
+        const from = withIndexes([{ columns: ['customer_id', 'note'] }]);
+        from.tables.orders.columns.push({ name: 'note', type: 'TEXT' });
+        const out = migrate(from, base, 'mysql');
+        const create = out.indexOf(
+            'CREATE INDEX `idx_orders_customer_id` ON `orders` (`customer_id`);'
+        );
+        const drop = out.indexOf('DROP INDEX `idx_orders_customer_id_note` ON `orders`;');
+        expect(create).toBeGreaterThan(-1);
+        expect(drop).toBeGreaterThan(create);
+        expect(out.indexOf('DROP COLUMN `note`')).toBeGreaterThan(drop);
+    });
+});
+
+describe('enum types (#175)', () => {
+    const model = (enums, extraColumns = []) => ({
+        enums,
+        tables: {
+            orders: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'status', type: 'order_status', not_null: true, default: 'pending' },
+                    ...extraColumns,
+                ],
+            },
+        },
+    });
+    const base = model({ order_status: ['pending', 'shipped'], old_enum: ['x'] });
+    const migrate = (oldData, newData, dialect) =>
+        generateMigrationSQL(
+            diffSchemas(oldData, newData),
+            newData.tables,
+            dialect,
+            sql,
+            newData.enums
+        );
+
+    test('reports added, removed and changed enums', () => {
+        const current = model({ order_status: ['pending', 'paid', 'shipped'], mood: ['ok'] });
+        const diff = diffSchemas(base, current);
+        expect(diff.enums).toEqual({
+            added: ['mood'],
+            removed: ['old_enum'],
+            changed: [
+                {
+                    name: 'order_status',
+                    from: ['pending', 'shipped'],
+                    to: ['pending', 'paid', 'shipped'],
+                },
+            ],
+        });
+        expect(diff.changedTables).toEqual([]);
+        expect(hasChanges(diff)).toBe(true);
+        expect(describeEnumChange(diff.enums.changed[0])).toBe(
+            'values pending, shipped → pending, paid, shipped'
+        );
+        expect(hasChanges(diffSchemas(base, clone(base)))).toBe(false);
+    });
+
+    test('PostgreSQL creates, extends and drops types', () => {
+        const current = model(
+            { order_status: ['new', 'pending', 'paid', 'shipped', 'returned'], mood: ['ok'] },
+            [{ name: 'feeling', type: 'mood' }]
+        );
+        const out = migrate(base, current, 'postgresql');
+        expect(out).toContain(`-- Enum types\nCREATE TYPE "mood" AS ENUM ('ok');`);
+        expect(out).toContain(`ALTER TYPE "order_status" ADD VALUE 'new' BEFORE 'pending';`);
+        expect(out).toContain(`ALTER TYPE "order_status" ADD VALUE 'paid' BEFORE 'shipped';`);
+        expect(out).toContain(`ALTER TYPE "order_status" ADD VALUE 'returned';`);
+        expect(out).toContain('ALTER TABLE "orders" ADD COLUMN "feeling" "mood";');
+        expect(out).toMatch(/-- Removed enum types\nDROP TYPE "old_enum";\n$/);
+        expect(out.indexOf('CREATE TYPE')).toBeLessThan(out.indexOf('ADD COLUMN'));
+    });
+
+    test('PostgreSQL leaves removed or reordered values for review', () => {
+        const out = migrate(base, model({ order_status: ['shipped', 'pending'] }), 'postgresql');
+        expect(out).toContain(
+            '-- Review: enum order_status values pending, shipped → shipped, pending; PostgreSQL cannot remove or reorder enum values, so the type must be recreated'
+        );
+        expect(out).not.toContain('ALTER TYPE');
+    });
+
+    test('new tables use new enums without creating the types twice', () => {
+        const current = model({ order_status: ['pending', 'shipped'], mood: ['ok'] });
+        current.tables.people = {
+            columns: [
+                { name: 'id', type: 'INT', primary_key: true },
+                { name: 'feeling', type: 'mood' },
+            ],
+        };
+        const out = migrate(base, current, 'postgresql');
+        expect(out.match(/CREATE TYPE "mood"/g)).toHaveLength(1);
+        expect(out).toContain('"feeling" "mood"');
+    });
+
+    test('MySQL restates the columns of a changed enum', () => {
+        const out = migrate(base, model({ order_status: ['pending', 'paid'] }), 'mysql');
+        expect(out).toContain(
+            "ALTER TABLE `orders` MODIFY COLUMN `status` ENUM('pending', 'paid') NOT NULL DEFAULT 'pending';"
+        );
+        expect(out).not.toContain('CREATE TYPE');
+        expect(out).not.toContain('DROP TYPE');
+    });
+
+    test('SQLite and SQL Server flag CHECK constraints for review', () => {
+        const current = model({ order_status: ['pending', 'paid'] }, [
+            { name: 'next', type: 'order_status' },
+        ]);
+        const sqlite = migrate(base, current, 'sqlite');
+        expect(sqlite).toContain(
+            '-- Review: enum order_status values pending, shipped → pending, paid; update the CHECK constraint on orders.status'
+        );
+        // A new column gets its CHECK constraint with it
+        expect(sqlite).toContain(
+            `ALTER TABLE "orders" ADD COLUMN "next" TEXT CHECK ("next" IN ('pending', 'paid'));`
+        );
+        expect(migrate(base, current, 'sqlserver')).toContain(
+            'update the CHECK constraint on orders.status'
+        );
+    });
+});
+
+describe('enum review fixes (#175)', () => {
+    const model = (enums, statusType) => ({
+        enums,
+        tables: {
+            orders: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'status', type: statusType },
+                ],
+            },
+        },
+    });
+    const enums = { order_status: ['pending', 'paid'] };
+    const migrate = (oldData, newData, dialect) =>
+        generateMigrationSQL(
+            diffSchemas(oldData, newData),
+            newData.tables,
+            dialect,
+            sql,
+            newData.enums
+        );
+
+    test('PostgreSQL casts a column changed to or from an enum', () => {
+        const toEnum = migrate(model(enums, 'TEXT'), model(enums, 'order_status'), 'postgresql');
+        expect(toEnum).toContain(
+            'ALTER TABLE "orders" ALTER COLUMN "status" TYPE "order_status" USING "status"::"order_status";'
+        );
+        const fromEnum = migrate(model(enums, 'order_status'), model(enums, 'TEXT'), 'postgresql');
+        expect(fromEnum).toContain(
+            'ALTER TABLE "orders" ALTER COLUMN "status" TYPE TEXT USING "status"::TEXT;'
+        );
+        // Other type changes keep the plain form
+        expect(migrate(model(enums, 'TEXT'), model(enums, 'VARCHAR(10)'), 'postgresql')).toContain(
+            'ALTER TABLE "orders" ALTER COLUMN "status" TYPE VARCHAR(10);'
+        );
+    });
+
+    test('SQL Server adds the CHECK for a column changed to an enum', () => {
+        const out = migrate(model(enums, 'TEXT'), model(enums, 'order_status'), 'sqlserver');
+        expect(out).toContain('ALTER TABLE [orders] ALTER COLUMN [status] NVARCHAR(7) NULL;');
+        expect(out).toContain(
+            "ALTER TABLE [orders] ADD CHECK ([status] IN (N'pending', N'paid'));"
+        );
+    });
+
+    test('SQL Server flags the old CHECK of a column changed from an enum, before altering it', () => {
+        const out = migrate(model(enums, 'order_status'), model(enums, 'TEXT'), 'sqlserver');
+        const review = out.indexOf(
+            '-- Review: first drop the CHECK constraint that limits status to the values of enum order_status'
+        );
+        expect(review).toBeGreaterThan(-1);
+        expect(review).toBeLessThan(out.indexOf('ALTER COLUMN [status]'));
+        expect(out).not.toContain('ADD CHECK');
+    });
+
+    test('PostgreSQL does not drop a removed enum that columns still use', () => {
+        const out = migrate(
+            model({ ...enums, mood: ['ok'] }, 'mood'),
+            model(enums, 'mood'),
+            'postgresql'
+        );
+        expect(out).toContain(
+            '-- Review: enum mood was removed but orders.status still use it; change their types before DROP TYPE "mood"'
+        );
+        expect(out).not.toContain('DROP TYPE "mood";');
     });
 });

@@ -388,6 +388,23 @@ describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause
         expect(col(r, 't', 'p_id').foreign_key.on_delete).toBe('SET DEFAULT');
     });
 
+    test('doubled quotes in a string default are unescaped (#172)', () => {
+        const r = parse("CREATE TABLE t (a text DEFAULT 'it''s', b text DEFAULT '');");
+        expect(col(r, 't', 'a').default).toBe("it's");
+        expect(col(r, 't', 'b').default).toBe('');
+    });
+
+    test('string defaults that look like expressions keep their quotes', () => {
+        const r = parse(
+            "CREATE TABLE t (a text DEFAULT 'NULL', b text DEFAULT 'now()', c text DEFAULT 'CURRENT_DATE', d text DEFAULT 'Pending (new)', e text DEFAULT 'abc');"
+        );
+        expect(col(r, 't', 'a').default).toBe("'NULL'");
+        expect(col(r, 't', 'b').default).toBe("'now()'");
+        expect(col(r, 't', 'c').default).toBe("'CURRENT_DATE'");
+        expect(col(r, 't', 'd').default).toBe("'Pending (new)'");
+        expect(col(r, 't', 'e').default).toBe('abc');
+    });
+
     test('toYAML emits default', () => {
         const parser = new SQLParser();
         const yaml = parser.toYAML(parser.parse(`CREATE TABLE t (a int DEFAULT 5);`));
@@ -419,7 +436,7 @@ describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause
         expect(col(r, 'child', 'extra').type).toBe('text');
     });
 
-    test('composite table-level FOREIGN KEY links each column pair', () => {
+    test('composite table-level FOREIGN KEY becomes one table-level foreign_keys entry (#173)', () => {
         const r = parse(`
             CREATE TABLE orgs (id int, region_id int, PRIMARY KEY (id, region_id));
             CREATE TABLE t (
@@ -428,13 +445,72 @@ describe('SQLParser - trailing DEFAULTs, type lengths and composite/multi-clause
             );
         `);
         expect(r.errors).toEqual([]);
-        expect(col(r, 't', 'org_id').foreign_key).toEqual({
-            table: 'orgs',
-            column: 'id',
-            cardinality: 'many-to-one',
-            on_delete: 'CASCADE',
-        });
-        expect(col(r, 't', 'region_id').foreign_key.column).toBe('region_id');
+        expect(r.tables.t.foreign_keys).toEqual([
+            {
+                columns: ['org_id', 'region_id'],
+                references: { table: 'orgs', columns: ['id', 'region_id'] },
+                cardinality: 'many-to-one',
+                on_delete: 'CASCADE',
+            },
+        ]);
+        expect(col(r, 't', 'org_id').foreign_key).toBeUndefined();
+        expect(col(r, 't', 'region_id').foreign_key).toBeUndefined();
+    });
+
+    test('composite FK via ALTER TABLE, resolved case-insensitively and to the PK when no columns are listed (#173)', () => {
+        const r = parse(`
+            CREATE TABLE Orgs (Id int, Region_Id int, PRIMARY KEY (Id, Region_Id));
+            CREATE TABLE t (org_id int, region_id int);
+            ALTER TABLE t ADD CONSTRAINT fk1 FOREIGN KEY (ORG_ID, REGION_ID) REFERENCES orgs (id, region_id);
+            ALTER TABLE t ADD FOREIGN KEY (org_id, region_id) REFERENCES orgs ON UPDATE CASCADE;
+        `);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.t.foreign_keys).toEqual([
+            {
+                columns: ['org_id', 'region_id'],
+                references: { table: 'Orgs', columns: ['Id', 'Region_Id'] },
+                cardinality: 'many-to-one',
+            },
+            {
+                columns: ['org_id', 'region_id'],
+                references: { table: 'Orgs', columns: ['Id', 'Region_Id'] },
+                cardinality: 'many-to-one',
+                on_update: 'CASCADE',
+            },
+        ]);
+    });
+
+    test('composite FK naming an unknown column is reported and skipped (#173)', () => {
+        const r = parse(`
+            CREATE TABLE o (id int, r int, PRIMARY KEY (id, r));
+            CREATE TABLE t (a int, b int, FOREIGN KEY (a, nope) REFERENCES o (id, r));
+        `);
+        expect(r.errors).toEqual(['ALTER TABLE references unknown column "nope" in table "t"']);
+        expect(r.tables.t.foreign_keys).toBeUndefined();
+    });
+
+    test('toYAML writes the composite FK as a table-level list that loads back (#173)', () => {
+        const jsyaml = require('js-yaml');
+        const p = new SQLParser();
+        const yaml = p.toYAML(
+            p.parse(`
+                CREATE TABLE "order lines" (order_id int, line_no int, PRIMARY KEY (order_id, line_no));
+                CREATE TABLE shipments (
+                    id int PRIMARY KEY, order_id int, line_no int,
+                    FOREIGN KEY (order_id, line_no) REFERENCES "order lines" (order_id, line_no) ON DELETE SET NULL
+                );
+            `)
+        );
+        const data = jsyaml.load(yaml);
+        expect(data.tables['order lines'].columns.filter(c => c.primary_key)).toHaveLength(2);
+        expect(data.tables.shipments.foreign_keys).toEqual([
+            {
+                columns: ['order_id', 'line_no'],
+                references: { table: 'order lines', columns: ['order_id', 'line_no'] },
+                cardinality: 'many-to-one',
+                on_delete: 'SET NULL',
+            },
+        ]);
     });
 
     test('composite FK with mismatched column counts is reported, not dropped silently', () => {
@@ -564,5 +640,237 @@ describe('SQLParser - YAML quoting and FK case resolution (#60)', () => {
             table: 'users',
             column: 'id',
         });
+    });
+});
+
+describe('SQLParser - indexes (#174)', () => {
+    const parse = sql => new SQLParser().parse(sql);
+
+    test('reads CREATE INDEX and CREATE UNIQUE INDEX into the table indexes list', () => {
+        const r = parse(`
+            CREATE TABLE person (id INT PRIMARY KEY, First_Name TEXT, last_name TEXT, email TEXT);
+            CREATE INDEX ix_person_name ON person (last_name, first_name);
+            CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "ux_email" ON ONLY public.person USING btree (email);
+        `);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.person.indexes).toEqual([
+            { columns: ['last_name', 'First_Name'], name: 'ix_person_name' },
+            { columns: ['email'], unique: true, name: 'ux_email' },
+        ]);
+    });
+
+    test('reads MySQL KEY / INDEX lines and composite UNIQUE constraints', () => {
+        const r = parse(`
+            CREATE TABLE orders (
+                id INT AUTO_INCREMENT,
+                user_id INT,
+                code VARCHAR(10),
+                notes TEXT,
+                PRIMARY KEY (id),
+                KEY idx_user (user_id),
+                INDEX (code),
+                FULLTEXT KEY ft_notes (notes),
+                UNIQUE (code),
+                UNIQUE KEY uq_user_code (user_id, code),
+                CONSTRAINT uq_code_notes UNIQUE (code, notes)
+            ) ENGINE=InnoDB;
+        `);
+        expect(r.errors).toEqual([]);
+        const { columns, indexes } = r.tables.orders;
+        expect(columns.find(c => c.name === 'code').unique).toBe(true);
+        expect(indexes).toEqual([
+            { columns: ['user_id'], name: 'idx_user' },
+            { columns: ['code'] },
+            { columns: ['user_id', 'code'], unique: true, name: 'uq_user_code' },
+            { columns: ['code', 'notes'], unique: true, name: 'uq_code_notes' },
+        ]);
+    });
+
+    test('a composite UNIQUE added by ALTER TABLE becomes a unique index', () => {
+        const r = parse(`
+            CREATE TABLE t (a INT, b INT);
+            ALTER TABLE t ADD CONSTRAINT uq_ab UNIQUE (a, b);
+            ALTER TABLE t ADD UNIQUE (b, a);
+        `);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.t.indexes).toEqual([
+            { columns: ['a', 'b'], unique: true, name: 'uq_ab' },
+            { columns: ['b', 'a'], unique: true },
+        ]);
+        expect(r.tables.t.columns.some(c => c.unique)).toBe(false);
+    });
+
+    test('skips expression indexes and indexes on unknown tables with an error', () => {
+        const r = parse(`
+            CREATE TABLE t (email TEXT);
+            CREATE INDEX ix_lower ON t (lower(email));
+            CREATE INDEX ix_missing ON nope (a);
+        `);
+        expect(r.tables.t.indexes).toBeUndefined();
+        expect(r.errors).toEqual([
+            'Index "ix_lower" on "t" skipped: no column "lower(email)" (expression indexes are not supported)',
+            'Index "ix_missing" references unknown table "nope"',
+        ]);
+    });
+
+    test('toYAML writes the indexes list and it loads back', () => {
+        const jsyaml = require('js-yaml');
+        const p = new SQLParser();
+        const yaml = p.toYAML(
+            p.parse(`
+                CREATE TABLE t (a INT PRIMARY KEY, "b c" INT);
+                CREATE UNIQUE INDEX "ix 1" ON t (a, "b c");
+                CREATE INDEX ix2 ON t ("b c");
+            `)
+        );
+        expect(yaml).toContain('    indexes:\n      - columns: [a, "b c"]\n        unique: true');
+        expect(jsyaml.load(yaml).tables.t.indexes).toEqual([
+            { columns: ['a', 'b c'], unique: true, name: 'ix 1' },
+            { columns: ['b c'], name: 'ix2' },
+        ]);
+    });
+});
+
+describe('SQLParser - index review fixes (#174)', () => {
+    const parse = sql => new SQLParser().parse(sql);
+    const T = 'CREATE TABLE t (id INT, name VARCHAR(50), other INT);';
+
+    test('keeps every column of a list with MySQL prefix lengths', () => {
+        const r = parse(`
+            CREATE TABLE t (id INT, name VARCHAR(50), other INT, KEY idx_n (name(10), other));
+            CREATE INDEX ix ON t (name (10) DESC, other);
+        `);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.t.indexes).toEqual([
+            { columns: ['name', 'other'], name: 'idx_n' },
+            { columns: ['name', 'other'], name: 'ix' },
+        ]);
+    });
+
+    test('skips a partial index with an error', () => {
+        const r = parse(`${T} CREATE UNIQUE INDEX ux ON t (name) WHERE other IS NULL;`);
+        expect(r.tables.t.indexes).toBeUndefined();
+        expect(r.errors).toEqual([
+            'Index "ux" on "t" skipped: partial indexes (WHERE) are not supported',
+        ]);
+    });
+
+    test('imports an unnamed PostgreSQL CREATE INDEX ON t (...)', () => {
+        const r = parse(
+            `${T} CREATE INDEX ON t (name); CREATE UNIQUE INDEX ON t USING btree (other);`
+        );
+        expect(r.errors).toEqual([]);
+        expect(r.tables.t.indexes).toEqual([
+            { columns: ['name'] },
+            { columns: ['other'], unique: true },
+        ]);
+    });
+
+    test('reads MySQL ALTER TABLE ADD UNIQUE KEY / ADD INDEX', () => {
+        const r = parse(`${T}
+            ALTER TABLE t ADD UNIQUE KEY uq_n (name, other), ADD INDEX ix_o (other, name);
+            ALTER TABLE t ADD KEY (other);
+            ALTER TABLE t ADD UNIQUE INDEX uq_one (name);
+        `);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.t.indexes).toEqual([
+            { columns: ['name', 'other'], unique: true, name: 'uq_n' },
+            { columns: ['other', 'name'], name: 'ix_o' },
+            { columns: ['other'] },
+        ]);
+        // A single-column UNIQUE still marks the column
+        expect(r.tables.t.columns.find(c => c.name === 'name').unique).toBe(true);
+    });
+
+    test('UNIQUE KEY name USING BTREE (...) is a unique index, not a column', () => {
+        const r = parse('CREATE TABLE t (id INT, a INT, b INT, UNIQUE KEY uk USING BTREE (a, b));');
+        expect(r.tables.t.columns.map(c => c.name)).toEqual(['id', 'a', 'b']);
+        expect(r.tables.t.indexes).toEqual([{ columns: ['a', 'b'], unique: true, name: 'uk' }]);
+    });
+
+    test('INDEX name NONCLUSTERED (...) keeps its name; an unnamed CLUSTERED one has none', () => {
+        const named = parse('CREATE TABLE t (id INT, a INT, INDEX ix_a NONCLUSTERED (a));');
+        expect(named.tables.t.indexes).toEqual([{ columns: ['a'], name: 'ix_a' }]);
+        const unnamed = parse('CREATE TABLE t (id INT, a INT, INDEX CLUSTERED (a));');
+        expect(unnamed.tables.t.indexes).toEqual([{ columns: ['a'] }]);
+    });
+});
+
+describe('SQLParser - enum types (#175)', () => {
+    test('reads PostgreSQL CREATE TYPE ... AS ENUM and the columns that use it', () => {
+        const result = parser.parse(`
+            CREATE TYPE public."Order Status" AS ENUM ('pending', 'it''s paid');
+            CREATE TABLE orders (
+                id SERIAL PRIMARY KEY,
+                status "Order Status" NOT NULL DEFAULT 'pending',
+                mood public.MOOD,
+                moods mood[]
+            );
+            CREATE TYPE mood AS ENUM ('sad', 'ok');
+            CREATE TYPE pair AS (a INT, b INT);
+        `);
+        expect(result.errors).toEqual([]);
+        expect(result.enums).toEqual({
+            'Order Status': ['pending', "it's paid"],
+            mood: ['sad', 'ok'],
+        });
+        const types = result.tables.orders.columns.map(c => c.type);
+        // Quoted, schema-qualified and case-folded references use the enum's name; arrays stay
+        expect(types).toEqual(['INTEGER', 'Order Status', 'mood', 'mood[]']);
+        expect(result.tables.orders.columns[1].default).toBe('pending');
+    });
+
+    test('reads a MySQL inline ENUM into an enum named after the table and column', () => {
+        const result = parser.parse(`
+            CREATE TABLE shirts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                size ENUM('s', 'm', 'NOT NULL') NOT NULL DEFAULT 's',
+                fit ENUM ('slim', 'regular')
+            ) ENGINE=InnoDB;
+        `);
+        expect(result.errors).toEqual([]);
+        expect(result.enums).toEqual({
+            shirts_size: ['s', 'm', 'NOT NULL'],
+            shirts_fit: ['slim', 'regular'],
+        });
+        expect(result.tables.shirts.columns[1]).toMatchObject({
+            type: 'shirts_size',
+            not_null: true,
+            default: 's',
+        });
+        expect(result.tables.shirts.columns[2].type).toBe('shirts_fit');
+    });
+
+    test('toYAML writes the enums block, which validates', () => {
+        const jsyaml = require('js-yaml');
+        const { validateYAML } = jest.requireActual('../js/utils.js');
+        const result = parser.parse(`
+            CREATE TYPE status AS ENUM ('yes', '1', 'a b');
+            CREATE TABLE t (id INT PRIMARY KEY, s status);
+        `);
+        const data = jsyaml.load(parser.toYAML(result));
+        expect(data.enums).toEqual({ status: ['yes', '1', 'a b'] });
+        const validation = validateYAML(data);
+        expect(validation.errors).toEqual([]);
+        expect(validation.warnings).toEqual([]);
+    });
+});
+
+describe('SQLParser - enum name quoting (#175)', () => {
+    test('a quoted type name matches only an enum of exactly that name', () => {
+        const result = parser.parse(`
+            CREATE TYPE "Mood" AS ENUM ('sad', 'ok');
+            CREATE TABLE t (id INT PRIMARY KEY, a "mood", b "Mood", c mood);
+        `);
+        // Unquoted mood is folded to mood, which is not the quoted "Mood" either
+        expect(result.tables.t.columns.map(c => c.type)).toEqual(['INT', '"mood"', 'Mood', 'mood']);
+    });
+
+    test('an unquoted declaration matches unquoted names in any case and its quoted lower-case name', () => {
+        const result = parser.parse(`
+            CREATE TYPE Mood AS ENUM ('sad', 'ok');
+            CREATE TABLE t (id INT PRIMARY KEY, a MOOD, b "mood", c "Mood");
+        `);
+        expect(result.tables.t.columns.map(c => c.type)).toEqual(['INT', 'Mood', 'Mood', '"Mood"']);
     });
 });

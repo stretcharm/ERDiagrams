@@ -24,7 +24,7 @@ describe('DataDictionaryGenerator', () => {
                 columns: [
                     { name: 'id', type: 'INTEGER', primary_key: true },
                     { name: 'email', type: 'VARCHAR(255)', not_null: true, description: 'Login' },
-                    { name: 'nick', type: 'TEXT' },
+                    { name: 'nick', type: 'TEXT', default: 'anon' },
                 ],
             },
             orders: {
@@ -61,10 +61,10 @@ describe('DataDictionaryGenerator', () => {
 
     test('derives key, nullable and references columns', () => {
         const { text } = generator.toMarkdown(schema);
-        expect(text).toContain('| id | INTEGER | PK | No |  |  |');
-        expect(text).toContain('| email | VARCHAR(255) |  | No |  | Login |');
-        expect(text).toContain('| nick | TEXT |  | Yes |  |  |');
-        expect(text).toContain('| user\\_id | INTEGER | FK | Yes | users.id (one-to-one) |  |');
+        expect(text).toContain('| id | INTEGER | PK | No |  |  |  |');
+        expect(text).toContain('| email | VARCHAR(255) |  | No |  |  | Login |');
+        expect(text).toContain('| nick | TEXT |  | Yes | anon |  |  |');
+        expect(text).toContain('| user\\_id | INTEGER | FK | Yes |  | users.id (one-to-one) |  |');
     });
 
     test('table of contents links match anchors', () => {
@@ -89,7 +89,7 @@ describe('DataDictionaryGenerator', () => {
                 },
             },
         });
-        expect(text).toContain('| a\\|b | X |  | Yes |  | line1<br>line2 \\| more |');
+        expect(text).toContain('| a\\|b | X |  | Yes |  |  | line1<br>line2 \\| more |');
     });
 
     test('html is a complete document with dark-mode support', () => {
@@ -137,5 +137,87 @@ describe('DataDictionaryGenerator', () => {
                 expect(md).toContain(`| ${col.name.replace(/[_*]/g, '\\$&')} |`);
             }
         }
+    });
+});
+
+describe('DataDictionaryGenerator composite foreign keys (#173)', () => {
+    const compositeSchema = {
+        tables: {
+            order_lines: {
+                columns: [
+                    { name: 'order_id', type: 'INT', primary_key: true },
+                    { name: 'line_no', type: 'INT', primary_key: true },
+                ],
+            },
+            shipments: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'order_id', type: 'INT' },
+                    { name: 'line_no', type: 'INT' },
+                ],
+                foreign_keys: [
+                    {
+                        columns: ['order_id', 'line_no'],
+                        references: { table: 'order_lines', columns: ['order_id', 'line_no'] },
+                        cardinality: 'many-to-one',
+                        on_delete: 'CASCADE',
+                    },
+                ],
+            },
+        },
+    };
+
+    test('marks each composite FK column as FK with the column it references', () => {
+        const md = new DataDictionaryGenerator().toMarkdown(compositeSchema).text;
+        expect(md).toContain(
+            '| order\\_id | INT | FK | Yes |  | order\\_lines.order\\_id (many-to-one, composite) |  |'
+        );
+        expect(md).toContain(
+            '| line\\_no | INT | FK | Yes |  | order\\_lines.line\\_no (many-to-one, composite) |  |'
+        );
+        const html = new DataDictionaryGenerator().toHtml(compositeSchema).text;
+        expect(html).toContain(
+            '<td><a href="#table-order-lines">order_lines.line_no (many-to-one, composite)</a></td>'
+        );
+    });
+});
+
+describe('DataDictionaryGenerator - indexes (#174)', () => {
+    const data = {
+        tables: {
+            person: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'first_name', type: 'TEXT' },
+                    { name: 'last_name', type: 'TEXT' },
+                ],
+                indexes: [
+                    { columns: ['last_name', 'first_name'], name: 'ix_person_name' },
+                    { columns: ['first_name'], unique: true },
+                ],
+            },
+            plain: { columns: [{ name: 'id', type: 'INT', primary_key: true }] },
+        },
+    };
+
+    test("lists each table's indexes below its columns in Markdown", () => {
+        const { text } = new DataDictionaryGenerator().toMarkdown(data);
+        expect(text).toContain(
+            '| last\\_name | TEXT |  | Yes |  |  |  |\n\n' +
+                '**Indexes**\n\n' +
+                '- ix\\_person\\_name: (last\\_name, first\\_name)\n' +
+                '- (first\\_name), unique\n'
+        );
+        expect(text.match(/\*\*Indexes\*\*/g)).toHaveLength(1);
+    });
+
+    test("lists each table's indexes in HTML", () => {
+        const { text } = new DataDictionaryGenerator().toHtml(data);
+        expect(text).toContain(
+            '</table>\n<p><strong>Indexes</strong></p>\n' +
+                '<ul><li>ix_person_name: (last_name, first_name)</li><li>(first_name), unique</li></ul>\n' +
+                '</section>'
+        );
+        expect(text.match(/<strong>Indexes<\/strong>/g)).toHaveLength(1);
     });
 });

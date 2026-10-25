@@ -1,5 +1,5 @@
 // SQL DDL Parser for ER Diagram Viewer
-// Parses CREATE TABLE, ALTER TABLE, and CREATE INDEX statements
+// Parses CREATE TABLE, ALTER TABLE, CREATE INDEX and CREATE TYPE ... AS ENUM statements
 // into the YAML schema format used by the diagram tool.
 
 // One identifier part: "quoted", `quoted`, [bracketed] or a bare word.
@@ -26,19 +26,23 @@ export class SQLParser {
         this.pendingForeignKeys = [];
         this.pendingKeys = [];
         this.pendingIndexes = [];
+        this.enums = {};
+        this.enumKeys = {};
         this.dialect = null;
     }
 
     /**
      * Parse a full SQL DDL string into a schema object.
      * @param {string} sql - Raw SQL DDL text
-     * @returns {{ tables: Object, groups: Object|undefined, dialect: string, errors: string[] }}
+     * @returns {{ tables: Object, enums: Object, dialect: string, errors: string[] }}
      */
     parse(sql) {
         this.tables = {};
         this.pendingForeignKeys = [];
         this.pendingKeys = [];
         this.pendingIndexes = [];
+        this.enums = {};
+        this.enumKeys = {};
         this.dialect = null;
         const errors = [];
 
@@ -71,6 +75,8 @@ export class SQLParser {
                     this.parseAlterTable(stmt);
                 } else if (/^\s*CREATE\s+(UNIQUE\s+)?(?:(?:NON)?CLUSTERED\s+)?INDEX/i.test(stmt)) {
                     this.parseCreateIndex(stmt);
+                } else if (/^\s*CREATE\s+TYPE\s/i.test(stmt)) {
+                    this.parseCreateType(stmt);
                 }
                 // Silently ignore other statement types (DROP, INSERT, etc.)
             } catch (e) {
@@ -83,10 +89,13 @@ export class SQLParser {
         // Apply deferred key constraints, then foreign keys (an FK without a column list
         // resolves to a primary key that may have been added by ALTER TABLE)
         this.applyPendingKeys(errors);
+        this.applyPendingIndexes(errors);
         this.applyPendingForeignKeys(errors);
+        this.applyEnumTypes();
 
         return {
             tables: this.tables,
+            enums: this.enums,
             dialect: this.dialect || 'postgresql',
             errors,
         };
@@ -235,13 +244,14 @@ export class SQLParser {
             // Table-level UNIQUE
             if (
                 new RegExp(
-                    `^${CONSTRAINT_PREFIX}UNIQUE(\\s+(KEY|INDEX|(NON)?CLUSTERED)(\\s+[^\\s(]+)?)?(\\s+NULLS\\s+(NOT\\s+)?DISTINCT)?\\s*\\(`,
+                    `^${CONSTRAINT_PREFIX}UNIQUE(\\s+(KEY|INDEX|(NON)?CLUSTERED)(\\s+[^\\s(]+)?)?(\\s+USING\\s+\\w+)?(\\s+NULLS\\s+(NOT\\s+)?DISTINCT)?\\s*\\(`,
                     'i'
                 ).test(trimmed)
             ) {
-                // A composite UNIQUE makes the combination unique, not each column
+                // A composite UNIQUE makes the combination unique, not each column: a unique index
                 const uniqCols = this.extractColumnList(trimmed);
                 if (uniqCols.length === 1) tableUniqueConstraints.push(...uniqCols);
+                else this.pushIndex(trimmed, tableName, uniqCols, true);
                 continue;
             }
 
@@ -260,6 +270,10 @@ export class SQLParser {
                     'i'
                 ).test(trimmed)
             ) {
+                // FULLTEXT / SPATIAL indexes have no equivalent in the schema
+                if (/^(KEY|INDEX)\b/i.test(trimmed)) {
+                    this.pushIndex(trimmed, tableName, this.extractColumnList(trimmed), false);
+                }
                 continue;
             }
 
@@ -303,8 +317,14 @@ export class SQLParser {
         const name = this.unquote(tokens[0]);
         const upper = def.toUpperCase();
 
-        // Determine type
-        let type = this.extractType(tokens.slice(1), upper).replace(/^\[(\w+)\]/, '$1');
+        // Determine type; a MySQL ENUM('a', 'b') becomes an enum named <table>_<column>
+        const enumType = tokens
+            .slice(1)
+            .join(' ')
+            .match(/^ENUM\s*(\(.*)/is);
+        let type = enumType
+            ? this.addInlineEnum(`${tableName}_${name}`, this.enumLiterals(enumType[1]))
+            : this.extractType(tokens.slice(1), upper).replace(/^\[(\w+)\]/, '$1');
 
         const column = { name, type };
 
@@ -348,7 +368,12 @@ export class SQLParser {
         // DEFAULT
         const defaultValue = this.extractDefault(def);
         if (defaultValue) {
-            column.default = defaultValue.replace(/^'(.*)'$/, '$1');
+            // Keep the quotes on strings that would otherwise read back as an expression
+            column.default = defaultValue.replace(/^'(.*)'$/s, (literal, text) =>
+                /^(null|current_\w+|localtime(stamp)?)$|\(/i.test(text)
+                    ? literal
+                    : text.replace(/''/g, "'")
+            );
         }
 
         // Inline REFERENCES (foreign key)
@@ -465,19 +490,117 @@ export class SQLParser {
             // ADD CONSTRAINT ... FOREIGN KEY
             this.parseTableForeignKey(clause, tableName);
 
-            // ADD [CONSTRAINT x] PRIMARY KEY (...) / UNIQUE (...)
+            // ADD [CONSTRAINT x] PRIMARY KEY (...) / UNIQUE [KEY|INDEX] [name] (...), and
+            // MySQL's ADD KEY|INDEX [name] (...)
             const keyMatch = clause.match(
                 new RegExp(
-                    `\\bADD\\s+${CONSTRAINT_PREFIX}(PRIMARY\\s+KEY|UNIQUE)(?:\\s+(?:NON)?CLUSTERED)?\\s*\\(([^)]+)\\)`,
+                    `\\bADD\\s+(?:CONSTRAINT\\s+(${ID_PART})\\s+)?(PRIMARY\\s+KEY|UNIQUE(?:\\s+(?:KEY|INDEX))?|KEY|INDEX)\\b(?:\\s+(?:NON)?CLUSTERED)?(?:\\s+(?!USING\\b)(${ID_PART}))?(?:\\s+USING\\s+\\w+)?\\s*\\((?=\\s*[A-Za-z_\`"[])`,
                     'i'
                 )
             );
             if (keyMatch) {
+                const kind = /^PRIMARY/i.test(keyMatch[2])
+                    ? 'primary_key'
+                    : /^UNIQUE/i.test(keyMatch[2])
+                      ? 'unique'
+                      : 'index';
+                const name = keyMatch[1] || keyMatch[3];
                 this.pendingKeys.push({
                     tableName,
-                    kind: /^PRIMARY/i.test(keyMatch[1]) ? 'primary_key' : 'unique',
-                    columns: this.extractColumnList(`(${keyMatch[2]})`),
+                    kind,
+                    columns: this.extractColumnList(
+                        clause.slice(keyMatch.index + keyMatch[0].length - 1)
+                    ),
+                    name: name && this.unquote(name),
                 });
+            }
+        }
+    }
+
+    // ──────────────────────────────────────────────
+    // Enum types
+    // ──────────────────────────────────────────────
+
+    /**
+     * Parse a PostgreSQL CREATE TYPE name AS ENUM ('a', 'b'). Other kinds of type (composite,
+     * range, domain) have no equivalent in the schema and are ignored.
+     * @param {string} stmt
+     */
+    parseCreateType(stmt) {
+        const match = stmt.match(
+            new RegExp(`^\\s*CREATE\\s+TYPE\\s+(${ID})\\s+AS\\s+ENUM\\s*\\(`, 'i')
+        );
+        if (!match) return;
+        const name = this.tableNameOf(match[1]);
+        this.enums[name] = this.enumLiterals(stmt.slice(match.index + match[0].length - 1));
+        this.enumKeys[name] = this.foldedName(match[1]);
+    }
+
+    /**
+     * The name PostgreSQL stores for a possibly qualified identifier's last part: a quoted
+     * name as written, an unquoted one in lower case.
+     * @param {string} qualified
+     * @returns {string}
+     */
+    foldedName(qualified) {
+        const parts = qualified.match(new RegExp(ID_PART, 'g'));
+        const last = parts[parts.length - 1];
+        return /^["`[]/.test(last) ? this.unquote(last) : last.toLowerCase();
+    }
+
+    /**
+     * Read an enum's ('a', 'it''s', ...) value list.
+     * @param {string} text - Text starting at the list's "("
+     * @returns {string[]} The values, unquoted
+     */
+    enumLiterals(text) {
+        const close = this.findClosingParen(text, 0);
+        if (close === -1) throw new Error('Malformed ENUM value list');
+        const values = this.splitTopLevel(text.slice(1, close), ',').map(item => {
+            const literal = item.match(/^[EN]?'((?:[^']|'')*)'$/is);
+            if (!literal) throw new Error(`Unsupported ENUM value ${item}`);
+            return literal[1].replace(/''/g, "'");
+        });
+        if (!values.length) throw new Error('ENUM has no values');
+        return values;
+    }
+
+    /**
+     * Add an inline (MySQL) enum under `name`, or `name_2`, ... if another enum with
+     * different values has that name.
+     * @param {string} name - Preferred enum name
+     * @param {string[]} values
+     * @returns {string} The name used
+     */
+    addInlineEnum(name, values) {
+        let unique = name;
+        for (
+            let n = 2;
+            Object.hasOwn(this.enums, unique) &&
+            JSON.stringify(this.enums[unique]) !== JSON.stringify(values);
+            n++
+        ) {
+            unique = `${name}_${n}`;
+        }
+        this.enums[unique] = values;
+        return unique;
+    }
+
+    /**
+     * Point column types that name a CREATE TYPE enum (quoted or schema-qualified) at the
+     * enum's name as declared. Names match as PostgreSQL resolves them: unquoted names are
+     * folded to lower case, quoted ones must match exactly.
+     */
+    applyEnumTypes() {
+        const names = Object.keys(this.enums);
+        if (!names.length) return;
+        const identifier = new RegExp(`^${ID}$`);
+        for (const table of Object.values(this.tables)) {
+            for (const column of table.columns) {
+                if (names.includes(column.type) || !identifier.test(column.type)) continue;
+                const key = this.foldedName(column.type);
+                const name = Object.keys(this.enumKeys).find(n => this.enumKeys[n] === key);
+                if (name) column.type = name;
             }
         }
     }
@@ -491,20 +614,84 @@ export class SQLParser {
      * @param {string} stmt
      */
     parseCreateIndex(stmt) {
+        // The index name is optional in PostgreSQL (CREATE INDEX ON t (a))
         const match = stmt.match(
             new RegExp(
-                `CREATE\\s+(UNIQUE\\s+)?(?:(?:NON)?CLUSTERED\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${ID_PART})\\s+ON\\s+(${ID})\\s*\\(([^)]+)\\)`,
+                `CREATE\\s+(UNIQUE\\s+)?(?:(?:NON)?CLUSTERED\\s+)?INDEX\\s+(?:CONCURRENTLY\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:(?!ON\\b)(${ID})\\s+)?ON\\s+(?:ONLY\\s+)?(${ID})\\s*(?:USING\\s+\\w+\\s*)?\\(`,
                 'i'
             )
         );
         if (!match) return;
 
         const isUnique = !!match[1];
-        const indexName = this.unquote(match[2]);
+        const indexName = match[2] ? this.tableNameOf(match[2]) : undefined;
         const tableName = this.tableNameOf(match[3]);
-        const columns = this.extractColumnList(`(${match[4]})`);
+        const list = stmt.slice(match.index + match[0].length - 1);
+        const columns = this.extractColumnList(list);
+        // A partial index (WHERE ...) is stricter than the schema could say
+        const close = this.findClosingParen(list, 0);
+        const unsupported =
+            close !== -1 && /\bWHERE\b/i.test(list.slice(close + 1))
+                ? 'partial indexes (WHERE) are not supported'
+                : undefined;
 
+        this.pendingIndexes.push({ indexName, tableName, columns, isUnique, unsupported });
+    }
+
+    /**
+     * Queue a table-level index or composite UNIQUE from CREATE TABLE, named after its
+     * CONSTRAINT name or MySQL's `[UNIQUE] KEY|INDEX name (...)`.
+     * @param {string} def - Constraint text
+     * @param {string} tableName
+     * @param {string[]} columns
+     * @param {boolean} isUnique
+     */
+    pushIndex(def, tableName, columns, isUnique) {
+        const named =
+            def.match(new RegExp(`^CONSTRAINT\\s+(${ID_PART})`, 'i')) ||
+            def.match(
+                new RegExp(
+                    `^(?:UNIQUE\\s+)?(?:KEY|INDEX)\\s+(?!USING\\b|(?:NON)?CLUSTERED\\b)(${ID_PART})\\s*(?:(?:USING\\s+\\w+|(?:NON)?CLUSTERED)\\s*)?\\(`,
+                    'i'
+                )
+            );
+        const indexName = named ? this.unquote(named[1]) : undefined;
         this.pendingIndexes.push({ indexName, tableName, columns, isUnique });
+    }
+
+    /**
+     * Add the queued indexes to their tables' `indexes` lists. A partial index, or one on an
+     * expression rather than columns, is skipped.
+     * @param {string[]} errors
+     */
+    applyPendingIndexes(errors) {
+        for (const ix of this.pendingIndexes) {
+            const label = ix.indexName ? `Index "${ix.indexName}"` : 'Index';
+            const table = this.tables[ix.tableName];
+            if (!table) {
+                errors.push(`${label} references unknown table "${ix.tableName}"`);
+                continue;
+            }
+            if (ix.unsupported) {
+                errors.push(`${label} on "${ix.tableName}" skipped: ${ix.unsupported}`);
+                continue;
+            }
+            const cols = ix.columns.map(name =>
+                table.columns.find(c => c.name.toLowerCase() === name.toLowerCase())
+            );
+            const missing = ix.columns.find((_, i) => !cols[i]);
+            if (missing !== undefined) {
+                errors.push(
+                    `${label} on "${ix.tableName}" skipped: no column "${missing}" (expression indexes are not supported)`
+                );
+                continue;
+            }
+            const entry = { columns: cols.map(c => c.name) };
+            if (ix.isUnique) entry.unique = true;
+            if (ix.indexName) entry.name = ix.indexName;
+            if (!table.indexes) table.indexes = [];
+            table.indexes.push(entry);
+        }
     }
 
     // ──────────────────────────────────────────────
@@ -546,7 +733,34 @@ export class SQLParser {
                 );
                 continue;
             }
-            // The schema has no composite foreign key: each column is linked to its positional counterpart
+            const findColumn = (tbl, name) =>
+                tbl && tbl.columns.find(c => c.name.toLowerCase() === name.toLowerCase());
+            if (fk.columns.length > 1) {
+                // A composite foreign key goes in the table-level foreign_keys list as one entry
+                const cols = fk.columns.map(name => findColumn(table, name));
+                const missing = fk.columns.filter((_, i) => !cols[i]);
+                missing.forEach(columnName => {
+                    errors.push(
+                        `ALTER TABLE references unknown column "${columnName}" in table "${fk.tableName}"`
+                    );
+                });
+                if (missing.length) continue;
+                const entry = {
+                    columns: cols.map(c => c.name),
+                    references: {
+                        table: refTableName,
+                        columns: refColumns.map(
+                            name => findColumn(declaredRefTable, name)?.name || name
+                        ),
+                    },
+                    cardinality: 'many-to-one',
+                };
+                if (fk.onDelete) entry.on_delete = fk.onDelete;
+                if (fk.onUpdate) entry.on_update = fk.onUpdate;
+                if (!table.foreign_keys) table.foreign_keys = [];
+                table.foreign_keys.push(entry);
+                continue;
+            }
             fk.columns.forEach((columnName, i) => {
                 const refCol =
                     declaredRefTable &&
@@ -574,7 +788,7 @@ export class SQLParser {
     }
 
     /**
-     * Apply primary key / unique constraints that were declared via ALTER TABLE.
+     * Apply primary key / unique constraints and indexes that were declared via ALTER TABLE.
      * @param {string[]} errors
      */
     applyPendingKeys(errors) {
@@ -584,8 +798,16 @@ export class SQLParser {
                 errors.push(`ALTER TABLE references unknown table "${key.tableName}"`);
                 continue;
             }
-            // A composite UNIQUE makes the combination unique, not each column
-            if (key.kind === 'unique' && key.columns.length > 1) continue;
+            // An index, or a composite UNIQUE (the combination is unique, not each column)
+            if (key.kind === 'index' || (key.kind === 'unique' && key.columns.length > 1)) {
+                this.pendingIndexes.push({
+                    indexName: key.name,
+                    tableName: key.tableName,
+                    columns: key.columns,
+                    isUnique: key.kind === 'unique',
+                });
+                continue;
+            }
             for (const columnName of key.columns) {
                 const col = table.columns.find(
                     c => c.name.toLowerCase() === columnName.toLowerCase()
@@ -791,12 +1013,14 @@ export class SQLParser {
      * @returns {string[]}
      */
     extractColumnList(text) {
-        const match = text.match(/\(([^)]+)\)/);
-        if (!match) return [];
-        // First identifier of each item, so "id ASC" → id
-        return match[1].split(',').map(c => {
-            const id = c.trim().match(new RegExp(`^${ID_PART}`));
-            return this.unquote(id ? id[0] : c);
+        const open = text.indexOf('(');
+        const close = open === -1 ? -1 : this.findClosingParen(text, open);
+        if (close === -1) return [];
+        // First identifier of each item, so "id ASC" → id and a MySQL prefix "name(10)" → name;
+        // an expression such as lower(email) is kept whole, so it names no column
+        return this.splitTopLevel(text.slice(open + 1, close), ',').map(c => {
+            const id = c.trim().match(new RegExp(`^(${ID_PART})(\\s*\\(\\s*\\d+\\s*\\))?(\\s|$)`));
+            return this.unquote(id ? id[1] : c);
         });
     }
 
@@ -882,6 +1106,15 @@ export class SQLParser {
         lines.push(`# dialect: ${schema.dialect || 'postgresql'}`);
         lines.push(`# imported: ${new Date().toISOString()}`);
         lines.push('');
+        const enumNames = Object.keys(schema.enums || {});
+        if (enumNames.length) {
+            lines.push('enums:');
+            for (const name of enumNames) {
+                const values = schema.enums[name].map(v => this.yamlScalar(v));
+                lines.push(`  ${this.yamlScalar(name)}: [${values.join(', ')}]`);
+            }
+            lines.push('');
+        }
         lines.push('tables:');
 
         for (const [tableName, tableData] of Object.entries(schema.tables)) {
@@ -923,6 +1156,27 @@ export class SQLParser {
                     if (col.foreign_key.on_update) {
                         lines.push(`          on_update: ${col.foreign_key.on_update}`);
                     }
+                }
+            }
+            const list = names => `[${names.map(n => this.yamlScalar(n)).join(', ')}]`;
+            if (tableData.foreign_keys?.length) {
+                lines.push(`    foreign_keys:`);
+                for (const fk of tableData.foreign_keys) {
+                    lines.push(`      - columns: ${list(fk.columns)}`);
+                    lines.push(`        references:`);
+                    lines.push(`          table: ${this.yamlScalar(fk.references.table)}`);
+                    lines.push(`          columns: ${list(fk.references.columns)}`);
+                    lines.push(`        cardinality: "${fk.cardinality || 'many-to-one'}"`);
+                    if (fk.on_delete) lines.push(`        on_delete: ${fk.on_delete}`);
+                    if (fk.on_update) lines.push(`        on_update: ${fk.on_update}`);
+                }
+            }
+            if (tableData.indexes?.length) {
+                lines.push(`    indexes:`);
+                for (const ix of tableData.indexes) {
+                    lines.push(`      - columns: ${list(ix.columns)}`);
+                    if (ix.unique) lines.push(`        unique: true`);
+                    if (ix.name) lines.push(`        name: ${this.yamlScalar(ix.name)}`);
                 }
             }
             lines.push('');

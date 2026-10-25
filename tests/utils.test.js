@@ -11,9 +11,16 @@ import {
     escapeHtml,
     patchTableViewYaml,
     zoomAnchoredPan,
+    pinchTransform,
     lintSchema,
     upsertView,
     replaceTopLevelYamlBlock,
+    searchTables,
+    parseSourceUrl,
+    fileNameFromUrl,
+    tableForeignKeys,
+    tableIndexes,
+    enumValues,
 } from '../js/utils.js';
 import jsyaml from 'js-yaml';
 
@@ -291,7 +298,7 @@ describe('Utility Functions', () => {
             expect(result.warnings.some(w => w.includes('no primary key'))).toBe(true);
         });
 
-        test('should warn when table has multiple primary keys', () => {
+        test('treats several primary_key columns as one composite key, without a warning', () => {
             const data = {
                 tables: {
                     users: {
@@ -304,7 +311,7 @@ describe('Utility Functions', () => {
             };
             const result = validateYAML(data);
             expect(result.valid).toBe(true);
-            expect(result.warnings.some(w => w.includes('primary key columns'))).toBe(true);
+            expect(result.warnings).toEqual([]);
         });
 
         test('should warn when a table belongs to multiple groups', () => {
@@ -735,6 +742,42 @@ describe('zoomAnchoredPan', () => {
     });
 });
 
+describe('pinchTransform', () => {
+    const pan = { x: 40, y: -20 };
+    const mid = { x: 300, y: 200 };
+
+    test('keeps the gesture midpoint fixed in world space when fingers spread', () => {
+        const world = { x: (mid.x - pan.x) / 1, y: (mid.y - pan.y) / 1 };
+        const next = pinchTransform(1, pan, mid, mid, 100, 200, 0.1, 3);
+        expect(next.zoom).toBeCloseTo(2);
+        expect(next.pan.x + world.x * next.zoom).toBeCloseTo(mid.x);
+        expect(next.pan.y + world.y * next.zoom).toBeCloseTo(mid.y);
+    });
+
+    test('zooms out when fingers move together', () => {
+        expect(pinchTransform(1, pan, mid, mid, 200, 100, 0.1, 3).zoom).toBeCloseTo(0.5);
+    });
+
+    test('clamps to the zoom limits', () => {
+        expect(pinchTransform(1, pan, mid, mid, 10, 1000, 0.1, 3).zoom).toBe(3);
+        expect(pinchTransform(1, pan, mid, mid, 1000, 10, 0.1, 3).zoom).toBe(0.1);
+    });
+
+    test('is a no-op when nothing moves', () => {
+        expect(pinchTransform(1.5, pan, mid, mid, 120, 120, 0.1, 3)).toEqual({
+            zoom: 1.5,
+            pan,
+        });
+    });
+
+    test('follows the midpoint when the fingers drag without spreading', () => {
+        const moved = { x: mid.x + 30, y: mid.y - 10 };
+        const next = pinchTransform(1, pan, mid, moved, 100, 100, 0.1, 3);
+        expect(next.zoom).toBe(1);
+        expect(next.pan).toEqual({ x: pan.x + 30, y: pan.y - 10 });
+    });
+});
+
 describe('lintSchema', () => {
     const pk = (name = 'id', type = 'INTEGER') => ({ name, type, primary_key: true });
     const fk = (name, type, table, column = 'id') => ({
@@ -896,5 +939,510 @@ describe('lintSchema', () => {
         test('skips the comparison when either type is missing', () => {
             expect(mismatches(undefined, 'INTEGER')).toEqual([]);
         });
+    });
+});
+
+describe('searchTables', () => {
+    const tables = {
+        users: {
+            description: 'Registered accounts',
+            columns: [
+                { name: 'id', type: 'INTEGER' },
+                { name: 'email', type: 'VARCHAR(255)', description: 'Login address' },
+            ],
+        },
+        orders: {
+            columns: [
+                { name: 'id', type: 'INTEGER' },
+                { name: 'user_id', type: 'INTEGER' },
+                { name: 'placed_at', type: 'TIMESTAMP' },
+            ],
+        },
+        customers: { columns: [{ name: 'EMAIL_ADDRESS', type: 'TEXT' }] },
+    };
+
+    it('matches table names, with no column matches', () => {
+        expect(searchTables(tables, 'ORDER')).toEqual({ tables: ['orders'], columns: {} });
+    });
+
+    it('matches column names case-insensitively and reports the columns', () => {
+        expect(searchTables(tables, 'email')).toEqual({
+            tables: ['users', 'customers'],
+            columns: { users: ['email'], customers: ['EMAIL_ADDRESS'] },
+        });
+    });
+
+    it('matches table and column descriptions', () => {
+        expect(searchTables(tables, 'accounts').tables).toEqual(['users']);
+        expect(searchTables(tables, 'login').columns).toEqual({ users: ['email'] });
+    });
+
+    it('reports both a table-name hit and its matching columns', () => {
+        expect(searchTables(tables, 'user')).toEqual({
+            tables: ['users', 'orders'],
+            columns: { orders: ['user_id'] },
+        });
+    });
+
+    it('narrows to table names with table:', () => {
+        expect(searchTables(tables, 'table:user')).toEqual({ tables: ['users'], columns: {} });
+        expect(searchTables(tables, 'table:accounts').tables).toEqual([]);
+    });
+
+    it('narrows to column names with col:', () => {
+        expect(searchTables(tables, 'col:user')).toEqual({
+            tables: ['orders'],
+            columns: { orders: ['user_id'] },
+        });
+        expect(searchTables(tables, 'col:login').tables).toEqual([]);
+    });
+
+    it('narrows to column types with type:', () => {
+        expect(searchTables(tables, 'TYPE:varchar')).toEqual({
+            tables: ['users'],
+            columns: { users: ['email'] },
+        });
+    });
+
+    it('returns nothing for an empty term or missing tables', () => {
+        expect(searchTables(tables, 'col:')).toEqual({ tables: [], columns: {} });
+        expect(searchTables(undefined, 'id')).toEqual({ tables: [], columns: {} });
+        expect(searchTables({ t: {} }, 'x').tables).toEqual([]);
+    });
+});
+
+describe('parseSourceUrl', () => {
+    test('accepts an https URL and returns it normalised', () => {
+        expect(parseSourceUrl('  https://raw.githubusercontent.com/o/r/main/er.yml ')).toEqual({
+            url: 'https://raw.githubusercontent.com/o/r/main/er.yml',
+            error: null,
+        });
+    });
+
+    test('keeps the query string', () => {
+        expect(parseSourceUrl('https://example.com/schema?token=abc&v=1').url).toBe(
+            'https://example.com/schema?token=abc&v=1'
+        );
+    });
+
+    test.each([
+        ['http://example.com/er.yml', 'https'],
+        ['ftp://example.com/er.yml', 'https'],
+        ['file:///etc/passwd', 'https'],
+        ['javascript:alert(1)', 'https'],
+        ['data:text/plain,tables:', 'https'],
+    ])('rejects a non-https URL: %s', (raw, expected) => {
+        const result = parseSourceUrl(raw);
+        expect(result.url).toBeNull();
+        expect(result.error).toContain(expected);
+    });
+
+    test('rejects URLs that do not parse', () => {
+        expect(parseSourceUrl('not a url').url).toBeNull();
+        expect(parseSourceUrl('/relative/er.yml').url).toBeNull();
+    });
+
+    test('rejects empty and missing values', () => {
+        expect(parseSourceUrl('').url).toBeNull();
+        expect(parseSourceUrl('   ').url).toBeNull();
+        expect(parseSourceUrl(null).url).toBeNull();
+        expect(parseSourceUrl(undefined).url).toBeNull();
+    });
+
+    test('rejects credentials in the URL', () => {
+        const result = parseSourceUrl('https://user:pass@example.com/er.yml');
+        expect(result.url).toBeNull();
+        expect(result.error).toContain('credentials');
+    });
+});
+
+describe('fileNameFromUrl', () => {
+    test('returns the last path segment', () => {
+        expect(fileNameFromUrl('https://example.com/a/b/schema.sql')).toBe('schema.sql');
+    });
+
+    test('ignores the query string and fragment', () => {
+        expect(fileNameFromUrl('https://example.com/er.dbml?raw=1#top')).toBe('er.dbml');
+    });
+
+    test('decodes percent-encoded names', () => {
+        expect(fileNameFromUrl('https://example.com/my%20schema.mmd')).toBe('my schema.mmd');
+    });
+
+    test('returns an empty string when the path has no file name', () => {
+        expect(fileNameFromUrl('https://example.com/')).toBe('');
+        expect(fileNameFromUrl('https://example.com/dir/')).toBe('');
+    });
+
+    test('returns an empty string for an invalid URL', () => {
+        expect(fileNameFromUrl('nope')).toBe('');
+    });
+});
+
+describe('composite foreign keys (#173)', () => {
+    const schema = () => ({
+        tables: {
+            order_lines: {
+                columns: [
+                    { name: 'order_id', type: 'INT', primary_key: true },
+                    { name: 'line_no', type: 'INT', primary_key: true },
+                ],
+            },
+            shipments: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'order_id', type: 'INT' },
+                    { name: 'line_no', type: 'INT' },
+                ],
+                foreign_keys: [
+                    {
+                        columns: ['order_id', 'line_no'],
+                        references: { table: 'order_lines', columns: ['order_id', 'line_no'] },
+                        cardinality: 'many-to-one',
+                        on_delete: 'CASCADE',
+                    },
+                ],
+            },
+        },
+    });
+
+    describe('tableForeignKeys', () => {
+        test('lists column-level and table-level FKs in one shape', () => {
+            const table = schema().tables.shipments;
+            table.columns.push({
+                name: 'carrier_id',
+                type: 'INT',
+                foreign_key: { table: 'carriers', column: 'id', cardinality: 'one-to-one' },
+            });
+            expect(tableForeignKeys(table)).toEqual([
+                {
+                    columns: ['carrier_id'],
+                    refTable: 'carriers',
+                    refColumns: ['id'],
+                    cardinality: 'one-to-one',
+                    on_delete: undefined,
+                    on_update: undefined,
+                    tableLevel: false,
+                },
+                {
+                    columns: ['order_id', 'line_no'],
+                    refTable: 'order_lines',
+                    refColumns: ['order_id', 'line_no'],
+                    cardinality: 'many-to-one',
+                    on_delete: 'CASCADE',
+                    on_update: undefined,
+                    tableLevel: true,
+                },
+            ]);
+        });
+
+        test('skips malformed entries and tolerates missing tables', () => {
+            expect(tableForeignKeys(undefined)).toEqual([]);
+            expect(
+                tableForeignKeys({
+                    columns: [{ name: 'a', foreign_key: 'x' }],
+                    foreign_keys: [null, { columns: [] }, { columns: ['a'] }],
+                })
+            ).toEqual([]);
+        });
+    });
+
+    describe('validateYAML', () => {
+        test('accepts a composite FK onto a composite primary key', () => {
+            const result = validateYAML(schema());
+            expect(result.errors).toEqual([]);
+            expect(result.warnings).toEqual([]);
+        });
+
+        test('reports mismatched column counts', () => {
+            const data = schema();
+            data.tables.shipments.foreign_keys[0].references.columns = ['order_id'];
+            const { valid, errors } = validateYAML(data);
+            expect(valid).toBe(false);
+            expect(errors).toEqual([
+                'Foreign key 1 in "foreign_keys" of table "shipments" has 2 column(s) but references 1',
+            ]);
+        });
+
+        test('reports missing referenced table, referenced columns and own columns', () => {
+            const missingTable = schema();
+            missingTable.tables.shipments.foreign_keys[0].references.table = 'nope';
+            expect(validateYAML(missingTable).errors).toEqual([
+                'Foreign key 1 in "foreign_keys" of table "shipments" references non-existent table "nope"',
+            ]);
+
+            const missingColumns = schema();
+            missingColumns.tables.shipments.foreign_keys[0].columns = ['order_id', 'line'];
+            missingColumns.tables.shipments.foreign_keys[0].references.columns = [
+                'order_id',
+                'line',
+            ];
+            expect(validateYAML(missingColumns).errors).toEqual([
+                'Foreign key 1 in "foreign_keys" of table "shipments" lists non-existent column "line"',
+                'Foreign key 1 in "foreign_keys" of table "shipments" references non-existent column "line" on table "order_lines"',
+            ]);
+        });
+
+        test('reports malformed lists and entries', () => {
+            const notList = schema();
+            notList.tables.shipments.foreign_keys = { columns: ['order_id'] };
+            expect(validateYAML(notList).errors).toEqual([
+                '"foreign_keys" in table "shipments" must be a list',
+            ]);
+
+            const badEntry = schema();
+            badEntry.tables.shipments.foreign_keys = ['x', { columns: 'order_id' }];
+            expect(validateYAML(badEntry).errors).toEqual([
+                'Foreign key 1 in "foreign_keys" of table "shipments" must be an object',
+                'Foreign key 2 in "foreign_keys" of table "shipments" must have a non-empty "columns" list of column names',
+                'Foreign key 2 in "foreign_keys" of table "shipments" is missing a "references" mapping with table and columns',
+            ]);
+        });
+
+        test('warns about an invalid cardinality', () => {
+            const data = schema();
+            data.tables.shipments.foreign_keys[0].cardinality = 'lots';
+            const { valid, warnings } = validateYAML(data);
+            expect(valid).toBe(true);
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]).toMatch(/^Invalid cardinality "lots" in foreign key 1/);
+        });
+    });
+
+    describe('lintSchema', () => {
+        test('a composite FK links its tables and has no findings when clean', () => {
+            expect(lintSchema(schema())).toEqual([]);
+        });
+
+        test('checks each column pair for a missing target or a type mismatch', () => {
+            const data = schema();
+            data.tables.shipments.columns[2].type = 'VARCHAR(10)';
+            data.tables.order_lines.columns.pop();
+            data.tables.order_lines.columns.push({ name: 'line', type: 'INT' });
+            const findings = lintSchema(data).filter(f => f.code.startsWith('fk-'));
+            expect(findings).toEqual([
+                {
+                    severity: 'error',
+                    code: 'fk-missing-column',
+                    table: 'shipments',
+                    column: 'line_no',
+                    message:
+                        'shipments.line_no references missing column "line_no" on table "order_lines"',
+                },
+            ]);
+
+            const mismatch = schema();
+            mismatch.tables.shipments.columns[2].type = 'VARCHAR(10)';
+            expect(lintSchema(mismatch).map(f => [f.code, f.column])).toEqual([
+                ['fk-type-mismatch', 'line_no'],
+            ]);
+        });
+
+        test('reports a composite FK to a missing table once', () => {
+            const data = schema();
+            data.tables.shipments.foreign_keys[0].references.table = 'gone';
+            const missing = lintSchema(data).filter(f => f.code === 'fk-missing-table');
+            expect(missing).toEqual([
+                {
+                    severity: 'error',
+                    code: 'fk-missing-table',
+                    table: 'shipments',
+                    column: 'order_id',
+                    message: 'shipments (order_id, line_no) references missing table "gone"',
+                },
+            ]);
+        });
+    });
+});
+
+describe('table indexes (#174)', () => {
+    const schema = () => ({
+        tables: {
+            person: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'first_name', type: 'TEXT' },
+                    { name: 'last_name', type: 'TEXT' },
+                ],
+                indexes: [
+                    { columns: ['last_name', 'first_name'], name: 'ix_person_name' },
+                    { columns: ['first_name', 'last_name'], unique: true },
+                ],
+            },
+        },
+    });
+
+    test('tableIndexes skips malformed entries and tolerates missing tables', () => {
+        expect(tableIndexes(undefined)).toEqual([]);
+        expect(tableIndexes({ indexes: 'x' })).toEqual([]);
+        expect(
+            tableIndexes({ indexes: [null, { columns: [] }, { columns: 'a' }, { columns: ['a'] }] })
+        ).toEqual([{ columns: ['a'] }]);
+    });
+
+    test('validateYAML accepts indexes over existing columns', () => {
+        const result = validateYAML(schema());
+        expect(result.errors).toEqual([]);
+        expect(result.warnings).toEqual([]);
+    });
+
+    test('validateYAML reports an index on a column the table does not have', () => {
+        const data = schema();
+        data.tables.person.indexes[1].columns = ['first_name', 'surname'];
+        const { valid, errors } = validateYAML(data);
+        expect(valid).toBe(false);
+        expect(errors).toEqual([
+            'Index 2 in "indexes" of table "person" lists non-existent column "surname"',
+        ]);
+    });
+
+    test('validateYAML reports malformed lists and entries', () => {
+        const notList = schema();
+        notList.tables.person.indexes = { columns: ['id'] };
+        expect(validateYAML(notList).errors).toEqual([
+            '"indexes" in table "person" must be a list',
+        ]);
+
+        const badEntry = schema();
+        badEntry.tables.person.indexes = ['x', { columns: [] }, { name: 'ix' }];
+        expect(validateYAML(badEntry).errors).toEqual([
+            'Index 1 in "indexes" of table "person" must be an object',
+            'Index 2 in "indexes" of table "person" must have a non-empty "columns" list of column names',
+            'Index 3 in "indexes" of table "person" must have a non-empty "columns" list of column names',
+        ]);
+    });
+});
+
+describe('table indexes - unique, name and duplicate names (#174)', () => {
+    const data = indexes => ({
+        tables: {
+            a: { columns: [{ name: 'id', type: 'INT', primary_key: true }], indexes },
+            b: {
+                columns: [{ name: 'id', type: 'INT', primary_key: true }],
+                indexes: [{ columns: ['id'], name: 'ix_id' }],
+            },
+        },
+    });
+
+    test('reports a non-boolean unique and a non-string or empty name', () => {
+        expect(validateYAML(data([{ columns: ['id'], unique: 'yes', name: 5 }])).errors).toEqual([
+            'Index 1 in "indexes" of table "a" has a "unique" that is not true or false',
+            'Index 1 in "indexes" of table "a" has a "name" that is not a non-empty string',
+        ]);
+        expect(validateYAML(data([{ columns: ['id'], name: '' }])).errors).toEqual([
+            'Index 1 in "indexes" of table "a" has a "name" that is not a non-empty string',
+        ]);
+    });
+
+    test('warns when an index name is used more than once', () => {
+        const result = validateYAML(data([{ columns: ['id'], name: 'ix_id' }]));
+        expect(result.valid).toBe(true);
+        expect(result.warnings).toEqual([
+            'Index name "ix_id" is used more than once (a, b); PostgreSQL and SQLite need index names to be unique',
+        ]);
+        expect(validateYAML(data([{ columns: ['id'], name: 'ix_a' }])).warnings).toEqual([]);
+    });
+});
+
+describe('enum types (#175)', () => {
+    const data = (enums, statusType = 'order_status') => ({
+        enums,
+        tables: {
+            orders: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'status', type: statusType },
+                ],
+            },
+        },
+    });
+
+    test('a column may name a defined enum', () => {
+        const result = validateYAML(data({ order_status: ['pending', 'paid'] }));
+        expect(result.errors).toEqual([]);
+        expect(result.warnings).toEqual([]);
+    });
+
+    test('warns about a type that looks like an undefined enum', () => {
+        const result = validateYAML(data(undefined));
+        expect(result.valid).toBe(true);
+        expect(result.warnings).toEqual([
+            'Column "status" in table "orders" has type "order_status", which looks like an enum that "enums" does not define',
+        ]);
+    });
+
+    test('warns about an enum name in the wrong case', () => {
+        const result = validateYAML(data({ Mood: ['sad', 'ok'] }, 'mood'));
+        expect(result.warnings).toEqual([
+            'Column "status" in table "orders" has type "mood"; enum names are case-sensitive — did you mean "Mood"?',
+        ]);
+    });
+
+    test('does not warn about built-in types', () => {
+        for (const type of ['TEXT', 'VARCHAR(20)', 'timestamp_tz', 'DOUBLE PRECISION']) {
+            expect(validateYAML(data(undefined, type)).warnings).toEqual([]);
+        }
+    });
+
+    test('rejects a malformed enums block', () => {
+        expect(validateYAML(data(['a'])).errors).toEqual([
+            '"enums" must be a mapping of enum names to lists of values',
+        ]);
+        expect(validateYAML(data({ order_status: [] })).errors).toEqual([
+            'Enum "order_status" must be a non-empty list of string values (quote values such as 1 or true)',
+        ]);
+        expect(validateYAML(data({ order_status: ['a', 1] })).valid).toBe(false);
+    });
+
+    test('description must be a string', () => {
+        const model = data({ order_status: ['a'] });
+        expect(validateYAML({ ...model, description: 'Shop' }).valid).toBe(true);
+        expect(validateYAML({ ...model, description: ['x'] }).errors).toEqual([
+            '"description" must be a string',
+        ]);
+    });
+
+    test('enumValues looks an enum up by exact name', () => {
+        const enums = { order_status: ['pending'], bad: 'x' };
+        expect(enumValues(enums, 'order_status')).toEqual(['pending']);
+        expect(enumValues(enums, 'ORDER_STATUS')).toBeNull();
+        expect(enumValues(enums, 'bad')).toBeNull();
+        expect(enumValues(enums, 'toString')).toBeNull();
+        expect(enumValues(undefined, 'order_status')).toBeNull();
+    });
+});
+
+describe('enum reference warnings - built-in types (#175)', () => {
+    const warningsFor = type =>
+        validateYAML({
+            tables: {
+                t: {
+                    columns: [
+                        { name: 'id', type: 'INT', primary_key: true },
+                        { name: 'c', type },
+                    ],
+                },
+            },
+        }).warnings;
+
+    test('multi-word types joined with underscores (as Mermaid exports them) do not warn', () => {
+        for (const type of [
+            'DOUBLE_PRECISION',
+            'character_varying',
+            'timestamp_with_time_zone',
+            'TIME_WITHOUT_TIME_ZONE',
+            'bit_varying',
+            'int_unsigned',
+            'BIGINT_UNSIGNED_ZEROFILL',
+            'BINARY_FLOAT',
+            'binary_double',
+        ]) {
+            expect(warningsFor(type)).toEqual([]);
+        }
+    });
+
+    test('other underscore names still warn', () => {
+        expect(warningsFor('order_status')).toHaveLength(1);
+        expect(warningsFor('double_trouble')).toHaveLength(1);
     });
 });

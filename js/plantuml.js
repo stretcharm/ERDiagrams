@@ -3,6 +3,8 @@
 // entity (information engineering) notation. Returns warnings describing
 // anything PlantUML can't represent.
 
+import { tableForeignKeys } from './utils.js?v=20261024-175-2';
+
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // Words that would be read as PlantUML keywords if used as a bare entity name
 const RESERVED = new Set([
@@ -89,19 +91,21 @@ export class PlantUmlConverter {
         const relationships = [];
         const missing = [];
         for (const [name, table] of Object.entries(tables)) {
-            for (const col of table.columns || []) {
-                const fk = col.foreign_key;
-                if (!fk || !fk.table) continue;
+            // One relationship per FK; a composite FK is labelled with all its columns
+            for (const fk of tableForeignKeys(table)) {
+                if (!fk.refTable) continue;
+                const label = fk.columns.join(', ');
                 if (fk.on_delete || fk.on_update) lost.add('on_delete/on_update');
-                if (!tables[fk.table]) {
-                    missing.push(`${name}.${col.name} → ${fk.table}`);
+                if (!tables[fk.refTable]) {
+                    const source = fk.columns.length > 1 ? `(${label})` : label;
+                    missing.push(`${name}.${source} → ${fk.refTable}`);
                     continue;
                 }
                 const marker =
                     CARDINALITY_TO_PLANTUML[fk.cardinality] ||
                     CARDINALITY_TO_PLANTUML['many-to-one'];
                 relationships.push(
-                    `${ids[name]} ${marker} ${ids[fk.table]} : ${oneLine(col.name)}`
+                    `${ids[name]} ${marker} ${ids[fk.refTable]} : ${oneLine(label)}`
                 );
             }
         }
@@ -130,12 +134,13 @@ export class PlantUmlConverter {
         const head = id === name ? `entity ${id} {` : `entity ${quote(name)} as ${id} {`;
         const pks = [];
         const rest = [];
+        const fkColumns = new Set(tableForeignKeys(table).flatMap(fk => fk.columns));
         for (const col of table.columns || []) {
             let line = col.primary_key || col.not_null ? '* ' : '';
             line += oneLine(col.name);
             if (col.type) line += ` : ${oneLine(col.type)}`;
             if (col.primary_key) line += ' <<PK>>';
-            if (col.foreign_key) line += ' <<FK>>';
+            if (col.foreign_key || fkColumns.has(col.name)) line += ' <<FK>>';
             if (col.unique) line += ' <<UK>>';
             (col.primary_key ? pks : rest).push(`    ${line}`);
 

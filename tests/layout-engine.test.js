@@ -1,6 +1,11 @@
 // Test Suite for Layout Engine
 
-import { LayoutEngine } from '../js/layout-engine.js';
+import {
+    LayoutEngine,
+    alignPositions,
+    distributePositions,
+    tablesInBox,
+} from '../js/layout-engine.js';
 
 describe('LayoutEngine', () => {
     let engine;
@@ -418,6 +423,24 @@ describe('LayoutEngine', () => {
             expect(visible.map(c => c.name)).toEqual(['id', 'user_id']);
         });
 
+        test('key-ref-only keeps columns of a table-level composite FK (#173)', () => {
+            engine.setRenderSettings({ columnDisplayMode: 'key-ref-only' });
+            const tableData = {
+                columns: [
+                    { name: 'id', primary_key: true },
+                    { name: 'a' },
+                    { name: 'b' },
+                    { name: 'c' },
+                ],
+                foreign_keys: [
+                    { columns: ['a', 'b'], references: { table: 't', columns: ['x', 'y'] } },
+                ],
+            };
+
+            const visible = engine.getVisibleColumnsForLayout(tableData);
+            expect(visible.map(c => c.name)).toEqual(['id', 'a', 'b']);
+        });
+
         test('per-table view.column_mode overrides the global setting', () => {
             engine.setRenderSettings({ columnDisplayMode: 'all' });
             const tableData = {
@@ -669,6 +692,40 @@ describe('LayoutEngine', () => {
         });
     });
 
+    describe('composite foreign keys (#173)', () => {
+        const tablesData = {
+            parent: { columns: [{ name: 'x' }, { name: 'y' }] },
+            child: {
+                columns: [
+                    { name: 'x' },
+                    { name: 'y' },
+                    { name: 'o_id', foreign_key: { table: 'other' } },
+                ],
+                foreign_keys: [
+                    { columns: ['x', 'y'], references: { table: 'parent', columns: ['x', 'y'] } },
+                ],
+            },
+            other: { columns: [{ name: 'id' }] },
+        };
+
+        test('a table-level composite FK yields one edge to its target', () => {
+            expect(engine._extractFkEdges(['parent', 'child', 'other'], tablesData)).toEqual([
+                { from: 'child', to: 'other' },
+                { from: 'child', to: 'parent' },
+            ]);
+        });
+
+        test('a composite FK counts as a cross-group connection', () => {
+            const groupedTables = { g1: ['child'], g2: ['other'], g3: ['parent'], g4: [] };
+            const onlyComposite = {
+                ...tablesData,
+                child: { ...tablesData.child, columns: [{ name: 'x' }, { name: 'y' }] },
+            };
+            const ordered = engine._sortGroupsByConnectivity(groupedTables, onlyComposite);
+            expect(Math.abs(ordered.indexOf('g1') - ordered.indexOf('g3'))).toBe(1);
+        });
+    });
+
     describe('_insertDummyNodes', () => {
         test('splits an edge spanning three layers into a dummy chain', () => {
             const layers = [['a'], ['b'], ['c']];
@@ -705,6 +762,109 @@ describe('LayoutEngine', () => {
             const { segments, dummyNodes } = engine._insertDummyNodes(layers, edges);
             expect(dummyNodes.size).toBe(0);
             expect(segments).toEqual([{ from: 'a', to: 'b' }]);
+        });
+    });
+
+    describe('_balanceLayers', () => {
+        const layerIndex = layers => {
+            const layerOf = new Map();
+            layers.forEach((layer, i) => layer.forEach(n => layerOf.set(n, i)));
+            return layerOf;
+        };
+
+        test('returns the layering unchanged when no layer exceeds the limit', () => {
+            const layers = [['a', 'b'], ['c']];
+            const edges = [
+                { from: 'a', to: 'c' },
+                { from: 'b', to: 'c' },
+            ];
+            expect(engine._balanceLayers(layers, edges, 4)).toBe(layers);
+        });
+
+        test('splits an oversized fan-in layer while keeping every edge pointing down', () => {
+            const sources = Array.from({ length: 20 }, (_, i) => `s${i}`);
+            const layers = [sources, ['hub']];
+            const edges = sources.map(s => ({ from: s, to: 'hub' }));
+
+            const balanced = engine._balanceLayers(layers, edges, 6);
+            const layerOf = layerIndex(balanced);
+
+            expect(balanced.flat().sort()).toEqual([...sources, 'hub'].sort());
+            balanced.forEach(layer => expect(layer.length).toBeLessThanOrEqual(6));
+            expect(layerOf.get('hub')).toBe(balanced.length - 1);
+            edges.forEach(({ from, to }) => {
+                expect(layerOf.get(from)).toBeLessThan(layerOf.get(to));
+            });
+        });
+
+        test('overflows free source tables before nodes tied to the layer above', () => {
+            // c sits right under its predecessor p; the s* tables have no
+            // predecessors, so one of them moves up instead of c (and t)
+            const layers = [['p'], ['c', 's1', 's2', 's3', 's4'], ['t']];
+            const edges = [
+                { from: 'p', to: 'c' },
+                { from: 'c', to: 't' },
+                ...['s1', 's2', 's3', 's4'].map(s => ({ from: s, to: 't' })),
+            ];
+
+            const balanced = engine._balanceLayers(layers, edges, 4);
+            const layerOf = layerIndex(balanced);
+
+            expect(balanced).toHaveLength(3);
+            expect(layerOf.get('c') - layerOf.get('p')).toBe(1);
+            expect(layerOf.get('t') - layerOf.get('c')).toBe(1);
+        });
+    });
+
+    describe('_transposeLayers', () => {
+        test('swaps adjacent nodes when that removes a crossing', () => {
+            const layers = [
+                ['a', 'b'],
+                ['x', 'y'],
+            ];
+            const segments = [
+                { from: 'a', to: 'y' },
+                { from: 'b', to: 'x' },
+            ];
+
+            engine._transposeLayers(layers, segments);
+
+            const pos = new Map();
+            layers.forEach(layer => layer.forEach((n, i) => pos.set(n, i)));
+            const crossed = (pos.get('a') - pos.get('b')) * (pos.get('y') - pos.get('x')) < 0;
+            expect(crossed).toBe(false);
+        });
+    });
+
+    describe('_alignLayerToNeighbors', () => {
+        test('pulls a node toward the median of its neighbours, ignoring an outlier', () => {
+            const center = new Map([
+                ['a', 0],
+                ['b', 100],
+                ['c', 5000],
+                ['n', 0],
+            ]);
+            const nbrs = new Map([['n', ['a', 'b', 'c']]]);
+
+            engine._alignLayerToNeighbors(['n'], center, nbrs, () => 0);
+            expect(center.get('n')).toBe(100);
+        });
+
+        test('keeps order and minimum separation when neighbours pull nodes together', () => {
+            const center = new Map([
+                ['p', 500],
+                ['n1', 0],
+                ['n2', 10],
+            ]);
+            const nbrs = new Map([
+                ['n1', ['p']],
+                ['n2', ['p']],
+            ]);
+
+            engine._alignLayerToNeighbors(['n1', 'n2'], center, nbrs, () => 300);
+            expect(center.get('n2') - center.get('n1')).toBeCloseTo(300);
+            // The pair stays centred on the shared neighbour
+            expect((center.get('n1') + center.get('n2')) / 2).toBeCloseTo(500);
         });
     });
 
@@ -831,9 +991,9 @@ describe('LayoutEngine', () => {
             }
         });
 
-        test('aligns a hub above a wrapped fan-out layer instead of a stale packed position', () => {
-            // 12 children forces the children layer to wrap into sub-rows
-            // (maxPerRow is derived from sqrt(realCount)+2, well under 12).
+        test('aligns a hub above a balanced fan-in split over several layers', () => {
+            // 12 children overflow one layer (maxPerLayer is derived from
+            // sqrt(tableCount)+2, well under 12), so they spread over layers.
             engine.setLayoutType('hierarchical');
             const childNames = Array.from({ length: 12 }, (_, i) => `child${i}`);
             const tablesData = {
@@ -860,10 +1020,170 @@ describe('LayoutEngine', () => {
             const minChildCenter = Math.min(...childCenters);
             const maxChildCenter = Math.max(...childCenters);
 
-            // The hub must align somewhere over the actual wrapped-row span of
-            // its children, not off to the side of a stale single-row packing.
+            // The hub must align somewhere over the actual span of its
+            // children, not off to the side of a stale single-row packing.
             expect(hubCenter).toBeGreaterThanOrEqual(minChildCenter - 1);
             expect(hubCenter).toBeLessThanOrEqual(maxChildCenter + 1);
+        });
+        test('splits long edges into dummy chains that never leak into positions', () => {
+            engine.setLayoutType('hierarchical');
+            const tablesData = {
+                a: { columns: [{ name: 'b_id', foreign_key: { table: 'b' } }] },
+                b: { columns: [{ name: 'c_id', foreign_key: { table: 'c' } }] },
+                c: { columns: [{ name: 'd_id', foreign_key: { table: 'd' } }] },
+                d: { columns: [] },
+                // e is pulled down next to a; its d edge spans three layers
+                e: {
+                    columns: [
+                        { name: 'b_id', foreign_key: { table: 'b' } },
+                        { name: 'd_id', foreign_key: { table: 'd' } },
+                    ],
+                },
+            };
+            const spy = jest.spyOn(engine, '_insertDummyNodes');
+
+            const positions = engine.calculateHierarchicalLayout(
+                Object.keys(tablesData),
+                tablesData
+            );
+
+            const { dummyNodes } = spy.mock.results[0].value;
+            expect(dummyNodes.size).toBe(2);
+            expect(Object.keys(positions).sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
+            spy.mockRestore();
+        });
+
+        test('keeps tables that share referencing rows together when long edges bundle', () => {
+            // 19 rows reference both lk and head: the rows overflow into several
+            // layers, so most edges become dummy chains split around the rows.
+            engine.setLayoutType('hierarchical');
+            const tablesData = { lk: { columns: [] }, head: { columns: [] } };
+            const rows = Array.from({ length: 19 }, (_, i) => `row${i}`);
+            rows.forEach(name => {
+                tablesData[name] = {
+                    columns: [
+                        { name: 'lk_id', foreign_key: { table: 'lk' } },
+                        { name: 'head_id', foreign_key: { table: 'head' } },
+                    ],
+                };
+            });
+
+            const positions = engine.calculateHierarchicalLayout(
+                Object.keys(tablesData),
+                tablesData
+            );
+            const centerX = name =>
+                positions[name].x + engine.getTableDimensions(name, tablesData[name]).width / 2;
+            const width = engine.getTableDimensions('lk', tablesData.lk).width;
+
+            // lk and head sit side by side, under the middle of the rows
+            expect(Math.abs(centerX('lk') - centerX('head'))).toBeLessThan(width * 2);
+            const rowCenters = rows.map(centerX);
+            const mid = (centerX('lk') + centerX('head')) / 2;
+            expect(mid).toBeGreaterThan(Math.min(...rowCenters));
+            expect(mid).toBeLessThan(Math.max(...rowCenters));
+        });
+
+        describe('100-table schema with FK chains, a fan-in and separate components (#36)', () => {
+            const fk = table => ({ name: `${table}_id`, foreign_key: { table } });
+            const tablesData = {};
+            // Main component: 5 chains of 6, 2 lookups, 50 tables referencing a
+            // lookup and a chain head (82 tables)
+            for (let k = 0; k < 5; k++) {
+                for (let i = 0; i < 6; i++) {
+                    tablesData[`c${k}_${i}`] = { columns: i < 5 ? [fk(`c${k}_${i + 1}`)] : [] };
+                }
+            }
+            tablesData.lk0 = { columns: [] };
+            tablesData.lk1 = { columns: [] };
+            for (let i = 0; i < 50; i++) {
+                tablesData[`f${i}`] = { columns: [fk(`lk${i % 2}`), fk(`c${i % 5}_0`)] };
+            }
+            // Second component: a 12-table tree; plus 6 unrelated tables
+            tablesData.r0 = { columns: [] };
+            for (let i = 1; i <= 11; i++) {
+                tablesData[`r${i}`] = { columns: [fk(`r${Math.floor((i - 1) / 3)}`)] };
+            }
+            for (let i = 0; i < 6; i++) tablesData[`iso${i}`] = { columns: [] };
+
+            const names = Object.keys(tablesData);
+            const mainNames = names.filter(n => /^(c|lk|f)/.test(n));
+            const treeNames = names.filter(n => n.startsWith('r'));
+            const fkEdges = names.flatMap(n =>
+                tablesData[n].columns.map(col => ({ from: n, to: col.foreign_key.table }))
+            );
+
+            let positions;
+            beforeEach(() => {
+                engine.setLayoutType('hierarchical');
+                positions = engine.calculatePositions(names, tablesData, {});
+            });
+
+            const box = list => {
+                const rects = list.map(n => ({
+                    ...positions[n],
+                    ...engine.getTableDimensions(n, tablesData[n]),
+                }));
+                return {
+                    x1: Math.min(...rects.map(r => r.x)),
+                    y1: Math.min(...rects.map(r => r.y)),
+                    x2: Math.max(...rects.map(r => r.x + r.width)),
+                    y2: Math.max(...rects.map(r => r.y + r.height)),
+                };
+            };
+            const boxesOverlap = (a, b) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+            const centerX = n =>
+                positions[n].x + engine.getTableDimensions(n, tablesData[n]).width / 2;
+
+            test('places all 100 tables without overlaps', () => {
+                expect(names).toHaveLength(100);
+                expect(Object.keys(positions).sort()).toEqual(names.slice().sort());
+                const boxes = names.map(n => box([n]));
+                for (let i = 0; i < boxes.length; i++) {
+                    for (let j = i + 1; j < boxes.length; j++) {
+                        expect(boxesOverlap(boxes[i], boxes[j])).toBe(false);
+                    }
+                }
+            });
+
+            test('places every FK owner above the table it references', () => {
+                fkEdges.forEach(({ from, to }) => {
+                    expect(positions[from].y).toBeLessThan(positions[to].y);
+                });
+            });
+
+            test('balances layer widths instead of one 50-table layer', () => {
+                const perRow = new Map();
+                mainNames.forEach(n => {
+                    perRow.set(positions[n].y, (perRow.get(positions[n].y) || 0) + 1);
+                });
+                const maxPerLayer = Math.ceil(Math.sqrt(mainNames.length)) + 2;
+                expect(Math.max(...perRow.values())).toBeLessThanOrEqual(maxPerLayer);
+            });
+
+            test('keeps FK chains vertical and tree parents over their children', () => {
+                for (let k = 0; k < 5; k++) {
+                    for (let i = 0; i < 5; i++) {
+                        const dx = centerX(`c${k}_${i}`) - centerX(`c${k}_${i + 1}`);
+                        expect(Math.abs(dx)).toBeLessThan(1);
+                    }
+                }
+                // r2's three children straddle it, so r2 sits right over r0
+                expect(Math.abs(centerX('r2') - centerX('r0'))).toBeLessThan(1);
+            });
+
+            test('lays out separate components side by side without overlap', () => {
+                const blocks = [
+                    box(mainNames),
+                    box(treeNames),
+                    ...names.filter(n => n.startsWith('iso')).map(n => box([n])),
+                ];
+                for (let i = 0; i < blocks.length; i++) {
+                    for (let j = i + 1; j < blocks.length; j++) {
+                        expect(boxesOverlap(blocks[i], blocks[j])).toBe(false);
+                    }
+                }
+            });
         });
     });
 
@@ -1049,22 +1369,37 @@ describe('LayoutEngine', () => {
             expect(after).toBeGreaterThan(before);
         });
 
-        test('never moves tables on the Y axis when the current layout type is hierarchical', () => {
-            engine.setLayoutType('hierarchical');
-            const tablesData = {
-                orders: { columns: [{ name: 'user_id', foreign_key: { table: 'users' } }] },
-                users: { columns: [] },
-            };
-            const positions = {
-                orders: { x: 100, y: 100 },
-                users: { x: 400, y: 300 },
-            };
-            const relationships = [{ from: 'orders', to: 'users' }];
+        test.each(['hierarchical', 'elk'])(
+            'never moves tables on the Y axis when the current layout type is %s',
+            layoutType => {
+                engine.setLayoutType(layoutType);
+                const tablesData = {
+                    orders: { columns: [{ name: 'user_id', foreign_key: { table: 'users' } }] },
+                    users: { columns: [] },
+                };
+                const positions = {
+                    orders: { x: 100, y: 100 },
+                    users: { x: 400, y: 300 },
+                };
+                const relationships = [{ from: 'orders', to: 'users' }];
 
-            const optimized = engine.optimizeLayout(positions, tablesData, relationships);
+                const optimized = engine.optimizeLayout(positions, tablesData, relationships);
 
-            expect(optimized.orders.y).toBe(100);
-            expect(optimized.users.y).toBe(300);
+                expect(optimized.orders.y).toBe(100);
+                expect(optimized.users.y).toBe(300);
+            }
+        );
+    });
+
+    describe('isLayeredLayout', () => {
+        test.each([
+            ['hierarchical', true],
+            ['elk', true],
+            ['grid', false],
+            ['circular', false],
+        ])('%s → %s', (layoutType, expected) => {
+            engine.setLayoutType(layoutType);
+            expect(engine.isLayeredLayout()).toBe(expected);
         });
     });
 
@@ -1233,5 +1568,79 @@ describe('LayoutEngine', () => {
                 a.y + a.height > b.y;
             expect(overlap).toBe(false);
         });
+    });
+});
+
+describe('selection geometry', () => {
+    const rects = {
+        a: { x: 0, y: 0, width: 100, height: 50 },
+        b: { x: 150, y: 120, width: 60, height: 30 },
+        c: { x: 40, y: 300, width: 200, height: 100 },
+    };
+
+    test('alignPositions lines tables up on each edge of their bounding box', () => {
+        expect(alignPositions(rects, 'left')).toEqual({
+            a: { x: 0, y: 0 },
+            b: { x: 0, y: 120 },
+            c: { x: 0, y: 300 },
+        });
+        expect(alignPositions(rects, 'right')).toEqual({
+            a: { x: 140, y: 0 },
+            b: { x: 180, y: 120 },
+            c: { x: 40, y: 300 },
+        });
+        expect(alignPositions(rects, 'top')).toEqual({
+            a: { x: 0, y: 0 },
+            b: { x: 150, y: 0 },
+            c: { x: 40, y: 0 },
+        });
+        expect(alignPositions(rects, 'bottom')).toEqual({
+            a: { x: 0, y: 350 },
+            b: { x: 150, y: 370 },
+            c: { x: 40, y: 300 },
+        });
+    });
+
+    test('alignPositions centres tables on the middle of their bounding box', () => {
+        // Bounding box spans x 0..240 and y 0..400
+        expect(alignPositions(rects, 'centre')).toEqual({
+            a: { x: 70, y: 0 },
+            b: { x: 90, y: 120 },
+            c: { x: 20, y: 300 },
+        });
+        expect(alignPositions(rects, 'middle')).toEqual({
+            a: { x: 0, y: 175 },
+            b: { x: 150, y: 185 },
+            c: { x: 40, y: 150 },
+        });
+    });
+
+    test('distributePositions evens out the vertical gaps, keeping the outer tables', () => {
+        // Span 0..400, heights 180, so two gaps of 110
+        expect(distributePositions(rects, 'vertical')).toEqual({
+            a: { x: 0, y: 0 },
+            b: { x: 150, y: 160 },
+            c: { x: 40, y: 300 },
+        });
+    });
+
+    test('distributePositions orders tables by position, not by key', () => {
+        const row = {
+            far: { x: 500, y: 10, width: 100, height: 40 },
+            near: { x: 0, y: 20, width: 100, height: 40 },
+            mid: { x: 120, y: 30, width: 100, height: 40 },
+        };
+        // Span 0..600, widths 300, so two gaps of 150
+        expect(distributePositions(row, 'horizontal')).toEqual({
+            near: { x: 0, y: 20 },
+            mid: { x: 250, y: 30 },
+            far: { x: 500, y: 10 },
+        });
+    });
+
+    test('tablesInBox picks tables inside or crossing the box', () => {
+        expect(tablesInBox(rects, { x: -10, y: -10, width: 200, height: 140 })).toEqual(['a', 'b']);
+        expect(tablesInBox(rects, { x: 200, y: 200, width: 30, height: 50 })).toEqual([]);
+        expect(tablesInBox(rects, { x: 230, y: 390, width: 50, height: 50 })).toEqual(['c']);
     });
 });

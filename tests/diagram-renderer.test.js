@@ -985,6 +985,221 @@ describe('DiagramRenderer', () => {
             ]);
             expect(email.querySelector('.field-fk-handle')).not.toBeNull();
         });
+
+        test('the table move-to-group control emits er:table-edit (#169)', () => {
+            const users = renderer.renderTable('users', tableData, { x: 0, y: 0 });
+            const events = [];
+            renderer.canvas.addEventListener('er:table-edit', e => events.push(e.detail));
+            users.querySelector('.table-group-btn').click();
+            expect(events).toEqual([{ action: 'group', tableName: 'users' }]);
+        });
+    });
+
+    describe('group edit controls (#169)', () => {
+        const bounds = { x: 0, y: 0, width: 300, height: 200 };
+
+        test('the group header has rename, colour and delete controls', () => {
+            const group = renderer.createGroupElement(
+                { name: 'Sales', color: '#FF6B6B', tables: ['a'] },
+                bounds
+            );
+            const actions = group.querySelector('.group-title .group-actions');
+            expect(actions.querySelector('.group-rename-btn').title).toBe('Rename group');
+            expect(actions.querySelector('.group-delete-btn')).not.toBeNull();
+            const color = actions.querySelector('input.group-color-input');
+            expect(color.type).toBe('color');
+            expect(color.value).toBe('#ff6b6b');
+        });
+
+        test('toHexColor expands short and rgb() colours, falling back for unknown ones', () => {
+            expect(renderer.toHexColor('#abc')).toBe('#aabbcc');
+            expect(renderer.toHexColor('rgb(1, 2, 255)')).toBe('#0102ff');
+            expect(renderer.toHexColor('not a colour')).toBe('#4a9eff');
+        });
+    });
+
+    describe('NOT NULL and default display (#172)', () => {
+        const tableData = {
+            columns: [
+                { name: 'id', type: 'INTEGER', primary_key: true, not_null: true },
+                { name: 'email', type: 'TEXT', not_null: true },
+                { name: 'status', type: 'TEXT', default: 'active' },
+                { name: 'level', type: 'INTEGER', default: 0 },
+                { name: 'nick', type: 'TEXT' },
+            ],
+        };
+
+        beforeEach(() => {
+            renderer.canvas = document.createElement('div');
+        });
+
+        test('shows an NN badge on non-key NOT NULL columns only', () => {
+            const users = renderer.renderTable('users', tableData, { x: 0, y: 0 });
+            const field = name => users.querySelector(`[data-field="${name}"]`);
+            expect(field('email').querySelector('.nn-badge').title).toBe('NOT NULL');
+            expect(field('id').querySelector('.nn-badge')).toBeNull();
+            expect(field('nick').querySelector('.nn-badge')).toBeNull();
+            // The badge adds no text, so the field name stays clean
+            expect(field('email').querySelector('.field-name').textContent).toBe('email');
+        });
+
+        test('shows the default beside the type, only when one is set', () => {
+            const users = renderer.renderTable('users', tableData, { x: 0, y: 0 });
+            const field = name => users.querySelector(`[data-field="${name}"]`);
+            expect(field('status').querySelector('.field-default').textContent).toBe('= active');
+            expect(field('status').querySelector('.field-type').textContent).toBe('TEXT');
+            expect(field('level').querySelector('.field-default').textContent).toBe('= 0');
+            expect(field('nick').querySelector('.field-default')).toBeNull();
+            expect(field('nick').querySelector('.field-type-row')).toBeNull();
+        });
+    });
+
+    describe('index badge (#174)', () => {
+        beforeEach(() => {
+            renderer.canvas = document.createElement('div');
+        });
+
+        test('shows an IX badge listing the indexes on each indexed column', () => {
+            const person = renderer.renderTable(
+                'person',
+                {
+                    columns: [
+                        { name: 'id', type: 'INT', primary_key: true },
+                        { name: 'first_name', type: 'TEXT' },
+                        { name: 'last_name', type: 'TEXT' },
+                    ],
+                    indexes: [
+                        { columns: ['last_name', 'first_name'], name: 'ix_person_name' },
+                        { columns: ['first_name'], unique: true },
+                    ],
+                },
+                { x: 0, y: 0 }
+            );
+            const badge = name =>
+                person.querySelector(`[data-field="${name}"]`).querySelector('.ix-badge');
+            expect(badge('first_name').title).toBe(
+                'Index ix_person_name (last_name, first_name)\nUnique index (first_name)'
+            );
+            expect(badge('last_name').title).toBe('Index ix_person_name (last_name, first_name)');
+            expect(badge('id')).toBeNull();
+        });
+    });
+
+    describe('enum types (#175)', () => {
+        beforeEach(() => {
+            renderer.canvas = document.createElement('div');
+        });
+
+        test('lists an enum column type’s values in its tooltip', () => {
+            renderer.enums = { order_status: ['pending', 'paid'] };
+            const orders = renderer.renderTable(
+                'orders',
+                {
+                    columns: [
+                        { name: 'id', type: 'INT', primary_key: true },
+                        { name: 'status', type: 'order_status' },
+                    ],
+                },
+                { x: 0, y: 0 }
+            );
+            const type = name =>
+                orders.querySelector(`[data-field="${name}"]`).querySelector('.field-type');
+            expect(type('status').textContent).toBe('order_status');
+            expect(type('status').title).toBe('Enum order_status: pending, paid');
+            expect(type('status').classList.contains('field-type-enum')).toBe(true);
+            expect(type('id').title).toBe('');
+            expect(type('id').classList.contains('field-type-enum')).toBe(false);
+        });
+    });
+
+    describe('composite foreign keys (#173)', () => {
+        const tables = {
+            order_lines: {
+                columns: [
+                    { name: 'order_id', type: 'INT', primary_key: true },
+                    { name: 'line_no', type: 'INT', primary_key: true },
+                ],
+            },
+            shipments: {
+                columns: [
+                    { name: 'id', type: 'INT', primary_key: true },
+                    { name: 'note', type: 'TEXT' },
+                    { name: 'order_id', type: 'INT' },
+                    { name: 'line_no', type: 'INT' },
+                    { name: 'carrier_id', type: 'INT', foreign_key: { table: 'order_lines' } },
+                ],
+                foreign_keys: [
+                    {
+                        columns: ['order_id', 'line_no'],
+                        references: { table: 'order_lines', columns: ['order_id', 'line_no'] },
+                        cardinality: 'one-to-one',
+                    },
+                ],
+            },
+        };
+
+        beforeEach(() => {
+            renderer.canvas = document.createElement('div');
+            renderer.svgLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        });
+
+        test('a composite FK is one relationship anchored at its first column pair', () => {
+            renderer.extractRelationships(tables);
+            expect(renderer.relationships).toEqual([
+                {
+                    from: 'shipments',
+                    to: 'order_lines',
+                    fromField: 'carrier_id',
+                    toField: undefined,
+                    cardinality: 'many-to-one',
+                },
+                {
+                    from: 'shipments',
+                    to: 'order_lines',
+                    fromField: 'order_id',
+                    toField: 'order_id',
+                    cardinality: 'one-to-one',
+                },
+            ]);
+        });
+
+        test('draws one connector per FK, a composite FK included', () => {
+            renderer.extractRelationships(tables);
+            Object.entries(tables).forEach(([name, data]) => {
+                const element = renderer.renderTable(name, data, { x: 0, y: 0 });
+                renderer.tables.set(name, { element });
+            });
+
+            renderer.renderRelationships('straight', false);
+
+            const paths = [...renderer.svgLayer.querySelectorAll('path.connection-line')];
+            expect(paths).toHaveLength(2);
+            expect(paths[1].getAttribute('data-from-field')).toBe('order_id');
+            expect(paths[1].getAttribute('data-to-field')).toBe('order_id');
+        });
+
+        test('marks composite FK columns with the FK icon', () => {
+            const el = renderer.renderTable('shipments', tables.shipments, { x: 0, y: 0 });
+            const icon = name => el.querySelector(`[data-field="${name}"] .fk-icon`);
+            expect(icon('order_id').title).toBe('Foreign Key (composite) -> order_lines.order_id');
+            expect(icon('line_no').title).toBe('Foreign Key (composite) -> order_lines.line_no');
+            expect(icon('note')).toBeNull();
+            expect(icon('carrier_id')).not.toBeNull();
+        });
+
+        test('key-ref-only mode keeps composite FK columns', () => {
+            const { visibleColumns } = renderer.filterColumns(
+                tables.shipments.columns,
+                'key-ref-only',
+                renderer.compositeFkColumns(tables.shipments)
+            );
+            expect(visibleColumns.map(c => c.name)).toEqual([
+                'id',
+                'order_id',
+                'line_no',
+                'carrier_id',
+            ]);
+        });
     });
 
     describe('virtualized edges with one unmounted endpoint (#79)', () => {

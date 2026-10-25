@@ -1,8 +1,16 @@
 // Diagram Renderer for ER Diagram Viewer
 
 import { CONFIG } from './config.js?v=20261006-4';
-import { createSVGElement, rectanglesOverlap, pickTextColor } from './utils.js?v=20261007-1';
-import { layoutEngine } from './layout-engine.js?v=20261007-1';
+import {
+    createSVGElement,
+    rectanglesOverlap,
+    parseColor,
+    pickTextColor,
+    tableForeignKeys,
+    tableIndexes,
+    enumValues,
+} from './utils.js?v=20261024-175-2';
+import { layoutEngine } from './layout-engine.js?v=20261024-175-2';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -84,12 +92,16 @@ export class DiagramRenderer {
         this.svgLayer = null;
         this.tables = new Map();
         this.relationships = [];
+        // The model's `enums`, so an enum column's type shows its values
+        this.enums = null;
         // Active search filters, re-applied after every renderRelationships
         this._highlightedTable = null;
         this._neighbourSet = null;
         this._neighbourEdgeKeys = null;
         // Schema diff marks ({ tables, columns }), re-applied whenever a table is rendered
         this._diffMarks = null;
+        // Search column matches ({ table: Set<column name> }), re-applied whenever a table is rendered
+        this._columnMatches = null;
         this.tableGroups = new Map();
         this.isDetailedView = true;
         this.renderSettings = {
@@ -182,6 +194,7 @@ export class DiagramRenderer {
 
         this.renderSettings = this.normalizeRenderSettings(settings);
         this.isDetailedView = this.renderSettings.isDetailedView;
+        this.enums = data.enums;
 
         // Extract relationships first
         this.extractRelationships(data.tables);
@@ -434,9 +447,10 @@ export class DiagramRenderer {
      * Filter table columns according to display mode
      * @param {Array} columns - Source columns
      * @param {string} columnMode - all | key-ref-only
+     * @param {Map} [compositeFkColumns] - Columns in a table-level (composite) FK, which count as FK columns
      * @returns {Object} Filter result
      */
-    filterColumns(columns, columnMode) {
+    filterColumns(columns, columnMode, compositeFkColumns = new Map()) {
         if (columnMode !== 'key-ref-only') {
             return {
                 visibleColumns: columns,
@@ -444,7 +458,10 @@ export class DiagramRenderer {
             };
         }
 
-        const visibleColumns = columns.filter(column => column.primary_key || column.foreign_key);
+        const visibleColumns = columns.filter(
+            column =>
+                column.primary_key || column.foreign_key || compositeFkColumns.has(column.name)
+        );
         return {
             visibleColumns,
             hiddenByModeCount: Math.max(0, columns.length - visibleColumns.length),
@@ -458,22 +475,36 @@ export class DiagramRenderer {
     extractRelationships(tables) {
         this.relationships = [];
 
+        // One connector per FK; a composite FK is anchored at its first column pair
         Object.keys(tables).forEach(tableName => {
-            const tableData = tables[tableName];
-            if (tableData.columns) {
-                tableData.columns.forEach(column => {
-                    if (column.foreign_key) {
-                        this.relationships.push({
-                            from: tableName,
-                            to: column.foreign_key.table,
-                            fromField: column.name,
-                            toField: column.foreign_key.column,
-                            cardinality: column.foreign_key.cardinality || 'many-to-one',
-                        });
-                    }
+            tableForeignKeys(tables[tableName]).forEach(fk => {
+                this.relationships.push({
+                    from: tableName,
+                    to: fk.refTable,
+                    fromField: fk.columns[0],
+                    toField: fk.refColumns[0],
+                    cardinality: fk.cardinality || 'many-to-one',
                 });
-            }
+            });
         });
+    }
+
+    /**
+     * Columns that take part in a table-level (composite) FK, each mapped to the
+     * "table.column" it references, for the FK icon and key-ref-only filtering.
+     * @param {Object} tableData - Table data
+     * @returns {Map<string, string>} Column name → referenced "table.column"
+     */
+    compositeFkColumns(tableData) {
+        const map = new Map();
+        tableForeignKeys(tableData)
+            .filter(fk => fk.tableLevel)
+            .forEach(fk => {
+                fk.columns.forEach((name, i) => {
+                    map.set(name, `${fk.refTable}.${fk.refColumns[i]}`);
+                });
+            });
+        return map;
     }
 
     /**
@@ -700,6 +731,37 @@ export class DiagramRenderer {
         fitBtn.style.color = title.style.color;
         title.appendChild(fitBtn);
 
+        // Group edit controls, shown on hover/focus; the app writes them to the YAML
+        const actions = document.createElement('span');
+        actions.className = 'group-actions';
+        const renameBtn = document.createElement('button');
+        renameBtn.className = 'group-rename-btn';
+        renameBtn.type = 'button';
+        renameBtn.textContent = '✎';
+        renameBtn.title = 'Rename group';
+        renameBtn.setAttribute('aria-label', `Rename group ${groupData.name}`);
+        actions.appendChild(renameBtn);
+
+        const colorInput = document.createElement('input');
+        colorInput.className = 'group-color-input';
+        colorInput.type = 'color';
+        colorInput.value = this.toHexColor(titleColor);
+        colorInput.title = 'Change group colour';
+        colorInput.setAttribute('aria-label', `Change colour of group ${groupData.name}`);
+        actions.appendChild(colorInput);
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.className = 'group-delete-btn';
+        deleteBtn.type = 'button';
+        deleteBtn.textContent = '×';
+        deleteBtn.title = 'Delete group (its tables stay)';
+        deleteBtn.setAttribute('aria-label', `Delete group ${groupData.name}`);
+        actions.appendChild(deleteBtn);
+        actions.querySelectorAll('button').forEach(btn => {
+            btn.style.color = title.style.color;
+        });
+        title.appendChild(actions);
+
         group.appendChild(title);
 
         return group;
@@ -714,9 +776,19 @@ export class DiagramRenderer {
     renderTable(tableName, tableData, position) {
         const viewSettings = this.resolveTableViewSettings(tableData);
         const sourceColumns = tableData.columns || [];
+        const compositeFkColumns = this.compositeFkColumns(tableData);
+        // Column name → descriptions of the indexes it takes part in, for the IX badge
+        const indexedColumns = new Map();
+        tableIndexes(tableData).forEach(ix => {
+            const text = `${ix.unique ? 'Unique index' : 'Index'}${ix.name ? ` ${ix.name}` : ''} (${ix.columns.join(', ')})`;
+            ix.columns.forEach(name => {
+                indexedColumns.set(name, [...(indexedColumns.get(name) || []), text]);
+            });
+        });
         const { visibleColumns, hiddenByModeCount } = this.filterColumns(
             sourceColumns,
-            viewSettings.columnMode
+            viewSettings.columnMode,
+            compositeFkColumns
         );
 
         const table = document.createElement('div');
@@ -886,6 +958,34 @@ export class DiagramRenderer {
             header.appendChild(descEl);
         }
 
+        // Table edit controls, shown above the header on hover/focus; the app writes them to the YAML
+        const tableActions = document.createElement('span');
+        tableActions.className = 'table-actions';
+        [
+            ['table-rename-btn', '✎', 'Rename table', 'rename'],
+            ['table-description-btn', '¶', 'Edit table description', 'description'],
+            ['table-group-btn', '▣', 'Move table to a group', 'group'],
+            ['table-delete-btn', '×', 'Delete table', 'delete'],
+        ].forEach(([className, text, title, action]) => {
+            const btn = document.createElement('button');
+            btn.className = `field-action-btn ${className}`;
+            btn.type = 'button';
+            btn.textContent = text;
+            btn.title = title;
+            btn.setAttribute('aria-label', `${title}: ${tableName}`);
+            btn.onclick = e => {
+                e.stopPropagation();
+                table.dispatchEvent(
+                    new CustomEvent('er:table-edit', {
+                        bubbles: true,
+                        detail: { action, tableName },
+                    })
+                );
+            };
+            tableActions.appendChild(btn);
+        });
+        header.appendChild(tableActions);
+
         table.appendChild(header);
 
         // Create body
@@ -894,13 +994,19 @@ export class DiagramRenderer {
 
         if (visibleColumns.length > 0) {
             visibleColumns.forEach(column => {
-                const field = this.createFieldElement(column, tableName);
+                const field = this.createFieldElement(
+                    column,
+                    tableName,
+                    compositeFkColumns.get(column.name),
+                    indexedColumns.get(column.name)
+                );
                 body.appendChild(field);
             });
         }
 
         table.appendChild(body);
         this.applyDiffMarks(tableName, table);
+        this.applyColumnMatches(tableName, table);
 
         // Add to canvas
         this.canvas.appendChild(table);
@@ -1142,9 +1248,12 @@ export class DiagramRenderer {
      * Create field element
      * @param {Object} column - Column data
      * @param {string} tableName - Table name
+     * @param {string} [compositeFkTarget] - "table.column" this column references through a
+     *     table-level (composite) FK, if any
+     * @param {string[]} [indexes] - Descriptions of the table indexes the column is in, if any
      * @returns {HTMLElement} Field element
      */
-    createFieldElement(column, tableName) {
+    createFieldElement(column, tableName, compositeFkTarget, indexes) {
         const field = document.createElement('div');
         field.className = 'field';
         field.setAttribute('data-field', column.name);
@@ -1163,21 +1272,56 @@ export class DiagramRenderer {
             nameSpan.appendChild(pkIcon);
         }
 
-        if (column.foreign_key) {
+        if (column.foreign_key || compositeFkTarget) {
             const fkIcon = document.createElement('span');
             fkIcon.className = 'fk-icon';
-            fkIcon.title = `Foreign Key -> ${column.foreign_key.table}.${column.foreign_key.column}`;
+            fkIcon.title = column.foreign_key
+                ? `Foreign Key -> ${column.foreign_key.table}.${column.foreign_key.column}`
+                : `Foreign Key (composite) -> ${compositeFkTarget}`;
             nameSpan.appendChild(fkIcon);
+        }
+
+        // Primary keys are implicitly NOT NULL, so only other columns get the badge
+        if (column.not_null && !column.primary_key) {
+            const nnBadge = document.createElement('span');
+            nnBadge.className = 'nn-badge';
+            nnBadge.title = 'NOT NULL';
+            nameSpan.appendChild(nnBadge);
+        }
+
+        if (indexes) {
+            const ixBadge = document.createElement('span');
+            ixBadge.className = 'ix-badge';
+            ixBadge.title = indexes.join('\n');
+            nameSpan.appendChild(ixBadge);
         }
 
         field.appendChild(nameSpan);
 
-        // Field type
-        if (column.type) {
-            const typeSpan = document.createElement('span');
-            typeSpan.className = 'field-type';
-            typeSpan.textContent = column.type;
-            field.appendChild(typeSpan);
+        // Field type, followed by the default value when there is one
+        const hasDefault = column.default !== undefined && column.default !== null;
+        if (column.type || hasDefault) {
+            const typeRow = hasDefault ? document.createElement('div') : field;
+            if (hasDefault) typeRow.className = 'field-type-row';
+            if (column.type) {
+                const typeSpan = document.createElement('span');
+                typeSpan.className = 'field-type';
+                typeSpan.textContent = column.type;
+                const values = enumValues(this.enums, column.type);
+                if (values) {
+                    typeSpan.classList.add('field-type-enum');
+                    typeSpan.title = `Enum ${column.type}: ${values.join(', ')}`;
+                }
+                typeRow.appendChild(typeSpan);
+            }
+            if (hasDefault) {
+                const defaultSpan = document.createElement('span');
+                defaultSpan.className = 'field-default';
+                defaultSpan.textContent = `= ${column.default}`;
+                defaultSpan.title = `Default: ${column.default}`;
+                typeRow.appendChild(defaultSpan);
+                field.appendChild(typeRow);
+            }
         }
 
         // Field description
@@ -2865,6 +3009,33 @@ export class DiagramRenderer {
     }
 
     /**
+     * Highlight the field rows that match a search. Remembered so tables rendered
+     * later (re-render, virtualization) are highlighted too.
+     * @param {Object<string, string[]>|null} matches - Matching column names per table, or null to clear
+     */
+    setColumnMatches(matches) {
+        this._columnMatches = matches;
+        this.tables.forEach((table, name) => {
+            if (table.element) this.applyColumnMatches(name, table.element);
+        });
+    }
+
+    /**
+     * Apply the current search column matches to one table element's field rows.
+     * @param {string} tableName
+     * @param {HTMLElement} tableEl
+     */
+    applyColumnMatches(tableName, tableEl) {
+        const matched = this._columnMatches?.[tableName] || [];
+        tableEl.querySelectorAll('.field').forEach(field => {
+            field.classList.toggle(
+                'search-match',
+                matched.includes(field.getAttribute('data-field'))
+            );
+        });
+    }
+
+    /**
      * Mark added/changed tables and columns from a schema diff. Remembered so
      * tables rendered later (re-render, virtualization) are marked too.
      * @param {{tables: Object, columns: Object}|null} marks - diffMarks() result, or null to clear
@@ -2899,12 +3070,27 @@ export class DiagramRenderer {
      * @returns {string} Readable text color
      */
     getContrastingTextColor(color) {
-        let resolved = color;
+        return pickTextColor(this.resolveCssVar(color));
+    }
+
+    /**
+     * A colour as `#rrggbb`, the only form `<input type="color">` accepts.
+     * @param {string} color - CSS colour or `var(--name)`
+     * @returns {string} Hex colour; the accent blue if it can't be read
+     */
+    toHexColor(color) {
+        const rgb = parseColor(this.resolveCssVar(color));
+        if (!rgb) return '#4a9eff';
+        return `#${[rgb.r, rgb.g, rgb.b].map(v => v.toString(16).padStart(2, '0')).join('')}`;
+    }
+
+    // The value of a `var(--name)` colour on the root element; any other colour as given
+    resolveCssVar(color) {
         const varMatch = /^var\(\s*(--[\w-]+)/.exec((color || '').trim());
         if (varMatch && typeof document !== 'undefined') {
-            resolved = getComputedStyle(document.documentElement).getPropertyValue(varMatch[1]);
+            return getComputedStyle(document.documentElement).getPropertyValue(varMatch[1]);
         }
-        return pickTextColor(resolved);
+        return color;
     }
 }
 

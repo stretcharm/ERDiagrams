@@ -3,6 +3,9 @@
 jest.mock('../js/utils.js', () => ({
     showToast: jest.fn(),
     downloadFile: jest.fn(),
+    tableForeignKeys: jest.requireActual('../js/utils.js').tableForeignKeys,
+    tableIndexes: jest.requireActual('../js/utils.js').tableIndexes,
+    enumValues: jest.requireActual('../js/utils.js').enumValues,
 }));
 
 jest.mock('../js/diagram-renderer.js', () => ({
@@ -409,5 +412,376 @@ describe('ExportManager.generateSQL description comments', () => {
         expect(lines).toContain('  -- SELECT 1;');
         expect(lines).not.toContain('SELECT 1;');
         expect(sql).not.toContain('COMMENT');
+    });
+});
+
+describe('ExportManager.generateSQL NOT NULL and DEFAULT (#172)', () => {
+    const exportManager = new ExportManager();
+    const tables = {
+        t: {
+            columns: [
+                { name: 'id', type: 'INTEGER', primary_key: true },
+                { name: 'name', type: 'VARCHAR(50)', not_null: true },
+                { name: 'status', type: 'VARCHAR(20)', default: 'active' },
+                { name: 'quote', type: 'TEXT', default: "it's" },
+                { name: 'count', type: 'INTEGER', not_null: true, default: '0' },
+                { name: 'code', type: 'VARCHAR(5)', default: '0' },
+                { name: 'created', type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' },
+                { name: 'token', type: 'VARCHAR(10)', default: 'lower(name)' },
+                { name: 'flag', type: 'BOOLEAN', default: true },
+                { name: 'note', type: 'TEXT', default: 'NULL' },
+                { name: 'blank', type: 'TEXT', default: '' },
+                { name: 'phrase', type: 'VARCHAR(20)', default: 'Pending (new)' },
+                { name: 'two', type: 'VARCHAR(20)', default: 'f(a) and g(b)' },
+                { name: 'uid', type: 'VARCHAR(36)', default: 'gen_random_uuid()' },
+                { name: 'uid2', type: 'VARCHAR(36)', default: 'uuid()' },
+            ],
+        },
+    };
+
+    test.each(['postgresql', 'mysql', 'sqlite', 'sqlserver'])('%s emits NOT NULL', dialect => {
+        const sql = exportManager.generateSQL(tables, dialect);
+        expect(sql).toMatch(/name\S* \S+ NOT NULL,/);
+        expect(sql).toMatch(/count\S* \S+ NOT NULL DEFAULT 0,/);
+        expect(sql).not.toMatch(/status\S* \S+ NOT NULL/);
+    });
+
+    test('quotes string literals and passes expressions through', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        expect(sql).toContain(`"status" VARCHAR(20) DEFAULT 'active',`);
+        expect(sql).toContain(`"quote" TEXT DEFAULT 'it''s',`);
+        expect(sql).toContain(`"code" VARCHAR(5) DEFAULT '0',`);
+        expect(sql).toContain('"created" TIMESTAMP DEFAULT CURRENT_TIMESTAMP,');
+        expect(sql).toContain('"token" VARCHAR(10) DEFAULT lower(name),');
+        expect(sql).toContain('"flag" BOOLEAN DEFAULT true,');
+        expect(sql).toContain('"note" TEXT DEFAULT NULL,');
+        expect(sql).toContain(`"blank" TEXT DEFAULT ''`);
+    });
+
+    test.each(['postgresql', 'mysql', 'sqlite', 'sqlserver'])(
+        '%s quotes text that only looks like a call and keeps real calls',
+        dialect => {
+            const sql = exportManager.generateSQL(tables, dialect);
+            const n = dialect === 'sqlserver' ? "N'" : "'";
+            // SQLite wraps expression defaults in parentheses
+            const call = text => (dialect === 'sqlite' ? `(${text})` : text);
+            expect(sql).toContain(`DEFAULT ${n}Pending (new)',`);
+            expect(sql).toContain(`DEFAULT ${n}f(a) and g(b)',`);
+            expect(sql).toContain(`DEFAULT ${call('gen_random_uuid()')},`);
+            expect(sql).toContain(`DEFAULT ${call('uuid()')},`);
+            expect(sql).toContain(`DEFAULT ${call('lower(name)')},`);
+        }
+    );
+
+    test('uses dialect string literals and SQL Server bit values', () => {
+        const mssql = exportManager.generateSQL(tables, 'sqlserver');
+        expect(mssql).toContain("[status] NVARCHAR(20) DEFAULT N'active',");
+        expect(mssql).toContain('[flag] BIT DEFAULT 1,');
+        expect(exportManager.generateSQL(tables, 'mysql')).toContain(
+            "`status` VARCHAR(20) DEFAULT 'active',"
+        );
+    });
+
+    test('does not repeat NOT NULL on primary keys or add DEFAULT to the SQLite autoincrement key', () => {
+        const sql = exportManager.generateSQL(
+            {
+                t: {
+                    columns: [
+                        {
+                            name: 'id',
+                            type: 'INTEGER',
+                            primary_key: true,
+                            auto_increment: true,
+                            not_null: true,
+                        },
+                    ],
+                },
+            },
+            'sqlite'
+        );
+        expect(sql).toContain('"id" INTEGER PRIMARY KEY AUTOINCREMENT\n');
+        expect(exportManager.generateSQL(tables, 'postgresql')).toContain('"id" INTEGER NOT NULL,');
+    });
+
+    test('round-trips NOT NULL and DEFAULT through SQL import -> SQL export', () => {
+        const ddl = `
+            CREATE TABLE accounts (
+                id INT PRIMARY KEY,
+                email VARCHAR(255) NOT NULL,
+                status VARCHAR(20) NOT NULL DEFAULT 'it''s on',
+                level INT DEFAULT 0,
+                code VARCHAR(5) DEFAULT '0',
+                phrase VARCHAR(20) DEFAULT 'Pending (new)',
+                created TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                token TEXT DEFAULT 'x'::text
+            );
+        `;
+        const parsed = new SQLParser().parse(ddl);
+        expect(parsed.tables.accounts.columns.find(c => c.name === 'status').default).toBe(
+            "it's on"
+        );
+
+        const sql = exportManager.generateSQL(parsed.tables, 'postgresql');
+        expect(sql).toContain('"email" VARCHAR(255) NOT NULL,');
+        expect(sql).toContain(`"status" VARCHAR(20) NOT NULL DEFAULT 'it''s on',`);
+        expect(sql).toContain('"level" INTEGER DEFAULT 0,');
+        expect(sql).toContain(`"code" VARCHAR(5) DEFAULT '0',`);
+        expect(sql).toContain(`"phrase" VARCHAR(20) DEFAULT 'Pending (new)',`);
+        expect(sql).toContain('"created" TIMESTAMP DEFAULT CURRENT_TIMESTAMP,');
+        expect(sql).toContain(`"token" TEXT DEFAULT 'x'::text`);
+
+        // Importing the export again gives the same constraints and defaults
+        const again = new SQLParser().parse(sql);
+        const constraints = result =>
+            result.tables.accounts.columns
+                .filter(c => !c.primary_key)
+                .map(({ name, not_null, default: value }) => ({ name, not_null, default: value }));
+        expect(constraints(again)).toEqual(constraints(parsed));
+    });
+
+    test('SQLite DDL with NOT NULL and DEFAULT executes in node:sqlite', () => {
+        const sqlite =
+            globalThis.process.getBuiltinModule &&
+            globalThis.process.getBuiltinModule('node:sqlite');
+        if (!sqlite) return; // node:sqlite unavailable
+        // Drop the defaults SQLite has no equivalent for (a column reference, PostgreSQL /
+        // MySQL functions); add a SQLite function default
+        const unsupported = ['token', 'uid', 'uid2'];
+        const columns = tables.t.columns.filter(c => !unsupported.includes(c.name));
+        columns.push({ name: 'stamp', type: 'TEXT', default: "datetime('now')" });
+        const db = new sqlite.DatabaseSync(':memory:');
+        db.exec(exportManager.generateSQL({ t: { columns } }, 'sqlite'));
+        db.exec('INSERT INTO "t" ("id", "name") VALUES (1, \'n\')');
+        expect(db.prepare('SELECT "status", "count", "stamp" FROM "t"').get()).toEqual(
+            expect.objectContaining({ status: 'active', count: 0, stamp: expect.any(String) })
+        );
+        db.close();
+    });
+});
+
+describe('ExportManager.generateSQL composite keys (#173)', () => {
+    const exportManager = new ExportManager();
+    const tables = {
+        order_lines: {
+            columns: [
+                { name: 'order_id', type: 'INTEGER', primary_key: true },
+                { name: 'line_no', type: 'INTEGER', primary_key: true },
+            ],
+        },
+        shipments: {
+            columns: [
+                { name: 'id', type: 'INTEGER', primary_key: true },
+                { name: 'order_id', type: 'INTEGER' },
+                { name: 'line_no', type: 'INTEGER' },
+            ],
+            foreign_keys: [
+                {
+                    columns: ['order_id', 'line_no'],
+                    references: { table: 'order_lines', columns: ['order_id', 'line_no'] },
+                    cardinality: 'many-to-one',
+                    on_delete: 'CASCADE',
+                },
+            ],
+        },
+    };
+
+    test('emits a composite PRIMARY KEY', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        expect(sql).toContain('PRIMARY KEY ("order_id", "line_no")');
+    });
+
+    test('emits one composite FOREIGN KEY constraint and index', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        expect(sql.match(/FOREIGN KEY/g)).toHaveLength(1);
+        expect(sql).toContain(
+            'ALTER TABLE "shipments"\n  ADD CONSTRAINT "fk_shipments_order_id_line_no"\n' +
+                '  FOREIGN KEY ("order_id", "line_no")\n' +
+                '  REFERENCES "order_lines" ("order_id", "line_no")\n' +
+                '  ON DELETE CASCADE;'
+        );
+        expect(sql).toContain(
+            'CREATE INDEX "idx_shipments_order_id_line_no" ON "shipments" ("order_id", "line_no");'
+        );
+    });
+
+    test('one-to-one composite FK gets a composite UNIQUE unless it is the primary key', () => {
+        const oneToOne = JSON.parse(JSON.stringify(tables));
+        oneToOne.shipments.foreign_keys[0].cardinality = 'one-to-one';
+        expect(exportManager.generateSQL(oneToOne, 'postgresql')).toContain(
+            'UNIQUE ("order_id", "line_no")'
+        );
+
+        const asPk = JSON.parse(JSON.stringify(oneToOne));
+        asPk.shipments.columns = asPk.shipments.columns
+            .filter(c => c.name !== 'id')
+            .map(c => ({ ...c, primary_key: true }));
+        expect(exportManager.generateSQL(asPk, 'postgresql')).not.toContain('UNIQUE');
+    });
+
+    test('SQLite puts the composite FK inline and enforces it in node:sqlite', () => {
+        const sql = exportManager.generateSQL(tables, 'sqlite');
+        expect(sql).not.toContain('ALTER TABLE');
+        expect(sql).toMatch(
+            /FOREIGN KEY \("order_id", "line_no"\)\n *REFERENCES "order_lines" \("order_id", "line_no"\)/
+        );
+
+        const sqlite =
+            globalThis.process.getBuiltinModule &&
+            globalThis.process.getBuiltinModule('node:sqlite');
+        if (!sqlite) return; // node:sqlite unavailable
+        const db = new sqlite.DatabaseSync(':memory:');
+        db.exec('PRAGMA foreign_keys = ON;');
+        db.exec(sql);
+        db.exec('INSERT INTO order_lines VALUES (1, 1);');
+        db.exec('INSERT INTO shipments VALUES (1, 1, 1);');
+        expect(() => db.exec('INSERT INTO shipments VALUES (2, 1, 2);')).toThrow(/FOREIGN KEY/);
+        db.close();
+    });
+
+    test('round-trips a composite FK through SQL import -> SQL export', () => {
+        const ddl = exportManager.generateSQL(tables, 'mysql');
+        const { tables: imported, errors } = new SQLParser().parse(ddl);
+        expect(errors).toEqual([]);
+        expect(imported.shipments.foreign_keys).toEqual([
+            {
+                columns: ['order_id', 'line_no'],
+                references: { table: 'order_lines', columns: ['order_id', 'line_no'] },
+                cardinality: 'many-to-one',
+                on_delete: 'CASCADE',
+            },
+        ]);
+        expect(imported.order_lines.columns.filter(c => c.primary_key)).toHaveLength(2);
+    });
+});
+
+describe('SQL export - indexes (#174)', () => {
+    const exportManager = new ExportManager();
+    const tables = {
+        users: { columns: [{ name: 'id', type: 'INTEGER', primary_key: true }] },
+        person: {
+            columns: [
+                { name: 'id', type: 'INTEGER', primary_key: true },
+                { name: 'first_name', type: 'TEXT' },
+                { name: 'last_name', type: 'TEXT' },
+                { name: 'user_id', type: 'INTEGER', foreign_key: { table: 'users', column: 'id' } },
+            ],
+            indexes: [
+                { columns: ['last_name', 'first_name'], name: 'ix_person_name' },
+                { columns: ['first_name', 'last_name'], unique: true },
+                { columns: ['user_id', 'last_name'] },
+            ],
+        },
+    };
+
+    test('emits CREATE [UNIQUE] INDEX with the given or a generated name', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        expect(sql).toContain(
+            '-- Indexes\n\n' +
+                'CREATE INDEX "ix_person_name" ON "person" ("last_name", "first_name");\n' +
+                'CREATE UNIQUE INDEX "uq_person_first_name_last_name" ON "person" ("first_name", "last_name");\n' +
+                'CREATE INDEX "idx_person_user_id_last_name" ON "person" ("user_id", "last_name");'
+        );
+        expect(exportManager.generateSQL(tables, 'mysql')).toContain(
+            'CREATE INDEX `ix_person_name` ON `person` (`last_name`, `first_name`);'
+        );
+    });
+
+    test('skips the FK index when an index already starts with the FK columns', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql');
+        expect(sql).not.toContain('"idx_person_user_id"');
+
+        const uncovered = JSON.parse(JSON.stringify(tables));
+        uncovered.person.indexes.pop();
+        expect(exportManager.generateSQL(uncovered, 'postgresql')).toContain(
+            'CREATE INDEX "idx_person_user_id" ON "person" ("user_id");'
+        );
+    });
+
+    test('runs in node:sqlite and enforces a unique index', () => {
+        const sqlite =
+            globalThis.process.getBuiltinModule &&
+            globalThis.process.getBuiltinModule('node:sqlite');
+        if (!sqlite) return; // node:sqlite unavailable
+        const db = new sqlite.DatabaseSync(':memory:');
+        db.exec(exportManager.generateSQL(tables, 'sqlite'));
+        db.exec("INSERT INTO person (id, first_name, last_name) VALUES (1, 'a', 'b');");
+        expect(() =>
+            db.exec("INSERT INTO person (id, first_name, last_name) VALUES (2, 'a', 'b');")
+        ).toThrow(/UNIQUE/);
+        db.close();
+    });
+
+    test('round-trips indexes through SQL export -> SQL import', () => {
+        const { tables: imported, errors } = new SQLParser().parse(
+            exportManager.generateSQL(tables, 'mysql')
+        );
+        expect(errors).toEqual([]);
+        expect(imported.person.indexes).toEqual([
+            { columns: ['last_name', 'first_name'], name: 'ix_person_name' },
+            {
+                columns: ['first_name', 'last_name'],
+                unique: true,
+                name: 'uq_person_first_name_last_name',
+            },
+            { columns: ['user_id', 'last_name'], name: 'idx_person_user_id_last_name' },
+        ]);
+    });
+});
+
+describe('SQL export - enum types (#175)', () => {
+    const exportManager = new ExportManager();
+    const enums = { order_status: ['pending', "it's paid"] };
+    const tables = {
+        orders: {
+            columns: [
+                { name: 'id', type: 'INT', primary_key: true },
+                { name: 'status', type: 'order_status', not_null: true, default: 'pending' },
+            ],
+        },
+    };
+
+    test('PostgreSQL creates the type before the tables and uses it', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql', enums);
+        expect(sql).toContain(`CREATE TYPE "order_status" AS ENUM ('pending', 'it''s paid');`);
+        expect(sql.indexOf('CREATE TYPE')).toBeLessThan(sql.indexOf('CREATE TABLE'));
+        expect(sql).toContain(`"status" "order_status" NOT NULL DEFAULT 'pending'`);
+        expect(
+            exportManager.generateSQL(tables, 'postgresql', enums, { types: false })
+        ).not.toContain('CREATE TYPE');
+    });
+
+    test('MySQL inlines ENUM(...) and creates no type', () => {
+        const sql = exportManager.generateSQL(tables, 'mysql', enums);
+        expect(sql).not.toContain('CREATE TYPE');
+        expect(sql).toContain("`status` ENUM('pending', 'it''s paid') NOT NULL DEFAULT 'pending'");
+    });
+
+    test('SQL Server falls back to a sized string and a CHECK constraint', () => {
+        const sql = exportManager.generateSQL(tables, 'sqlserver', enums);
+        expect(sql).toContain(
+            "[status] NVARCHAR(9) NOT NULL DEFAULT N'pending' CHECK ([status] IN (N'pending', N'it''s paid'))"
+        );
+    });
+
+    test('SQLite falls back to TEXT with a CHECK constraint that node:sqlite enforces', () => {
+        const sql = exportManager.generateSQL(tables, 'sqlite', enums);
+        expect(sql).toContain(`"status" TEXT NOT NULL DEFAULT 'pending' CHECK ("status" IN`);
+
+        const sqlite =
+            globalThis.process.getBuiltinModule &&
+            globalThis.process.getBuiltinModule('node:sqlite');
+        if (!sqlite) return; // node:sqlite unavailable
+        const db = new sqlite.DatabaseSync(':memory:');
+        db.exec(sql);
+        db.exec("INSERT INTO orders (id, status) VALUES (1, 'it''s paid');");
+        db.exec('INSERT INTO orders (id) VALUES (2);');
+        expect(() => db.exec("INSERT INTO orders VALUES (3, 'lost');")).toThrow(/CHECK/);
+        db.close();
+    });
+
+    test('a type that names no enum is unchanged', () => {
+        const sql = exportManager.generateSQL(tables, 'postgresql', {});
+        expect(sql).toContain('"status" order_status NOT NULL');
+        expect(sql).not.toContain('CHECK');
     });
 });

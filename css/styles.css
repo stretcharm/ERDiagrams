@@ -445,6 +445,7 @@ input:focus {
     display: none;
     width: 6px;
     cursor: col-resize;
+    touch-action: none;
     background: var(--border-color);
     flex-shrink: 0;
     z-index: 101;
@@ -573,6 +574,20 @@ input:focus {
     opacity: 0.8;
     cursor: grabbing;
     z-index: 1000;
+}
+
+.table.selected {
+    outline: 3px dashed var(--accent-color);
+    outline-offset: 3px;
+}
+
+/* Rubber-band selection box (Shift/Ctrl+drag on the canvas) */
+.selection-marquee {
+    position: absolute;
+    border: 1px dashed var(--accent-color);
+    background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+    pointer-events: none;
+    z-index: 10;
 }
 
 .table-header {
@@ -719,6 +734,50 @@ input:focus {
     border-radius: 0.25rem;
 }
 
+/* An enum type: hover it for the values */
+.field-type-enum {
+    text-decoration: underline dotted;
+    cursor: help;
+}
+
+.field-type-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+}
+
+.field-default {
+    flex: 1;
+    min-width: 0;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-family: 'Courier New', monospace;
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nn-badge::before {
+    content: 'NN';
+}
+
+.ix-badge::before {
+    content: 'IX';
+}
+
+.nn-badge,
+.ix-badge {
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 0.2rem;
+    font-size: 0.6rem;
+    font-weight: 600;
+    line-height: 1;
+    padding: 0.1rem 0.25rem;
+}
+
 .field-description {
     color: var(--text-secondary);
     font-size: 0.75rem;
@@ -760,6 +819,108 @@ input:focus {
 
 .field-fk-handle {
     cursor: crosshair;
+}
+
+/* Table edit controls, shown just above the table on hover/focus */
+.table-actions {
+    position: absolute;
+    bottom: 100%;
+    right: 0.4rem;
+    display: none;
+    gap: 0.15rem;
+    padding-bottom: 2px;
+}
+
+.table:hover .table-actions,
+.table:focus-within .table-actions {
+    display: flex;
+}
+
+/* Group rename / colour / delete controls in the group title, shown on hover/focus */
+.group-actions {
+    display: none;
+    align-items: center;
+    gap: 0.15rem;
+}
+
+.table-group:hover .group-actions,
+.table-group:focus-within .group-actions {
+    display: inline-flex;
+}
+
+.group-rename-btn,
+.group-delete-btn {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 0.85rem;
+    color: inherit;
+    padding: 0 0.2rem;
+    border-radius: 0.2rem;
+    line-height: 1;
+    opacity: 0.8;
+}
+
+.group-rename-btn:hover,
+.group-delete-btn:hover {
+    opacity: 1;
+    background: rgba(0, 0, 0, 0.25);
+}
+
+/* Bordered in the title text colour, as the swatch matches the title background */
+.group-color-input {
+    width: 1rem;
+    height: 1rem;
+    padding: 0;
+    color: inherit;
+    border: 1px solid currentColor;
+    border-radius: 0.2rem;
+    background: none;
+    cursor: pointer;
+}
+
+.group-color-input::-webkit-color-swatch-wrapper {
+    padding: 0;
+}
+
+.group-color-input::-webkit-color-swatch {
+    border: none;
+}
+
+.group-color-input::-moz-color-swatch {
+    border: none;
+}
+
+/* No hover on touch screens: keep the edit controls visible */
+@media (hover: none) {
+    .field-actions,
+    .table-actions {
+        display: flex;
+    }
+
+    .group-actions {
+        display: inline-flex;
+    }
+}
+
+/* Larger tap targets for finger input */
+@media (pointer: coarse) {
+    .table-control-btn {
+        min-width: 32px;
+        height: 32px;
+    }
+
+    .field-action-btn,
+    .group-rename-btn,
+    .group-delete-btn,
+    .group-color-input {
+        min-width: 28px;
+        height: 28px;
+    }
+
+    .editor-resize-handle {
+        width: 14px;
+    }
 }
 
 /* Rubber band drawn while dragging a new foreign key */
@@ -807,6 +968,9 @@ input:focus {
 }
 
 .simple-view .field-type,
+.simple-view .field-type-row,
+.simple-view .nn-badge,
+.simple-view .ix-badge,
 .simple-view .field-description {
     display: none;
 }
@@ -866,6 +1030,7 @@ input:focus {
     border-radius: 6px;
     cursor: crosshair;
     display: block;
+    touch-action: none;
 }
 
 .minimap-toggle-btn {
@@ -1637,6 +1802,11 @@ input:focus {
 .table.search-dimmed {
     opacity: 0.15 !important;
     pointer-events: none;
+}
+
+.field.search-match {
+    background: rgba(255, 200, 0, 0.28);
+    box-shadow: inset 4px 0 0 var(--warning-color);
 }
 
 path.search-dimmed,

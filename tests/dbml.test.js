@@ -149,9 +149,68 @@ describe('DbmlConverter', () => {
                 Ref { c.(x, y) > a.(x, y) }`);
             expect(r.errors).toEqual([]);
             expect(r.warnings).toEqual([]);
-            expect(col(r, 'b', 'x').foreign_key).toMatchObject({ table: 'a', column: 'x' });
-            expect(col(r, 'b', 'y').foreign_key).toMatchObject({ table: 'a', column: 'y' });
-            expect(col(r, 'c', 'y').foreign_key.table).toBe('a');
+            // A composite ref is one table-level foreign_keys entry (#173)
+            expect(r.tables.b.foreign_keys).toEqual([
+                {
+                    columns: ['x', 'y'],
+                    references: { table: 'a', columns: ['x', 'y'] },
+                    cardinality: 'many-to-one',
+                },
+            ]);
+            expect(col(r, 'b', 'x').foreign_key).toBeUndefined();
+            expect(r.tables.c.foreign_keys[0].references.table).toBe('a');
+        });
+
+        test('composite ref keeps referential actions and swaps sides for < (#173)', () => {
+            const r = converter.parse(`
+                Table a { x int\n y int }
+                Table b { x int\n y int }
+                Ref: a.(x, y) < b.(x, y) [delete: cascade, update: set null]`);
+            expect(r.errors).toEqual([]);
+            expect(r.tables.b.foreign_keys).toEqual([
+                {
+                    columns: ['x', 'y'],
+                    references: { table: 'a', columns: ['x', 'y'] },
+                    cardinality: 'many-to-one',
+                    on_delete: 'CASCADE',
+                    on_update: 'SET NULL',
+                },
+            ]);
+            expect(r.tables.a.foreign_keys).toBeUndefined();
+        });
+
+        test('composite ref with an unknown column is skipped with a warning (#173)', () => {
+            const r = converter.parse(`
+                Table a { x int\n y int }
+                Table b { x int\n y int }
+                Ref: b.(x, z) > a.(x, y)`);
+            expect(r.warnings).toEqual(['Ref b.x,z > a.x,y skipped: unknown column "z"']);
+            expect(r.tables.b.foreign_keys).toBeUndefined();
+        });
+
+        test('reads primary keys from an indexes block (#173)', () => {
+            const r = converter.parse(`
+                Table t {
+                    a int
+                    "b c" int
+                    d int
+                    indexes {
+                        (a, "b c") [pk]
+                        d [unique]
+                        (a, d) [name: 'ix']
+                    }
+                }
+                Table u {
+                    id int
+                    indexes { id [pk] }
+                }`);
+            expect(r.errors).toEqual([]);
+            expect(r.warnings).toEqual([]);
+            expect(r.tables.t.columns.filter(c => c.primary_key).map(c => c.name)).toEqual([
+                'a',
+                'b c',
+            ]);
+            expect(col(r, 'u', 'id').primary_key).toBe(true);
         });
 
         test('puts the FK on the many side for <', () => {
@@ -234,6 +293,54 @@ describe('DbmlConverter', () => {
             expect(converter.parse('Table a { id int }\nRef: a > a.id').errors[0]).toMatch(
                 /table\.column/
             );
+        });
+    });
+
+    describe('composite keys (#173)', () => {
+        const data = {
+            tables: {
+                order_lines: {
+                    columns: [
+                        { name: 'order_id', type: 'INTEGER', primary_key: true },
+                        { name: 'line no', type: 'INTEGER', primary_key: true },
+                    ],
+                },
+                shipments: {
+                    columns: [
+                        { name: 'id', type: 'INTEGER', primary_key: true },
+                        { name: 'order_id', type: 'INTEGER' },
+                        { name: 'line_no', type: 'INTEGER' },
+                    ],
+                    foreign_keys: [
+                        {
+                            columns: ['order_id', 'line_no'],
+                            references: { table: 'order_lines', columns: ['order_id', 'line no'] },
+                            cardinality: 'one-to-one',
+                            on_delete: 'CASCADE',
+                        },
+                    ],
+                },
+            },
+        };
+
+        test('writes a composite PK as an indexes block and a composite FK as one ref', () => {
+            const { text, warnings } = converter.toDbml(data);
+            expect(warnings).toEqual([]);
+            expect(text).toContain('    order_id INTEGER\n');
+            expect(text).toContain('    indexes {\n        (order_id, "line no") [pk]\n    }');
+            expect(text).toContain('    id INTEGER [pk]\n');
+            expect(text).toContain(
+                'Ref: shipments.(order_id, line_no) - order_lines.(order_id, "line no") [delete: cascade]'
+            );
+            expect(text.match(/^Ref:/gm)).toHaveLength(1);
+        });
+
+        test('round-trips composite keys', () => {
+            const r = converter.parse(converter.toDbml(data).text);
+            expect(r.errors).toEqual([]);
+            expect(r.warnings).toEqual([]);
+            expect(r.tables).toEqual(data.tables);
+            expect(validateYAML({ tables: r.tables }).valid).toBe(true);
         });
     });
 
@@ -362,5 +469,185 @@ describe('DbmlConverter', () => {
                 });
             }
         });
+    });
+});
+
+describe('DbmlConverter - indexes (#174)', () => {
+    const converter = new DbmlConverter();
+
+    test('reads indexes blocks into the table indexes list', () => {
+        const r = converter.parse(`
+            Table person {
+                id int
+                first_name varchar
+                "last name" varchar
+                indexes {
+                    id [pk]
+                    ("last name", first_name) [name: 'ix_person_name', note: 'a, b']
+                    first_name [unique]
+                    (first_name, id) [unique, name: "uq_first"]
+                    first_name
+                }
+            }`);
+        expect(r.errors).toEqual([]);
+        expect(r.warnings).toEqual([]);
+        expect(r.tables.person.columns[0].primary_key).toBe(true);
+        expect(r.tables.person.indexes).toEqual([
+            { columns: ['last name', 'first_name'], name: 'ix_person_name' },
+            { columns: ['first_name'], unique: true },
+            { columns: ['first_name', 'id'], unique: true, name: 'uq_first' },
+            { columns: ['first_name'] },
+        ]);
+        expect(validateYAML({ tables: r.tables }).valid).toBe(true);
+    });
+
+    test('skips expression indexes and unknown columns with a warning', () => {
+        const r = converter.parse(`
+            Table t {
+                a int
+                indexes {
+                    \`lower(a)\`
+                    (a, b) [unique]
+                }
+            }`);
+        expect(r.errors).toEqual([]);
+        expect(r.tables.t.indexes).toBeUndefined();
+        expect(r.warnings).toEqual([
+            'Index "`lower(a)`" skipped: expression indexes are not supported',
+            'Index "(a, b) [unique]" skipped: unknown column "b"',
+        ]);
+    });
+
+    test('writes indexes after a composite primary key and round-trips them', () => {
+        const tables = {
+            lines: {
+                columns: [
+                    { name: 'order_id', type: 'INTEGER', primary_key: true },
+                    { name: 'line no', type: 'INTEGER', primary_key: true },
+                    { name: 'sku', type: 'TEXT' },
+                ],
+                indexes: [
+                    { columns: ['sku'] },
+                    { columns: ['sku', 'line no'], unique: true, name: "uq_sku's" },
+                ],
+            },
+        };
+        const { text, warnings } = converter.toDbml({ tables });
+        expect(warnings).toEqual([]);
+        expect(text).toContain(
+            '    indexes {\n' +
+                '        (order_id, "line no") [pk]\n' +
+                '        sku\n' +
+                `        (sku, "line no") [unique, name: 'uq_sku\\'s']\n` +
+                '    }'
+        );
+        const r = converter.parse(text);
+        expect(r.errors).toEqual([]);
+        expect(r.tables).toEqual(tables);
+    });
+});
+
+describe('DbmlConverter - quoted index settings and names (#174)', () => {
+    const converter = new DbmlConverter();
+
+    test('respects quotes in settings and column names', () => {
+        const r = converter.parse(`
+            Table t {
+                "a, b" int
+                c int
+                indexes {
+                    c [name: 'ix[1]']
+                    ("a, b", c) [unique, name: "ix, 2", note: 'x] y']
+                    ( c , "a, b" )[ name: 'ix3' ] // comment
+                }
+            }`);
+        expect(r.errors).toEqual([]);
+        expect(r.warnings).toEqual([]);
+        expect(r.tables.t.indexes).toEqual([
+            { columns: ['c'], name: 'ix[1]' },
+            { columns: ['a, b', 'c'], unique: true, name: 'ix, 2' },
+            { columns: ['c', 'a, b'], name: 'ix3' },
+        ]);
+    });
+});
+
+describe('DbmlConverter - enums and notes (#175)', () => {
+    const converter = new DbmlConverter();
+    const dbml = `
+Project shop {
+    database_type: 'PostgreSQL'
+    Note: '''
+The shop's schema
+'''
+}
+
+Note sticky [color: #fff] {
+    'Remember the refunds'
+}
+
+enum public.order_status {
+    pending [note: 'waiting for payment']
+    "in progress"
+    shipped
+}
+
+Table orders {
+    id int [pk]
+    status public.order_status [not null, default: 'pending']
+}
+`;
+
+    test('imports enum blocks, enum column types and notes', () => {
+        const result = converter.parse(dbml);
+        expect(result.errors).toEqual([]);
+        expect(result.enums).toEqual({ order_status: ['pending', 'in progress', 'shipped'] });
+        expect(result.tables.orders.columns[1]).toMatchObject({
+            type: 'order_status',
+            not_null: true,
+            default: 'pending',
+        });
+        expect(result.description).toBe("The shop's schema\n\nRemember the refunds");
+    });
+
+    test('a schema with no notes has no description', () => {
+        expect(converter.parse('Table t {\n  id int [pk]\n}').description).toBeUndefined();
+    });
+
+    test('round-trips enums and the description through export and import', () => {
+        const data = {
+            description: "Line one\nit's line two",
+            enums: { order_status: ['pending', 'in progress', '1'], 'Odd Name': ['a'] },
+            tables: {
+                orders: {
+                    columns: [
+                        { name: 'id', type: 'int', primary_key: true },
+                        { name: 'status', type: 'order_status' },
+                        { name: 'odd', type: 'Odd Name' },
+                    ],
+                },
+            },
+        };
+        const { text, warnings } = converter.toDbml(data);
+        expect(warnings).toEqual([]);
+        expect(text).toContain("Project schema {\n    Note: 'Line one\\nit\\'s line two'\n}");
+        expect(text).toContain('enum order_status {\n    pending\n    "in progress"\n    "1"\n}');
+        expect(text).toContain('enum "Odd Name" {\n    a\n}');
+
+        const back = converter.parse(text);
+        expect(back.errors).toEqual([]);
+        expect(back.enums).toEqual(data.enums);
+        expect(back.description).toBe(data.description);
+        expect(back.tables.orders.columns.map(c => c.type)).toEqual([
+            'int',
+            'order_status',
+            'Odd Name',
+        ]);
+        expect(validateYAML({ ...back, groups: undefined }).warnings).toEqual([]);
+    });
+
+    test('an enum with no values is skipped with a warning', () => {
+        const result = converter.parse('enum empty {\n}\nTable t {\n  id int [pk]\n}');
+        expect(result.enums).toEqual({});
+        expect(result.warnings).toContain('enum "empty" has no values and was skipped');
     });
 });

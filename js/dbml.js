@@ -2,6 +2,8 @@
 // Converts between the app's schema object ({ tables, groups, ... }) and DBML text.
 // Both directions return warnings describing anything dropped or altered.
 
+import { tableForeignKeys, tableIndexes } from './utils.js?v=20261024-175-2';
+
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SIMPLE_TYPE = /^[\w$.]+(\([^)]*\))?(\[\])*$/;
 
@@ -15,14 +17,14 @@ const OP_TO_CARDINALITY = {
 };
 
 // Blocks that carry no information the viewer can use
-const IGNORED_BLOCKS = new Set(['enum', 'project', 'note', 'tablepartial']);
+const IGNORED_BLOCKS = new Set(['tablepartial']);
 
 class DbmlError extends Error {}
 
 export class DbmlConverter {
     /**
      * Convert a schema object to DBML text.
-     * @param {Object} data - Parsed YAML data ({ tables, groups, ... })
+     * @param {Object} data - Parsed YAML data ({ description, enums, tables, groups, ... })
      * @returns {{ text: string, warnings: string[] }}
      */
     toDbml(data) {
@@ -35,12 +37,25 @@ export class DbmlConverter {
         if (data.settings) lost.add('settings');
         if (data.views) lost.add('views');
 
+        // The schema description is the project's note (DBML needs a project name)
+        if (data.description) {
+            out.push('Project schema {', `    Note: ${this.str(data.description)}`, '}', '');
+        }
+        for (const [name, values] of Object.entries(data.enums || {})) {
+            if (!Array.isArray(values)) continue;
+            out.push(`enum ${this.ident(name)} {`, ...values.map(v => `    ${this.ident(v)}`));
+            out.push('}', '');
+        }
+
         for (const [tableName, table] of Object.entries(tables)) {
             if (table.view) lost.add('per-table view overrides');
             out.push(`Table ${this.ident(tableName)} {`);
+            // DBML allows one `pk` column; a composite primary key goes in an indexes block
+            const pkColumns = (table.columns || []).filter(c => c.primary_key);
+            const compositePk = pkColumns.length > 1;
             for (const col of table.columns || []) {
                 const settings = [];
-                if (col.primary_key) settings.push('pk');
+                if (col.primary_key && !compositePk) settings.push('pk');
                 if (col.unique) settings.push('unique');
                 if (col.not_null && !col.primary_key) settings.push('not null');
                 if (col.auto_increment) settings.push('increment');
@@ -56,20 +71,38 @@ export class DbmlConverter {
 
                 const fk = col.foreign_key;
                 if (fk && fk.table) {
-                    const op = { 'one-to-one': '-', 'many-to-many': '<>' }[fk.cardinality] || '>';
                     if (fk.cardinality === 'one-to-many')
                         oneToMany.push(`${tableName}.${col.name}`);
                     const target = fk.column || this.defaultTarget(tables[fk.table]?.columns)?.name;
-                    const rs = [];
-                    if (fk.on_delete) rs.push(`delete: ${String(fk.on_delete).toLowerCase()}`);
-                    if (fk.on_update) rs.push(`update: ${String(fk.on_update).toLowerCase()}`);
                     refs.push(
-                        `Ref: ${this.ident(tableName)}.${this.ident(col.name)} ${op} ` +
+                        `Ref: ${this.ident(tableName)}.${this.ident(col.name)} ${this.refOp(fk)} ` +
                             `${this.ident(fk.table)}.${this.ident(target || 'id')}` +
-                            (rs.length ? ` [${rs.join(', ')}]` : '')
+                            this.refSettings(fk)
                     );
                 }
             }
+            // Table-level (composite) foreign keys use DBML's table.(a, b) form
+            const colList = names => `(${names.map(n => this.ident(n)).join(', ')})`;
+            for (const fk of tableForeignKeys(table).filter(f => f.tableLevel && f.refTable)) {
+                if (fk.cardinality === 'one-to-many') {
+                    oneToMany.push(`${tableName}.(${fk.columns.join(', ')})`);
+                }
+                refs.push(
+                    `Ref: ${this.ident(tableName)}.${colList(fk.columns)} ${this.refOp(fk)} ` +
+                        `${this.ident(fk.refTable)}.${colList(fk.refColumns)}` +
+                        this.refSettings(fk)
+                );
+            }
+            const indexes = tableIndexes(table).map(ix => {
+                const settings = [];
+                if (ix.unique) settings.push('unique');
+                if (ix.name) settings.push(`name: ${this.str(ix.name)}`);
+                const cols =
+                    ix.columns.length > 1 ? colList(ix.columns) : this.ident(ix.columns[0]);
+                return `        ${cols}${settings.length ? ` [${settings.join(', ')}]` : ''}`;
+            });
+            if (compositePk) indexes.unshift(`        ${colList(pkColumns.map(c => c.name))} [pk]`);
+            if (indexes.length) out.push('', '    indexes {', ...indexes, '    }');
             if (table.description) out.push('', `    Note: ${this.str(table.description)}`);
             out.push('}', '');
         }
@@ -93,6 +126,27 @@ export class DbmlConverter {
             );
         }
         return { text: out.join('\n').replace(/\n+$/, '\n'), warnings };
+    }
+
+    /**
+     * DBML relationship operator for a foreign key's cardinality.
+     * @param {{cardinality?: string}} fk
+     * @returns {string}
+     */
+    refOp(fk) {
+        return { 'one-to-one': '-', 'many-to-many': '<>' }[fk.cardinality] || '>';
+    }
+
+    /**
+     * Ref settings (` [delete: …, update: …]`) for a foreign key's referential actions.
+     * @param {{on_delete?: string, on_update?: string}} fk
+     * @returns {string} Settings list with a leading space, or ''
+     */
+    refSettings(fk) {
+        const rs = [];
+        if (fk.on_delete) rs.push(`delete: ${String(fk.on_delete).toLowerCase()}`);
+        if (fk.on_update) rs.push(`update: ${String(fk.on_update).toLowerCase()}`);
+        return rs.length ? ` [${rs.join(', ')}]` : '';
     }
 
     /**
@@ -143,7 +197,9 @@ export class DbmlConverter {
     /**
      * Parse DBML text into a schema object.
      * @param {string} text - DBML source
-     * @returns {{ tables: Object, groups: Object, errors: string[], warnings: string[] }}
+     * @returns {{ tables: Object, groups: Object, enums: Object, description?: string,
+     *     errors: string[], warnings: string[] }} description joins the Project and
+     *     sticky notes
      */
     parse(text) {
         const src = text.replace(/\r\n?/g, '\n');
@@ -152,9 +208,11 @@ export class DbmlConverter {
         const aliases = Object.create(null);
         const refs = [];
         const groupDefs = [];
+        const enums = {};
+        const notes = [];
         const errors = [];
         const warnings = [];
-        const ctx = { tables, aliases, refs, groupDefs, errors, warnings };
+        const ctx = { tables, aliases, refs, groupDefs, enums, notes, errors, warnings };
 
         // Comments are blanked (newlines kept) so line numbers stay correct
         try {
@@ -162,7 +220,7 @@ export class DbmlConverter {
         } catch (e) {
             if (!(e instanceof DbmlError)) throw e;
             errors.push(e.message);
-            return { tables, groups: {}, errors, warnings };
+            return { tables, groups: {}, enums, errors, warnings };
         }
 
         while ((this.skipWs(s), s.pos < s.src.length)) {
@@ -191,6 +249,14 @@ export class DbmlConverter {
 
         for (const ref of refs) this.applyRef(ref, ctx);
 
+        // A column type naming a schema-qualified enum (public.status) uses the enum's name
+        for (const table of Object.values(tables)) {
+            for (const col of table.columns) {
+                const bare = col.type.split('.').pop();
+                if (col.type.includes('.') && Object.hasOwn(enums, bare)) col.type = bare;
+            }
+        }
+
         const groups = {};
         for (const g of groupDefs) {
             const members = [];
@@ -203,7 +269,9 @@ export class DbmlConverter {
             if (g.color) groups[g.key].color = g.color;
         }
 
-        return { tables, groups, errors, warnings };
+        const result = { tables, groups, enums, errors, warnings };
+        if (notes.length) result.description = notes.join('\n\n');
+        return result;
     }
 
     // ── Lexing helpers ────────────────────────────────────────────
@@ -401,6 +469,9 @@ export class DbmlConverter {
         if (kw === 'table') return this.parseTable(s, ctx);
         if (kw === 'ref') return this.parseRef(s, ctx);
         if (kw === 'tablegroup') return this.parseGroup(s, ctx);
+        if (kw === 'enum') return this.parseEnum(s, ctx);
+        if (kw === 'project') return this.parseProject(s, ctx);
+        if (kw === 'note') return this.parseNote(s, ctx);
         if (IGNORED_BLOCKS.has(kw)) {
             this.skipWs(s);
             if (s.src[s.pos] !== '{') this.readDotted(s);
@@ -417,6 +488,89 @@ export class DbmlConverter {
             return undefined;
         }
         throw new DbmlError(`unrecognised statement "${keyword}"`);
+    }
+
+    /**
+     * Read an `enum name { value [note: '...'] ... }` block into ctx.enums (value notes are
+     * not kept).
+     */
+    parseEnum(s, ctx) {
+        const parts = this.readDotted(s);
+        const name = parts[parts.length - 1];
+        this.expect(s, '{');
+        const values = [];
+        for (;;) {
+            this.skipWs(s);
+            if (s.pos >= s.src.length)
+                throw new DbmlError(`enum "${name}" is missing a closing "}"`);
+            if (s.src[s.pos] === '}') {
+                s.pos++;
+                break;
+            }
+            values.push(this.readIdentPart(s));
+            while (s.src[s.pos] === ' ' || s.src[s.pos] === '\t') s.pos++;
+            if (s.src[s.pos] === '[') this.readBracket(s);
+        }
+        if (Object.hasOwn(ctx.enums, name))
+            ctx.warnings.push(`enum "${name}" is defined more than once`);
+        if (values.length) ctx.enums[name] = values;
+        else ctx.warnings.push(`enum "${name}" has no values and was skipped`);
+    }
+
+    /**
+     * Read a `Project name { key: value ... Note: '...' }` block; only its note is kept.
+     */
+    parseProject(s, ctx) {
+        this.skipWs(s);
+        if (s.src[s.pos] !== '{') this.readIdentPart(s);
+        this.expect(s, '{');
+        for (;;) {
+            this.skipWs(s);
+            if (s.pos >= s.src.length) throw new DbmlError('Project is missing a closing "}"');
+            if (s.src[s.pos] === '}') {
+                s.pos++;
+                return;
+            }
+            const item = /^(\w+)\s*([:{])/.exec(s.src.slice(s.pos, s.pos + 64));
+            if (!item) throw new DbmlError('expected a "name: value" setting in Project');
+            s.pos += item[0].length - 1; // at the ":" or "{"
+            if (item[1].toLowerCase() === 'note') {
+                this.parseNote(s, ctx);
+            } else if (s.src[s.pos] === '{') {
+                this.skipBraces(s);
+            } else {
+                s.pos++;
+                this.skipWs(s);
+                if (s.src[s.pos] === "'" || s.src[s.pos] === '"') this.readString(s);
+                else this.skipLine(s, s.pos);
+            }
+        }
+    }
+
+    /**
+     * Read a note after its keyword: `Note: '...'`, `Note { '...' }` or a sticky note
+     * `Note name [settings] { '...' }`, into ctx.notes.
+     */
+    parseNote(s, ctx) {
+        const readNote = () => {
+            this.skipWs(s);
+            if (s.src[s.pos] !== "'" && s.src[s.pos] !== '"') {
+                throw new DbmlError('expected a quoted note');
+            }
+            ctx.notes.push(this.readString(s));
+        };
+        this.skipWs(s);
+        if (s.src[s.pos] === ':') {
+            s.pos++;
+            readNote();
+            return;
+        }
+        if (s.src[s.pos] !== '{') this.readIdentPart(s);
+        this.skipWs(s);
+        if (s.src[s.pos] === '[') this.readBracket(s);
+        this.expect(s, '{');
+        readNote();
+        this.expect(s, '}');
     }
 
     parseTable(s, ctx) {
@@ -466,7 +620,10 @@ export class DbmlConverter {
             }
             if (word[2] === '{' && (kw === 'indexes' || kw === 'checks')) {
                 s.pos += word[1].length;
+                this.skipWs(s);
+                const start = s.pos;
                 this.skipBraces(s);
+                if (kw === 'indexes') this.applyIndexes(s.src.slice(start, s.pos), table, ctx);
                 return;
             }
         }
@@ -479,6 +636,96 @@ export class DbmlConverter {
             }
         }
         table.columns.push(col);
+    }
+
+    /**
+     * Read an indexes block: `(a, b) [pk]` marks a composite primary key and `a [pk]` a
+     * single one; other entries go in the table's `indexes` list, keeping `unique` and
+     * `name`. Expression indexes (`` `lower(a)` ``) are skipped with a warning.
+     * @param {string} block - The block text, braces included
+     * @param {Object} table - Table being parsed
+     * @param {Object} ctx - Parse context
+     */
+    applyIndexes(block, table, ctx) {
+        // The block's strings are balanced (skipBraces read them), so entries are read in place
+        const s = { src: block.slice(1, -1), pos: 0 };
+        while ((this.skipWs(s), s.pos < s.src.length)) {
+            const start = s.pos;
+            const entry = this.readIndexEntry(s);
+            while (s.src[s.pos] === ' ' || s.src[s.pos] === '\t') s.pos++;
+            if (!entry || (s.pos < s.src.length && s.src[s.pos] !== '\n')) {
+                const end = s.src.indexOf('\n', start);
+                const text = s.src.slice(start, end < 0 ? s.src.length : end).trim();
+                ctx.warnings.push(`Index "${text}" skipped: expression indexes are not supported`);
+                this.skipLine(s, start);
+                continue;
+            }
+            const line = s.src.slice(start, s.pos).trim();
+            const { names, settings } = entry;
+            const keyOf = item => item.split(':')[0].trim().toLowerCase();
+            if (settings.some(item => ['pk', 'primary key'].includes(keyOf(item)))) {
+                for (const name of names) {
+                    const col = table.columns.find(c => c.name === name);
+                    if (col) col.primary_key = true;
+                    else ctx.warnings.push(`Primary key index lists unknown column "${name}"`);
+                }
+                continue;
+            }
+            const unknown = names.find(name => !table.columns.some(c => c.name === name));
+            if (unknown !== undefined) {
+                ctx.warnings.push(`Index "${line}" skipped: unknown column "${unknown}"`);
+                continue;
+            }
+            const index = { columns: names };
+            if (settings.some(item => keyOf(item) === 'unique')) index.unique = true;
+            const name = settings.find(item => keyOf(item) === 'name');
+            if (name) index.name = this.settingValue(name.slice(name.indexOf(':') + 1));
+            if (!table.indexes) table.indexes = [];
+            table.indexes.push(index);
+        }
+    }
+
+    /**
+     * Read one indexes-block entry: a column, "quoted column" or (column list), then an
+     * optional [settings] list.
+     * @param {Object} s - Scanner over the block
+     * @returns {{names: string[], settings: string[]}|null} null for an expression or
+     *     anything else that isn't a column entry
+     */
+    readIndexEntry(s) {
+        const column = () => {
+            if (s.src[s.pos] === '"') return this.readString(s);
+            const m = /^[^\s,()[\]`'"]+/.exec(s.src.slice(s.pos));
+            if (!m) return null;
+            s.pos += m[0].length;
+            return m[0];
+        };
+        const names = [];
+        if (s.src[s.pos] === '(') {
+            s.pos++;
+            for (;;) {
+                this.skipWs(s);
+                const name = column();
+                if (name === null) return null;
+                names.push(name);
+                this.skipWs(s);
+                const c = s.src[s.pos++];
+                if (c === ')') break;
+                if (c !== ',') return null;
+            }
+        } else {
+            const name = column();
+            if (name === null) return null;
+            names.push(name);
+        }
+        while (s.src[s.pos] === ' ' || s.src[s.pos] === '\t') s.pos++;
+        if (s.src[s.pos] !== '[') return { names, settings: [] };
+        try {
+            return { names, settings: this.readBracket(s) };
+        } catch (e) {
+            if (!(e instanceof DbmlError)) throw e;
+            return null;
+        }
     }
 
     readType(s) {
@@ -665,6 +912,27 @@ export class DbmlConverter {
         }
         if (ref.left.columns.length !== ref.right.columns.length) {
             warnings.push(`Ref ${label} skipped: column counts differ`);
+            return;
+        }
+
+        if (ref.left.columns.length > 1) {
+            // Composite ref: one table-level foreign_keys entry
+            const unknown =
+                ref.left.columns.find(n => !tables[leftName].columns.some(c => c.name === n)) ||
+                ref.right.columns.find(n => !tables[rightName].columns.some(c => c.name === n));
+            if (unknown) {
+                warnings.push(`Ref ${label} skipped: unknown column "${unknown}"`);
+                return;
+            }
+            const entry = {
+                columns: ref.left.columns,
+                references: { table: rightName, columns: ref.right.columns },
+                cardinality: OP_TO_CARDINALITY[ref.op],
+            };
+            if (ref.settings.delete) entry.on_delete = ref.settings.delete.toUpperCase();
+            if (ref.settings.update) entry.on_update = ref.settings.update.toUpperCase();
+            if (!tables[leftName].foreign_keys) tables[leftName].foreign_keys = [];
+            tables[leftName].foreign_keys.push(entry);
             return;
         }
 

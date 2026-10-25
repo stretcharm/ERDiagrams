@@ -1,7 +1,17 @@
 // Export functionality for ER Diagram Viewer
 
-import { showToast, downloadFile } from './utils.js?v=20261007-1';
-import { diagramRenderer } from './diagram-renderer.js?v=20261007-4';
+import {
+    showToast,
+    downloadFile,
+    tableForeignKeys,
+    tableIndexes,
+    enumValues,
+} from './utils.js?v=20261024-175-2';
+import { diagramRenderer } from './diagram-renderer.js?v=20261024-175-2';
+
+// Whether the columns lead one of the indexes, so that index also serves them
+const leadsIndex = (columns, indexes) =>
+    indexes.some(ix => columns.every((c, i) => ix.columns[i] === c));
 
 // Run bytes through a Compression/DecompressionStream and collect the output
 async function pipeThrough(bytes, stream) {
@@ -431,7 +441,7 @@ export class ExportManager {
                 return false;
             }
 
-            const sql = this.generateSQL(data.tables, dialect);
+            const sql = this.generateSQL(data.tables, dialect, data.enums);
             downloadFile(sql, filename, 'text/plain');
             showToast('SQL exported successfully!', 'success');
 
@@ -447,16 +457,29 @@ export class ExportManager {
      * Generate SQL DDL from table data
      * @param {Object} tables - Tables data
      * @param {string} dialect - SQL dialect
+     * @param {Object} [enums] - The model's `enums`: PostgreSQL gets a CREATE TYPE for each,
+     *     MySQL an inline ENUM(...) column type, others a string type and a CHECK constraint
+     * @param {{types?: boolean}} [options] - types: false leaves out the CREATE TYPEs (the
+     *     migration creates new enums itself)
      * @returns {string} SQL DDL
      */
-    generateSQL(tables, dialect) {
+    generateSQL(tables, dialect, enums = {}, { types = true } = {}) {
         const statements = [];
         const foreignKeys = [];
+        const indexes = [];
         const commentStatements = [];
         const mssql = dialect === 'sqlserver';
 
         statements.push(`-- Generated SQL Schema (${dialect})`);
         statements.push(`-- Generated on: ${new Date().toLocaleString()}\n`);
+
+        if (dialect === 'postgresql' && types) {
+            const enumNames = Object.keys(enums || {}).filter(name => enumValues(enums, name));
+            enumNames.forEach(name => {
+                statements.push(this.createEnumStatement(name, enums[name]));
+            });
+            if (enumNames.length) statements.push('');
+        }
 
         // Create tables
         Object.keys(tables).forEach(tableName => {
@@ -472,7 +495,7 @@ export class ExportManager {
             if (table.columns) {
                 table.columns.forEach(column => {
                     const quotedName = this.quoteIdentifier(column.name, dialect);
-                    let columnDef = `  ${quotedName} ${this.mapType(column.type, dialect)}`;
+                    let columnDef = `  ${quotedName} ${this.mapType(column.type, dialect, enums)}`;
 
                     // SQLite only accepts AUTOINCREMENT as INTEGER PRIMARY KEY AUTOINCREMENT
                     if (
@@ -498,10 +521,15 @@ export class ExportManager {
                         columnDef += ' UNIQUE';
                     }
 
-                    // Handle not null (for primary keys)
-                    if (column.primary_key && !inlinePk) {
+                    // Handle not null (primary keys are always NOT NULL)
+                    if ((column.primary_key || column.not_null) && !inlinePk) {
                         columnDef += ' NOT NULL';
                     }
+
+                    if (column.default !== undefined && column.default !== null && !inlinePk) {
+                        columnDef += ` DEFAULT ${this.sqlDefault(column.default, column.type, dialect)}`;
+                    }
+                    columnDef += this.enumCheck(column, enums, dialect);
                     if (column.primary_key) {
                         primaryKeys.push(column.name);
                     }
@@ -547,12 +575,47 @@ export class ExportManager {
                 });
             }
 
+            // Table-level (composite) foreign keys: one constraint over all their columns
+            const tableConstraints = [];
+            tableForeignKeys(table)
+                .filter(fk => fk.tableLevel)
+                .forEach(fk => {
+                    const entry = {
+                        table: tableName,
+                        columns: fk.columns,
+                        refTable: fk.refTable,
+                        refColumns: fk.refColumns,
+                        onDelete: fk.on_delete,
+                        onUpdate: fk.on_update,
+                    };
+                    foreignKeys.push(entry);
+                    if (dialect === 'sqlite') inlineForeignKeys.push(entry);
+                    // one-to-one: the column combination is unique, unless it is the whole PK
+                    const isPk =
+                        fk.columns.length === primaryKeys.length &&
+                        fk.columns.every(c => primaryKeys.includes(c));
+                    if (fk.cardinality === 'one-to-one' && !isPk) {
+                        const cols = fk.columns.map(c => this.quoteIdentifier(c, dialect));
+                        tableConstraints.push(`UNIQUE (${cols.join(', ')})`);
+                    }
+                    if (fk.cardinality === 'many-to-many') {
+                        const note = `${tableName} (${fk.columns.join(', ')}) is many-to-many; a foreign key cannot model it (use a junction table)`;
+                        statements.push(`-- WARNING: ${note.replace(/[\r\n]+/g, ' ')}`);
+                    }
+                });
+
+            tableIndexes(table).forEach(index => indexes.push({ table: tableName, index }));
+
             createTable += columns.join(',\n');
 
             // Add primary key constraint
             if (primaryKeys.length > 0 && !inlinePk) {
                 createTable += `,\n  PRIMARY KEY (${primaryKeys.map(pk => this.quoteIdentifier(pk, dialect)).join(', ')})`;
             }
+
+            tableConstraints.forEach(constraint => {
+                createTable += `,\n  ${constraint}`;
+            });
 
             // SQLite cannot ALTER TABLE ADD CONSTRAINT, so its FKs go inline
             inlineForeignKeys.forEach(fk => {
@@ -602,15 +665,105 @@ export class ExportManager {
             if (mssql) statements.push('GO\n');
         }
 
-        // Add indexes
+        // Add indexes; an FK whose columns lead one of the table's own indexes needs no other
+        const covered = (table, columns) =>
+            leadsIndex(
+                columns,
+                indexes.filter(ix => ix.table === table).map(ix => ix.index)
+            );
         statements.push('\n-- Indexes for Foreign Keys\n');
         foreignKeys.forEach(fk => {
-            const createIndex = `CREATE INDEX ${this.quoteIdentifier(this.generateName('idx', fk.table, fk.column), dialect)} ON ${this.quoteIdentifier(fk.table, dialect)} (${this.quoteIdentifier(fk.column, dialect)});`;
+            const columns = fk.columns || [fk.column];
+            if (covered(fk.table, columns)) return;
+            const indexName = this.generateName('idx', fk.table, columns.join('_'));
+            const indexColumns = columns.map(c => this.quoteIdentifier(c, dialect)).join(', ');
+            const createIndex = `CREATE INDEX ${this.quoteIdentifier(indexName, dialect)} ON ${this.quoteIdentifier(fk.table, dialect)} (${indexColumns});`;
             statements.push(createIndex);
         });
         if (mssql && foreignKeys.length > 0) statements.push('GO');
 
+        if (indexes.length > 0) {
+            statements.push('\n-- Indexes\n');
+            indexes.forEach(({ table, index }) => {
+                statements.push(this.createIndexStatement(table, index, dialect));
+            });
+            if (mssql) statements.push('GO');
+        }
+
         return statements.join('\n');
+    }
+
+    /**
+     * PostgreSQL CREATE TYPE ... AS ENUM statement
+     * @param {string} name - Enum name
+     * @param {string[]} values - Enum values
+     * @returns {string} Statement
+     */
+    createEnumStatement(name, values) {
+        const list = values.map(v => this.sqlString(v, 'postgresql')).join(', ');
+        return `CREATE TYPE ${this.quoteIdentifier(name, 'postgresql')} AS ENUM (${list});`;
+    }
+
+    /**
+     * CHECK constraint that stands in for an enum column type in dialects without enums
+     * (SQLite, SQL Server)
+     * @param {Object} column - Column data
+     * @param {Object} enums - The model's `enums`
+     * @param {string} dialect - SQL dialect
+     * @returns {string} ` CHECK (...)`, or '' if the column's type is not an enum
+     */
+    enumCheck(column, enums, dialect) {
+        const values = enumValues(enums, column.type);
+        if (!values || dialect === 'postgresql' || dialect === 'mysql') return '';
+        const list = values.map(v => this.sqlString(v, dialect)).join(', ');
+        return ` CHECK (${this.quoteIdentifier(column.name, dialect)} IN (${list}))`;
+    }
+
+    /**
+     * Name of a table's index: its own `name`, else one generated from its columns
+     * @param {string} table - Table name
+     * @param {{columns: string[], unique?: boolean, name?: string}} index - indexes entry
+     * @returns {string} Index name
+     */
+    indexName(table, index) {
+        const prefix = index.unique ? 'uq' : 'idx';
+        return index.name || this.generateName(prefix, table, index.columns.join('_'));
+    }
+
+    /**
+     * Build a CREATE [UNIQUE] INDEX statement for a table's `indexes` entry
+     * @param {string} table - Table name
+     * @param {{columns: string[], unique?: boolean, name?: string}} index - indexes entry
+     * @param {string} dialect - SQL dialect
+     * @returns {string} Statement
+     */
+    createIndexStatement(table, index, dialect) {
+        const q = id => this.quoteIdentifier(id, dialect);
+        const columns = index.columns.map(q).join(', ');
+        return `CREATE ${index.unique ? 'UNIQUE ' : ''}INDEX ${q(this.indexName(table, index))} ON ${q(table)} (${columns});`;
+    }
+
+    /**
+     * Every index generateSQL creates for one table: its `indexes` entries, then one per
+     * foreign key whose columns don't lead one of those
+     * @param {string} tableName - Table name
+     * @param {Object} table - Table data
+     * @returns {Array<{name: string, columns: string[], unique: boolean}>} Indexes
+     */
+    tableIndexSet(tableName, table) {
+        const own = tableIndexes(table).map(ix => ({
+            name: this.indexName(tableName, ix),
+            columns: ix.columns,
+            unique: ix.unique === true,
+        }));
+        const fkIndexes = tableForeignKeys(table)
+            .filter(fk => !leadsIndex(fk.columns, own))
+            .map(fk => ({
+                name: this.generateName('idx', tableName, fk.columns.join('_')),
+                columns: fk.columns,
+                unique: false,
+            }));
+        return [...own, ...fkIndexes];
     }
 
     /**
@@ -638,6 +791,61 @@ export class ExportManager {
         if (dialect === 'mysql') value = value.replace(/\\/g, '\\\\');
         value = value.replace(/'/g, "''");
         return dialect === 'sqlserver' ? `N'${value}'` : `'${value}'`;
+    }
+
+    /**
+     * Render a column default as SQL. The YAML holds what SQL import stored: string literals
+     * without their quotes, everything else (numbers, NULL, CURRENT_TIMESTAMP, now(), casts,
+     * parenthesised expressions) as written. Expressions pass through; other text is quoted.
+     * @param {*} value - The column's `default`
+     * @param {string} type - The column's type, so '0' in a text column stays a string
+     * @param {string} dialect - SQL dialect
+     * @returns {string} SQL expression
+     */
+    sqlDefault(value, type, dialect) {
+        const text = String(value).trim();
+        const textual = /char|text|clob|string/i.test(String(type));
+        const isNumber = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(text);
+        const isBoolean = /^(true|false)$/i.test(text);
+        if (textual && (isNumber || isBoolean)) return this.sqlString(value, dialect);
+        if (isBoolean && dialect === 'sqlserver') return /^true$/i.test(text) ? '1' : '0';
+        // SQLite only accepts an expression default in parentheses
+        if (dialect === 'sqlite' && this.isSingleCall(text)) return `(${text})`;
+        if (
+            isNumber ||
+            isBoolean ||
+            /^null$/i.test(text) ||
+            /^(current_\w+|localtime(stamp)?)$/i.test(text) ||
+            this.isSingleCall(text) ||
+            this.isSingleCall(text, true) ||
+            /^[NEBX]?'(?:[^']|'')*'(?:::\w+(?:\s+varying)?(?:\s*\([^)]*\))?(?:\[\])?)*$/i.test(text)
+        ) {
+            return text;
+        }
+        return this.sqlString(value, dialect);
+    }
+
+    /**
+     * Whether text is one parenthesised group, optionally after a bare function name with no
+     * space before the paren: `now()` and `(0)` qualify, `Pending (new)` and `f(a) and g(b)` do not.
+     * @param {string} text
+     * @param {boolean} [bare] - Require no function name (a plain parenthesised expression)
+     * @returns {boolean}
+     */
+    isSingleCall(text, bare = false) {
+        const start = text.indexOf('(');
+        if (
+            start < 0 ||
+            !(bare ? start === 0 : start > 0 && /^[\w.$]+$/.test(text.slice(0, start)))
+        ) {
+            return false;
+        }
+        let depth = 0;
+        for (let i = start; i < text.length; i++) {
+            if (text[i] === '(') depth++;
+            else if (text[i] === ')' && --depth === 0) return i === text.length - 1;
+        }
+        return false;
     }
 
     /**
@@ -736,15 +944,19 @@ export class ExportManager {
 
     /**
      * Build a named FOREIGN KEY constraint clause
-     * @param {Object} fk - Foreign key entry
+     * @param {Object} fk - Foreign key entry: { table, column, refTable, refColumn }, or
+     *     { table, columns, refTable, refColumns } for a composite key
      * @param {string} dialect - SQL dialect
      * @returns {string} Constraint clause
      */
     foreignKeyClause(fk, dialect) {
         const q = id => this.quoteIdentifier(id, dialect);
-        let clause = `CONSTRAINT ${q(this.generateName('fk', fk.table, fk.column))}
-  FOREIGN KEY (${q(fk.column)})
-  REFERENCES ${q(fk.refTable)} (${q(fk.refColumn)})`;
+        // A composite key ({ columns, refColumns }) is named after all its columns
+        const columns = fk.columns || [fk.column];
+        const refColumns = fk.refColumns || [fk.refColumn];
+        let clause = `CONSTRAINT ${q(this.generateName('fk', fk.table, columns.join('_')))}
+  FOREIGN KEY (${columns.map(q).join(', ')})
+  REFERENCES ${q(fk.refTable)} (${refColumns.map(q).join(', ')})`;
         if (fk.onDelete) clause += `\n  ON DELETE ${fk.onDelete}`;
         if (fk.onUpdate) clause += `\n  ON UPDATE ${fk.onUpdate}`;
         return clause;
@@ -754,9 +966,20 @@ export class ExportManager {
      * Map a (possibly MySQL-flavoured) column type to the target dialect
      * @param {string} type - Source column type
      * @param {string} dialect - SQL dialect
+     * @param {Object} [enums] - The model's `enums`, for a type that names one
      * @returns {string} Dialect-appropriate type
      */
-    mapType(type, dialect) {
+    mapType(type, dialect, enums) {
+        const values = enumValues(enums, type);
+        if (values) {
+            if (dialect === 'postgresql') return this.quoteIdentifier(type, dialect);
+            if (dialect === 'mysql') {
+                return `ENUM(${values.map(v => this.sqlString(v, dialect)).join(', ')})`;
+            }
+            // No enum types: a string wide enough for every value, plus enumCheck's CHECK
+            if (dialect === 'sqlite') return 'TEXT';
+            return this.mapType(`VARCHAR(${Math.max(1, ...values.map(v => v.length))})`, dialect);
+        }
         if (dialect === 'sqlserver') return this.mapSqlServerType(type);
         if (dialect === 'mysql' || typeof type !== 'string') return type;
         const m = type

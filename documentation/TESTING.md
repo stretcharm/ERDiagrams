@@ -29,25 +29,28 @@ Run `npm start` (or `python -m http.server 8000`) and open http://localhost:8000
 
 ## 3. Layout Types
 
-| #   | Action                                  | Expected                                           |
-| --- | --------------------------------------- | -------------------------------------------------- |
-| 3.1 | **Menu → Layout: Grid**                 | Tables arranged in a grid                          |
-| 3.2 | **Menu → Layout: Circular**             | Tables arranged in a circle                        |
-| 3.3 | **Menu → Layout: Hierarchical**         | Tables arranged in FK-dependency layers (Sugiyama) |
-| 3.4 | Switch spacing: Compact / Normal / Wide | Table separation changes                           |
-| 3.5 | Click **⚡ Optimize**                   | Force-directed pass tightens overlapping tables    |
+| #    | Action                                  | Expected                                               |
+| ---- | --------------------------------------- | ------------------------------------------------------ |
+| 3.1  | **Menu → Layout: Grid**                 | Tables arranged in a grid                              |
+| 3.2  | **Menu → Layout: Circular**             | Tables arranged in a circle                            |
+| 3.3  | **Menu → Layout: Hierarchical**         | Tables arranged in FK-dependency layers (Sugiyama)     |
+| 3.3a | **Menu → Layout: Hierarchical (ELK)**   | Layered layout with group blocks; ELK fetched only now |
+| 3.4  | Switch spacing: Compact / Normal / Wide | Table separation changes                               |
+| 3.5  | Click **⚡ Optimize**                   | Force-directed pass tightens overlapping tables        |
 
 ---
 
 ## 4. Table Search & Filter (Issue #8)
 
-| #   | Action                               | Expected                                                        |
-| --- | ------------------------------------ | --------------------------------------------------------------- |
-| 4.1 | Type a table name in the search box  | Matching table(s) highlighted; others dimmed                    |
-| 4.2 | Press **Enter** repeatedly           | Cycles through matches; count badge updates                     |
-| 4.3 | Click **Neighbours** button          | Only searched table and its direct FK neighbours remain visible |
-| 4.4 | Click **✕** or press **Esc**         | Search cleared; full diagram restored                           |
-| 4.5 | Search for a name that doesn't exist | Count badge shows "0 / 0"; no crash                             |
+| #   | Action                                          | Expected                                                                                  |
+| --- | ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 4.1 | Type a table name in the search box             | Matching table(s) highlighted; others dimmed                                              |
+| 4.2 | Press **Enter** repeatedly                      | Cycles through matches; count badge updates                                               |
+| 4.3 | Click **Neighbours** button                     | Only searched table and its direct FK neighbours remain visible                           |
+| 4.4 | Click **✕** or press **Esc**                    | Search cleared; full diagram restored                                                     |
+| 4.5 | Search for a name that doesn't exist            | Count badge shows "0 / 0"; no crash                                                       |
+| 4.6 | Search for a column name (e.g. `email`)         | Tables with that column match; the column row is highlighted and named in the count badge |
+| 4.7 | Search `col:id`, `type:varchar` or `table:user` | Only column names, column types or table names are matched                                |
 
 ---
 
