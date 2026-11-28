@@ -452,7 +452,12 @@ tables:
 
 ## 📄 License
 
-This project is open-source and available under the MIT License. The vendored elkjs bundle in `vendor/elkjs/` is distributed under the Eclipse Public License 2.0 (see `vendor/elkjs/LICENSE.md`).
+The original project code is available under the MIT License; see [LICENSE](LICENSE).
+Third-party components and sample schemas have separate licenses. The vendored elkjs
+bundle in `vendor/elkjs/` is distributed under the Eclipse Public License 2.0 (see
+`vendor/elkjs/LICENSE.md`). Sample schemas include AdventureWorks for PostgreSQL (MIT),
+MusicBrainz (GPL-2.0-or-later), and OMOP (Apache-2.0); see the sample SQL headers for
+sources and license details.
 
 ## 🤝 Contributing
 
