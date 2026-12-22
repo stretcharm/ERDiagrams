@@ -15,6 +15,7 @@ import {
     displaySettingsFor,
     setLayoutBlock,
     exportBaseName,
+    matchLineEndings,
     pinchTransform,
     lintSchema,
     upsertView,
@@ -1590,4 +1591,10 @@ test('exportBaseName makes a usable file name', () => {
     expect(exportBaseName('Sales / EU: v2')).toBe('Sales-EU-v2');
     expect(exportBaseName(' ../ ')).toBe('schema');
     expect(exportBaseName('')).toBe('schema');
+});
+
+test('matchLineEndings follows the reference text', () => {
+    expect(matchLineEndings('a\nb\r\nc', 'x\r\ny')).toBe('a\r\nb\r\nc');
+    expect(matchLineEndings('a\r\nb', 'x\ny')).toBe('a\nb');
+    expect(matchLineEndings('a\r\nb', '')).toBe('a\nb');
 });

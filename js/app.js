@@ -1,6 +1,6 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261222-202';
+import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261222-219';
 import {
     showToast,
     validateYAML,
@@ -15,6 +15,7 @@ import {
     withAlpha,
     downloadFile,
     exportBaseName,
+    matchLineEndings,
     lintSchema,
     upsertView,
     replaceTopLevelYamlBlock,
@@ -28,21 +29,21 @@ import {
     fileNameFromUrl,
     tableForeignKeys,
     tableIndexes,
-} from './utils.js?v=20261222-202';
-import { stateManager } from './state.js?v=20261222-202';
+} from './utils.js?v=20261222-219';
+import { stateManager } from './state.js?v=20261222-219';
 import {
     layoutEngine,
     alignPositions,
     distributePositions,
     tablesInBox,
-} from './layout-engine.js?v=20261222-202';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261222-202';
-import { exportManager } from './export.js?v=20261222-202';
-import { sqlParser } from './sql-parser.js?v=20261222-202';
-import { mermaidConverter } from './mermaid.js?v=20261222-202';
-import { dbmlConverter } from './dbml.js?v=20261222-202';
-import { plantUmlConverter } from './plantuml.js?v=20261222-202';
-import { dataDictionaryGenerator } from './data-dictionary.js?v=20261222-202';
+} from './layout-engine.js?v=20261222-219';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261222-219';
+import { exportManager } from './export.js?v=20261222-219';
+import { sqlParser } from './sql-parser.js?v=20261222-219';
+import { mermaidConverter } from './mermaid.js?v=20261222-219';
+import { dbmlConverter } from './dbml.js?v=20261222-219';
+import { plantUmlConverter } from './plantuml.js?v=20261222-219';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261222-219';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
     diffSchemas,
@@ -54,7 +55,7 @@ import {
     describeEnumChange,
     detectSchemaFormat,
     generateMigrationSQL,
-} from './schema-diff.js?v=20261222-202';
+} from './schema-diff.js?v=20261222-219';
 import {
     addColumnYaml,
     addGroupData,
@@ -350,7 +351,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261222-202', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261222-219', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions, fallback, error } }) => {
@@ -1793,7 +1794,7 @@ class ERDiagramApp {
         this.setEditorStatus('', 'Typing...');
 
         this._editorDebounceTimer = setTimeout(async () => {
-            const yamlText = this.elements.editorTextarea.value.trim();
+            const yamlText = this.getEditorText().trim();
             if (!yamlText) {
                 this.setEditorStatus('', 'Empty');
                 return;
@@ -1900,13 +1901,24 @@ class ERDiagramApp {
     }
 
     /**
+     * The editor's text, with the line endings of the loaded YAML (a textarea turns CRLF into LF).
+     * @returns {string}
+     */
+    getEditorText() {
+        return matchLineEndings(
+            this.elements.editorTextarea.value,
+            stateManager.get('yamlData') || ''
+        );
+    }
+
+    /**
      * The current YAML text: the editor's while it is open (it may have unapplied edits),
      * else the loaded one (the textarea is not synced while the editor is closed). Table
      * positions are included if the user wants them.
      * @returns {string}
      */
     getYamlText() {
-        const editorText = this.editorOpen ? this.elements.editorTextarea.value : '';
+        const editorText = this.editorOpen ? this.getEditorText() : '';
         return this.withLayout(editorText || stateManager.get('yamlData') || '');
     }
 
@@ -3741,8 +3753,8 @@ class ERDiagramApp {
         // Don't overwrite editor text that hasn't been loaded yet
         if (
             this.editorOpen &&
-            this.elements.editorTextarea.value.trim() !==
-                (stateManager.get('yamlData') || '').trim()
+            matchLineEndings(this.elements.editorTextarea.value, '').trim() !==
+                matchLineEndings(stateManager.get('yamlData') || '', '').trim()
         ) {
             showToast('Apply or fix the YAML editor changes before editing the diagram', 'warning');
             return false;

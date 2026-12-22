@@ -2,8 +2,8 @@
 // result back to table positions. The ELK library itself is loaded lazily by
 // layout-worker.js; everything here is pure so it can be unit tested.
 
-import { SPACING_MULTIPLIERS } from './config.js?v=20261222-202';
-import { tableForeignKeys } from './utils.js?v=20261222-202';
+import { SPACING_MULTIPLIERS } from './config.js?v=20261222-219';
+import { tableForeignKeys } from './utils.js?v=20261222-219';
 
 const TABLE_PREFIX = 't:';
 const GROUP_PREFIX = 'g:';
