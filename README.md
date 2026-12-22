@@ -22,7 +22,7 @@ A modern, interactive web-based application for visualizing Entity-Relationship 
     - DBML (dbdiagram.io)
     - PlantUML (entity notation)
     - Data dictionary (Markdown or standalone HTML, grouped by `groups`)
-    - YAML downloaded as `schema.yml` or copied to the clipboard
+    - YAML downloaded (named after the diagram) or copied to the clipboard
     - Shareable links with the diagram compressed into the URL fragment
 - **SQL Import**: Paste `CREATE TABLE` / `ALTER TABLE` DDL (PostgreSQL, MySQL, SQLite or SQL Server, including `GO` batches and quoted/bracketed/schema-qualified names) to generate the YAML
 - **DBML Import**: Paste DBML to generate the YAML (tables, columns, inline and standalone refs, TableGroups, Notes, indexes and enums; the Project note becomes the schema `description`)
@@ -130,7 +130,7 @@ tables:
 | `?`                       | Show/hide keyboard shortcuts |
 | `Esc`                     | Close modals and dialogs     |
 
-`Ctrl+S` writes the YAML back to the file you opened with **Open file…** in browsers that support the File System Access API (Chromium-based ones); otherwise, or when the diagram came from anywhere else, it downloads `schema.yml`. **Copy YAML** in the menu (and the editor's Copy button) still copies it to the clipboard.
+`Ctrl+S` writes the YAML back to the file you opened with **Open file…** in browsers that support the File System Access API (Chromium-based ones); otherwise, or when the diagram came from anywhere else, it downloads the YAML, named after the diagram. **Copy YAML** in the menu (and the editor's Copy button) still copies it to the clipboard.
 
 ### Mouse Controls
 
@@ -323,10 +323,10 @@ See [documentation/YAML_FORMAT.md](documentation/YAML_FORMAT.md) for the full sp
 
 The application automatically saves your work to localStorage:
 
-- Current diagram data
-- Table positions
-- Zoom and pan state
+- Every diagram you open or import, with its table positions, zoom and pan
 - User preferences
+
+The button next to the title shows the open diagram's name and lists **My diagrams**: open, rename, duplicate or delete them. Opening or importing something adds a diagram and leaves the others alone (only the untouched sample is replaced). They are stored in this browser only, so download the YAML for a copy elsewhere. Exported files are named after the diagram.
 
 ### Export Options
 
@@ -361,8 +361,8 @@ https://your-viewer.example/?src=https://raw.githubusercontent.com/you/repo/main
 ```
 
 - The file is routed by its extension: `.yml`/`.yaml` as YAML, `.sql`, `.dbml`, `.mmd`/`.mermaid` through the matching importer (anything else is detected from its content). The text goes through the same validation as any other import.
-- Only `https:` URLs are accepted, and the server must allow cross-origin requests (CORS); raw.githubusercontent.com does. Requests time out after 10 seconds and files over 2 MB are refused. Failures show an error toast and the saved diagram (or the sample) loads as usual.
-- If a different diagram is already saved in your browser, you are asked before it is replaced; choose Cancel to keep it. Nothing is asked when nothing is saved, the saved diagram is the untouched sample, or it already matches.
+- Only `https:` URLs are accepted, and the server must allow cross-origin requests (CORS); raw.githubusercontent.com does. Requests time out after 10 seconds and files over 2 MB are refused. Failures show an error toast and the last open diagram (or the sample) loads as usual.
+- The fetched schema is added to **My diagrams** and opened; diagrams already saved in your browser are kept. The same goes for `#data=` share links.
 - A `#data=` share link takes precedence over `?src=` when both are present.
 
 ## 🎯 Performance Optimization

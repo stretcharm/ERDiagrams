@@ -33,7 +33,7 @@
         ></script>
 
         <!-- Styles -->
-        <link rel="stylesheet" href="css/styles.css?v=20261024-175" />
+        <link rel="stylesheet" href="css/styles.css?v=20261222-202" />
     </head>
     <body data-theme="dark">
         <!-- Skip to main content link for accessibility -->
@@ -41,7 +41,17 @@
 
         <!-- Header -->
         <header class="header" role="banner">
-            <h1>ER Diagram Viewer</h1>
+            <div class="header-title">
+                <h1>ER Diagram Viewer</h1>
+                <button
+                    id="diagramNameBtn"
+                    class="btn btn-secondary diagram-name-btn"
+                    title="Saved diagrams: open, rename, duplicate or delete"
+                    aria-haspopup="dialog"
+                >
+                    Untitled diagram
+                </button>
+            </div>
 
             <div class="controls">
                 <div class="control-group search-control-group">
@@ -793,6 +803,25 @@
 
         <input type="file" id="openFileInput" accept=".yml,.yaml,.sql,.dbml,.mmd,.mermaid" hidden />
 
+        <!-- Saved Diagrams Modal -->
+        <div
+            id="diagramsModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="diagramsModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="diagramsModalTitle">My diagrams</h3>
+                <p>
+                    Saved in this browser only. Opening or importing a file adds a diagram here.
+                    Edit a name to rename it.
+                </p>
+                <ul id="diagramsList" class="diagrams-list"></ul>
+            </div>
+        </div>
+
         <!-- Sample Data Modal -->
         <div
             id="sampleModal"
@@ -1342,21 +1371,21 @@ tables:     # required — table definitions</code></pre>
         </button>
 
         <!-- JavaScript Modules -->
-        <script type="module" src="js/config.js?v=20261222-201"></script>
-        <script type="module" src="js/utils.js?v=20261222-201"></script>
-        <script type="module" src="js/state.js?v=20261222-201"></script>
-        <script type="module" src="js/layout-engine.js?v=20261222-201"></script>
-        <script type="module" src="js/diagram-renderer.js?v=20261222-201"></script>
-        <script type="module" src="js/export.js?v=20261222-201"></script>
-        <script type="module" src="js/sql-parser.js?v=20261222-201"></script>
-        <script type="module" src="js/mermaid.js?v=20261222-201"></script>
-        <script type="module" src="js/dbml.js?v=20261222-201"></script>
-        <script type="module" src="js/plantuml.js?v=20261222-201"></script>
-        <script type="module" src="js/data-dictionary.js?v=20261222-201"></script>
+        <script type="module" src="js/config.js?v=20261222-202"></script>
+        <script type="module" src="js/utils.js?v=20261222-202"></script>
+        <script type="module" src="js/state.js?v=20261222-202"></script>
+        <script type="module" src="js/layout-engine.js?v=20261222-202"></script>
+        <script type="module" src="js/diagram-renderer.js?v=20261222-202"></script>
+        <script type="module" src="js/export.js?v=20261222-202"></script>
+        <script type="module" src="js/sql-parser.js?v=20261222-202"></script>
+        <script type="module" src="js/mermaid.js?v=20261222-202"></script>
+        <script type="module" src="js/dbml.js?v=20261222-202"></script>
+        <script type="module" src="js/plantuml.js?v=20261222-202"></script>
+        <script type="module" src="js/data-dictionary.js?v=20261222-202"></script>
         <script type="module" src="js/join-path.js?v=20261006-11"></script>
-        <script type="module" src="js/schema-diff.js?v=20261222-201"></script>
+        <script type="module" src="js/schema-diff.js?v=20261222-202"></script>
         <script type="module" src="js/yaml-edit.js?v=20261021-174"></script>
-        <script type="module" src="js/app.js?v=20261222-201"></script>
+        <script type="module" src="js/app.js?v=20261222-202"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>
