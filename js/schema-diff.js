@@ -6,7 +6,7 @@
 // removal plus an addition. (Case-insensitive matching would be a possible
 // improvement for schemas that round-trip through case-folding databases.)
 
-import { tableForeignKeys, tableIndexes, enumValues } from './utils.js?v=20261024-175-2';
+import { tableForeignKeys, tableIndexes, enumValues } from './utils.js?v=20261222-197';
 
 // Column properties compared, in the order changes are reported
 const COLUMN_PROPERTIES = ['type', 'not_null', 'primary_key', 'unique', 'default', 'foreign_key'];

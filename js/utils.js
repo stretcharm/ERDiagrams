@@ -787,6 +787,31 @@ export function zoomAnchoredPan(zoom, pan, newZoom, anchor) {
 }
 
 /**
+ * Smallest pan that brings a canvas-space rect into the viewport, with a margin.
+ * Returns the pan unchanged on an axis where the rect is already visible. A rect
+ * too large to fit with margins on an axis is aligned to its top/left edge.
+ * @param {number} zoom - Current zoom
+ * @param {{x: number, y: number}} pan - Current pan in screen pixels
+ * @param {{x: number, y: number, width: number, height: number}} rect - Rect in canvas (unzoomed) coordinates
+ * @param {{width: number, height: number}} view - Viewport size in screen pixels
+ * @param {number} [margin=16] - Screen pixels to keep between the rect and the viewport edge
+ * @returns {{x: number, y: number}} New pan
+ */
+export function panToRevealRect(zoom, pan, rect, view, margin = 16) {
+    const reveal = (offset, start, size, viewSize) => {
+        const s = start * zoom + offset;
+        const e = s + size * zoom;
+        if (s >= margin && e <= viewSize - margin) return offset;
+        if (s < margin || e - s > viewSize - 2 * margin) return offset + margin - s;
+        return offset + viewSize - margin - e;
+    };
+    return {
+        x: reveal(pan.x, rect.x, rect.width, view.width),
+        y: reveal(pan.y, rect.y, rect.height, view.height),
+    };
+}
+
+/**
  * Zoom and pan for a two-finger pinch: scales by the change in finger distance
  * around the gesture's starting midpoint, and follows the midpoint as it moves.
  * @param {number} startZoom - Zoom when the gesture began
