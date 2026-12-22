@@ -2,7 +2,7 @@
 // Converts between the app's schema object ({ tables, groups, ... }) and DBML text.
 // Both directions return warnings describing anything dropped or altered.
 
-import { tableForeignKeys, tableIndexes } from './utils.js?v=20261222-219';
+import { tableForeignKeys, tableIndexes } from './utils.js?v=20261222-203';
 
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SIMPLE_TYPE = /^[\w$.]+(\([^)]*\))?(\[\])*$/;

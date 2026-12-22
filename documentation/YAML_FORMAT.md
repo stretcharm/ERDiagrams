@@ -379,24 +379,28 @@ and schema diff reports added and removed indexes. Mermaid and PlantUML export l
 
 Tables and columns can be edited on the diagram and the changes are written back to the YAML:
 
-- **Double-click empty canvas** to add a table there: enter its name and it is created with an
-  `id INTEGER` primary key column.
-- Hovering a table shows **✎** (rename — every foreign key, group, saved view and view position
-  that refers to it is renamed too), **¶** (edit the `description`; leave it blank to remove it)
-  and **×** (delete) above its header. Deleting a table also removes it from groups and saved
-  views (a view left with no tables is removed); it is refused while another table has a foreign
-  key to it — delete or change those foreign keys first.
-- **+** in a table header adds a column (enter its name and type, e.g. `email VARCHAR(255)`);
-  hovering a column shows **✎** (rename — foreign keys and indexes that name it are renamed too), **×**
-  (delete; refused while an index uses the column) and **⇢** — drag it onto another column to make the column a foreign key to that one,
-  then choose the cardinality.
+- **Double-click empty canvas** to add a table there. The table editor opens with an `id INTEGER`
+  primary key column to start from.
+- Hovering a table shows **✎** (edit) and **¶** (edit, starting at the description) above its
+  header, and **×** (delete). Deleting a table also removes it from groups and saved views (a view
+  left with no tables is removed); it is refused while another table has a foreign key to it —
+  delete or change those foreign keys first.
+- **+** in a table header, or **✎** on a column, opens the same editor at a new column or at that
+  one. **×** on a column deletes it (refused while an index or a composite foreign key uses it).
+- The **table editor** changes the table's name and description, and each column's name, type,
+  flags, default, description and foreign key, with buttons to add, remove and reorder columns.
+  Saving is one edit and one undo step. Renaming a table or column also renames it in every foreign
+  key, index, group and view that refers to it. Composite foreign keys and indexes are edited in the
+  YAML.
+- **⇢** on a column: drag it onto another column to make it a foreign key to that one, then choose
+  the cardinality.
 - Hovering a group box shows **✎** (rename — only the group's `name` changes; its key is kept, so
   a collapsed group stays collapsed), a colour swatch (pick a new `color`) and **×** (delete the
   group; its tables stay on the diagram, ungrouped; deleting the last group removes `groups:`) in
   its title.
-- **▣** above a table header moves the table to a group: enter the name of an existing group (case
-  is ignored), a new name to create a group — its key is the name in lower case with other
-  characters replaced by `_`, and it gets a colour no other group uses — or leave it blank to take
+- **▣** above a table header moves the table to a group: choose an existing group, a new one — its
+  key is the name in lower case with other characters replaced by `_`, and it gets a colour no other
+  group uses — or no group, to take
   the table out of its group. The table is placed below the tables of the group it joins, or below
   the box of the group it leaves. While searching, **Group** beside the search box does the same
   for every matching table, in one step. A group left with no tables stays in the YAML as
