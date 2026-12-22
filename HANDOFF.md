@@ -1,70 +1,85 @@
-# Handoff: `testing/issues` branch (2 October 2026)
+# Handoff: `testing/ui-review` branch (22 December 2026)
 
 ## State
 
-- **Branch to test:** `testing/issues` at `1fd7f9f`. It contains every issue fix (PRs #92–#135) and everything on `main`, so `origin/main..origin/testing/issues` is 92 commits and `origin/testing/issues..origin/main` is 0.
-- **Nothing is unmerged.** `feature/issue-24-tests` and `feature/issue-3-routing-grid` show as unmerged only because they were squash-merged as #33 and #34. Their changes are already in. Don't merge them again: that would bring back old code.
-- **Worktrees:** all removed. `K:\Development\ERDiagrams-wt\issue-62` and `...\ungrouped-followup` are left as empty folders because a process still holds a lock on them; delete them by hand. The local `fix/*` branches still exist.
-- **Checks:** `npm run validate` (lint + Prettier + 306 Jest tests + coverage thresholds) passes on a fresh Windows checkout. The GitHub Actions `Validate` workflow runs it on every PR and on pushes to `main`.
-- **Open issues:** only #36 and #37, both layout enhancements. #58 and #68 were closed today; their fixes had already landed in #100 and #109.
+- **Branch to test:** `testing/ui-review`, cut from `main` at `582e6d6`. A PR into `main` is open; nothing has been merged into `main`.
+- **Where it came from:** a UI review of `main` that raised #196–#213. #219 was found while fixing them.
+- **Shipped and closed** (each through a PR into `testing/ui-review`):
 
-## How to test
+| Issue | What                                                                        | PR   |
+| ----- | --------------------------------------------------------------------------- | ---- |
+| #196  | Editing YAML in the editor no longer moves existing tables                  | #214 |
+| #197  | Tabbing to an off-screen table pans to it instead of scrolling the canvas   | #215 |
+| #199  | A file's display settings apply to that diagram only                        | #216 |
+| #201  | Table positions saved in the YAML (`layout:` block) and in share links      | #217 |
+| #202  | Several saved diagrams ("My diagrams") instead of one                       | #218 |
+| #219  | Diagram edits work on CRLF files while the YAML editor is open              | #220 |
+| #198  | PNG export: whole diagram, fixed size, 1x/2x/4x, optional transparency      | #221 |
+| #203  | In-app table editor and dialogs; no `window.prompt` / `window.confirm` left | #222 |
 
-```bash
-git fetch
-git checkout testing/issues
-npm install
-npm start
-```
+- **Checks:** `npm run validate` passes (lint, Prettier, 808 Jest tests) and the GitHub `Validate` job is green on every PR. Each change was also checked in the browser, mostly with scripted events, in one Chromium-based browser.
+- **Not tested:** other browsers, a real touch device, a screen reader. The join path and schema compare panels weren't part of the review.
 
-Then hard-refresh (Ctrl+Shift+R). The version strings changed, but an old service worker or cache can still serve stale modules.
+## What changes for users
 
-Note that `npm start` opens `http://localhost:8000`. Each origin has its own localStorage, so a saved diagram from another port won't appear.
+- **Saved files gain a `layout:` block.** The first Ctrl+S on an opened file adds table positions to it. **Settings → Include table positions when saving and sharing** turns that off.
+- **Opening or importing adds a diagram** instead of replacing the current one. Only a sample whose YAML is unchanged is replaced, even if its tables were moved. `?src=` links no longer ask first.
+- **Export file names** follow the diagram's name instead of `schema.*` and `er-diagram.*`.
+- **PNG images** have no table shadows (html2canvas misplaces them on images over 10000px).
 
-## What changed, by area
+## Browser storage
 
-| Area                                             | Issues                                                     |
-| ------------------------------------------------ | ---------------------------------------------------------- |
-| Layout: circular, hierarchical, groups, Optimize | #38, #39, #42, #49, #83–#88, #90 (+ #131 follow-up)        |
-| Connectors and routing                           | #50, #75–#80                                               |
-| SQL import                                       | #44, #56–#61                                               |
-| SQL export                                       | #45, #54, #55                                              |
-| State, persistence, undo/redo                    | #46, #52, #66–#68                                          |
-| Interaction, a11y, UI                            | #43, #53, #64, #70–#74, #81, #82                           |
-| Export and share links                           | #41, #65, #69                                              |
-| Security                                         | #40 (XSS in focus banner), #47 (SRI hashes on CDN scripts) |
-| Cleanup, docs, tooling                           | #48, #89, #91, #63, #62                                    |
+| Key                   | Holds                                                                |
+| --------------------- | -------------------------------------------------------------------- |
+| `er-diagram-settings` | Settings, the user's own display preferences, id of the open diagram |
+| `er-diagram-library`  | List of saved diagrams: id, name, last edited                        |
+| `er-diagram-doc-<id>` | One diagram: YAML, positions, zoom, pan, collapsed groups            |
 
-#39, #49 and #50 landed through PR #51. #40–#45, #47 and #48 were committed straight to `main`, which #135 merged in. Everything from #38 onwards went through PRs into `testing/issues`: `gh pr list --state merged --base testing/issues --limit 60`.
+- The old single diagram becomes "My diagram" on first load. Its old copy is dropped only after the new one is stored.
+- **Rolling back:** the previous version doesn't read the new keys, so it would open with the sample. The diagrams stay in storage for the new version to find again.
+- The same diagram open in two tabs: the last save wins.
 
 ## Manual test checklist
 
-Unit tests don't cover `app.js` or rendering, so these checks matter most:
+1. **Migration:** open the branch in a browser that already has a saved diagram, on the same address and port (each has its own storage). It should appear as "My diagram" with its positions.
+2. **My diagrams:** open two files, switch between them, rename, duplicate, delete, reload. Positions and zoom should stay with each diagram, and undo should never cross from one to another.
+3. **Layout travels:** move tables, Copy Link, open it in a private window. Same arrangement.
+4. **YAML editor:** move a table, then edit a description, add a table and rename one in the YAML. Nothing else should move.
+5. **Table editor:** ✎ on a table: rename it, change types and flags, add, remove and reorder columns, set and clear a foreign key. Then one Ctrl+Z. Check that YAML comments survive.
+6. **Real file:** Open file…, edit, Ctrl+S, and look at the diff of the file on disk.
+7. **PNG:** export at two zoom levels (same size expected), in a light theme, and with a transparent background. Try `samples/musicbrainz`: about 30 seconds in the test browser.
+8. **Keyboard:** Tab through the tables at 100% zoom, then Fit. The whole diagram should be visible.
+9. **Safari and Firefox:** PNG export and Open file… most of all.
 
-1. **Load:** the app opens with no console errors. (A syntax error from the #90 merge stopped it loading at all until #131.)
-2. **Layouts:** try Grid, Circular and Hierarchical on the sample and on `samples/` (chinook, northwind, scott). Check that tables don't overlap and that group boxes don't overlap each other.
-3. **Ungrouped tables + Optimize:** use a schema with groups and some ungrouped tables. Press `O` several times. Groups should stay compact, and ungrouped tables should never sit inside a group box (#90, #131).
-4. **Drag:** drag a table, then reload; the position should persist (#52). Ctrl+Z / Ctrl+Y should undo and redo the drag (#46).
-5. **Group focus and collapse:** focus a group and exit; collapse and expand a group. Manual positions should survive both (#70, #83).
-6. **Search and Neighbours filter:** dimming should cover lines, labels and bridges, and survive a re-render (#82).
-7. **Zoom and pan:** mouse wheel, trackpad pinch, `+` / `-` / `0` / `F`. Zoom should stay anchored on the cursor or the centre (#74).
-8. **SQL import:** paste a script with quoted, bracketed and schema-qualified names, `GO` batches, `ALTER TABLE ... ADD PRIMARY KEY`, and composite FKs (#56–#60).
-9. **SQL export:** export in each dialect. The SQLite output should be valid DDL, and ON DELETE/UPDATE should come from the YAML (#54, #55).
-10. **Export and share:** PNG and SVG of a diagram larger than the viewport (#41, #69). Copy Link, then open the link in a new tab (#65).
-11. **Large schema:** about 500 tables. Optimize should finish in a few seconds, and panning should stay smooth with virtualization (#80, #88).
-12. **Themes:** switch all five themes and reload; the dropdown should match the theme after reload (#72), and header text should stay readable (#81).
+## Known gaps
 
-## Corrections and gotchas
+- **Table editor:** composite foreign keys and indexes can only be edited in the YAML.
+- **Inline YAML** (`{ name: id, type: INT }`, or a group written that way) can't always be patched in place. The file is then rewritten without its comments, with a warning.
+- **YAML editor edits still leave focus mode** (as before).
+- **Display settings changed by an earlier file** can't be told apart from chosen ones, so they carry over once and need resetting in Settings.
+- **Very large PNGs** are scaled down to fit the browser's canvas limits, with a message.
+- `app.js` has no unit tests; its behaviour was only checked in the browser.
 
-- **The Prettier config is in `package.json`** (`"prettier"` key: 100 columns, es5 trailing commas, `arrowParens: avoid`, `endOfLine: auto`). #134 added a `.prettierrc.json` that Prettier never read, because the `package.json` key takes precedence; #135 deleted it. The #134 PR description is wrong on this point.
-- **Use `git blame` without the reformat:** run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
-- **Cache-busting:** all modules are now at `?v=20261002-3`. When editing a module, follow the cascade rule in `.claude/CLAUDE.md`, and remember the `new Worker(...)` URL. `tests/cache-busting.test.js` checks that the strings stay consistent.
+Carried over from the 25 October handoff (never committed) and not looked at again:
 
-## Leftovers and next steps
+- `js/join-path.js` ignores composite foreign keys.
+- Migrations: dropping a column that has a foreign key doesn't drop the constraint first, so the script fails on MySQL and SQL Server.
+- MySQL function defaults other than `CURRENT_TIMESTAMP` are exported without the parentheses MySQL 8 needs.
+- An inline `KEY` with a quoted name containing a space is imported as a column called "KEY".
+- `npm run lint` only checks `js/`, not `tests/`.
 
-1. **Merge to `main`:** after manual testing, open a PR from `testing/issues` to `main`, using a merge commit (not squash) so the reformat hash in `.git-blame-ignore-revs` stays valid. Your local `main` checkout is behind; pull it afterwards.
-2. **Duplicated group-box code** (part of #91, not done): `_computeGroupBox`, `calculateGroupBounds` and the inline `makeGroupBox` in `optimizeGroupedLayout` each use different padding, and the group-overlap loop is duplicated too. #91 is closed, so file a new issue if you want this tracked.
-3. **Test lint:** `npx eslint tests` reports 3 errors. Tests aren't in the `lint` script.
-4. **Coverage:** thresholds sit at the current baseline (55/50/56/55%). `app.js` has no tests, so raise them as tests are added.
-5. **`.prettierignore`** still lists `.claude/skills/`, which no longer exists. It's harmless.
-6. **#36 and #37:** layout enhancements (a full Sugiyama layout, ELK/dagre backends), not started.
+## Next
+
+1. Test, then merge the PR into `main` with a merge commit, which keeps the per-issue history. The repo has a `vercel.json`, so check whether merging publishes the app.
+2. **Header and menu together:** #200 (header takes 300px or more at 1024px and below), #207 (menu, undo/redo buttons), #211 (notifications cover the header, two toasts per import). #200 is slightly worse now, as the diagram name button was added to the header.
+3. **Large schemas:** #205 (table list sidebar), #206 (readable zoomed-out view).
+4. **Then:** #204 (YAML editor), #208 (clickable relationships), #209 (crow's foot), #210 (keyboard), #212 (in-app help), #213 (start screen).
+
+#204 needs a decision first: whether to vendor a prebuilt CodeMirror bundle, as was done for `vendor/elkjs`.
+
+## Working on it
+
+- **Worktree:** `K:\Development\ERDiagrams-wt\issue-196`, local branch `ui/next`. It has its own `node_modules`. Each issue is pushed as `issue/N` and merged by PR.
+- **The main checkout** (`K:\Development\ERDiagrams`) is behind `origin/main` and has an uncommitted `HANDOFF.md` (the 25 October version). Git will refuse to pull over it: commit, stash or discard it first.
+- **Cache-busting:** bump `?v=` in every importer, `new Worker(...)` and `index.html`; `tests/cache-busting.test.js` checks it. In merge conflicts resolve these hunk by hunk, never with `git checkout --theirs/--ours`.
+- **html2canvas** can't parse `color-mix()`. Anything drawn on the canvas that uses it needs a plain colour in `_prepareCloneForPNG()` in `js/export.js`, or PNG export fails.
