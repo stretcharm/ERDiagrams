@@ -1,7 +1,7 @@
 // State Management for ER Diagram Viewer
 
-import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261222-199';
-import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20261006-4';
+import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261222-201';
+import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20261222-201';
 
 // The part of the settings a diagram's own `settings:` block can override
 const pickDisplayPrefs = ({ isDetailedView, columnDisplayMode, maxVisibleColumns }) => ({

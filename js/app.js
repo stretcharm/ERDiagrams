@@ -1,6 +1,6 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261006-4';
+import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261222-201';
 import {
     showToast,
     validateYAML,
@@ -17,6 +17,7 @@ import {
     lintSchema,
     upsertView,
     replaceTopLevelYamlBlock,
+    setLayoutBlock,
     searchTables,
     deepClone,
     displaySettingsFor,
@@ -26,21 +27,21 @@ import {
     fileNameFromUrl,
     tableForeignKeys,
     tableIndexes,
-} from './utils.js?v=20261222-199';
-import { stateManager } from './state.js?v=20261222-199';
+} from './utils.js?v=20261222-201';
+import { stateManager } from './state.js?v=20261222-201';
 import {
     layoutEngine,
     alignPositions,
     distributePositions,
     tablesInBox,
-} from './layout-engine.js?v=20261222-199';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261222-199';
-import { exportManager } from './export.js?v=20261222-199';
-import { sqlParser } from './sql-parser.js?v=20261222-199';
-import { mermaidConverter } from './mermaid.js?v=20261222-199';
-import { dbmlConverter } from './dbml.js?v=20261222-199';
-import { plantUmlConverter } from './plantuml.js?v=20261222-199';
-import { dataDictionaryGenerator } from './data-dictionary.js?v=20261222-199';
+} from './layout-engine.js?v=20261222-201';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261222-201';
+import { exportManager } from './export.js?v=20261222-201';
+import { sqlParser } from './sql-parser.js?v=20261222-201';
+import { mermaidConverter } from './mermaid.js?v=20261222-201';
+import { dbmlConverter } from './dbml.js?v=20261222-201';
+import { plantUmlConverter } from './plantuml.js?v=20261222-201';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261222-201';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
     diffSchemas,
@@ -52,7 +53,7 @@ import {
     describeEnumChange,
     detectSchemaFormat,
     generateMigrationSQL,
-} from './schema-diff.js?v=20261222-199';
+} from './schema-diff.js?v=20261222-201';
 import {
     addColumnYaml,
     addGroupData,
@@ -235,6 +236,7 @@ class ERDiagramApp {
             spacingSelect: document.getElementById('spacingSelect'),
             columnDisplayModeSelect: document.getElementById('columnDisplayModeSelect'),
             maxVisibleColumnsInput: document.getElementById('maxVisibleColumnsInput'),
+            saveLayoutCheckbox: document.getElementById('saveLayoutCheckbox'),
             yamlModal: document.getElementById('yamlModal'),
             sampleModal: document.getElementById('sampleModal'),
             sqlModal: document.getElementById('sqlModal'),
@@ -343,7 +345,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261222-199', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261222-201', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions, fallback, error } }) => {
@@ -616,6 +618,9 @@ class ERDiagramApp {
         );
         this.elements.columnDisplayModeSelect.addEventListener('change', e =>
             this.changeColumnDisplayMode(e.target.value)
+        );
+        this.elements.saveLayoutCheckbox.addEventListener('change', e =>
+            stateManager.setState({ settings: { saveLayout: e.target.checked } })
         );
         this.elements.maxVisibleColumnsInput.addEventListener('change', e =>
             this.changeMaxVisibleColumns(e.target.value)
@@ -1023,6 +1028,8 @@ class ERDiagramApp {
         this.elements.maxVisibleColumnsInput.value =
             savedSettings.maxVisibleColumns || DEFAULT_SETTINGS.maxVisibleColumns;
 
+        this.elements.saveLayoutCheckbox.checked = savedSettings.saveLayout;
+
         this.updateViewButtonLabel(savedSettings.isDetailedView !== false);
 
         layoutEngine.setSpacing(savedSettings.spacing);
@@ -1353,13 +1360,14 @@ class ERDiagramApp {
      * Updates editor panel if open.
      * @param {string} yamlText
      * @param {boolean} updateEditor - Whether to sync to the editor textarea
-     * @param {Object} [savedPositions] - Previously saved table positions; used instead of a fresh
-     *   layout when they cover every table (restoring a saved diagram)
+     * @param {Object} [savedPositions] - Table positions saved in this browser (restoring a saved
+     *   diagram). They, or else the file's own `layout:` block, are used instead of a fresh
+     *   layout; tables they don't cover are placed around the rest
      */
     async loadYAMLText(yamlText, updateEditor = true, savedPositions = null) {
         try {
             // Parse YAML
-            const data = jsyaml.load(yamlText);
+            let data = jsyaml.load(yamlText);
 
             // Validate data
             const validation = validateYAML(data);
@@ -1386,6 +1394,13 @@ class ERDiagramApp {
             this.clearSearch();
             this.clearSelection();
 
+            // Positions live in the state from here on; saving and sharing write them back
+            const filePositions = data.layout?.positions;
+            if (data.layout !== undefined) {
+                yamlText = setLayoutBlock(yamlText, null, jsyaml);
+                data = jsyaml.load(yamlText);
+            }
+
             // Store data
             this._fileHandle = null; // a different model than the opened file
             this.yamlData = data;
@@ -1401,19 +1416,31 @@ class ERDiagramApp {
             const activeSettings = stateManager.get('settings');
             layoutEngine.setRenderSettings(activeSettings);
 
-            // Reuse saved positions when they cover every table, otherwise calculate
-            // (offloaded to layout worker when available)
+            // Reuse known positions, otherwise calculate (offloaded to layout worker when available)
             const tableNames = Object.keys(data.tables);
-            const restored = {};
+            const source = savedPositions || filePositions || {};
+            const known = {};
             for (const name of tableNames) {
-                if (savedPositions && savedPositions[name]) restored[name] = savedPositions[name];
+                if (source[name]) known[name] = source[name];
             }
-            const restoring =
-                tableNames.length > 0 && Object.keys(restored).length === tableNames.length;
-            const positions = restoring
-                ? restored
-                : await this._calculatePositionsAsync(tableNames, data.tables, data.groups);
-            if (!positions) return false; // superseded by a newer request
+            const added = tableNames.filter(name => !known[name]);
+            const reusing = added.length < tableNames.length;
+            const restoring = reusing && Boolean(savedPositions);
+            let positions;
+            if (reusing) {
+                this._layoutRequestId++; // supersede any full layout still in flight
+                positions = {
+                    ...known,
+                    ...layoutEngine.placeNewTables(known, added, data.tables, data.groups),
+                };
+            } else {
+                positions = await this._calculatePositionsAsync(
+                    tableNames,
+                    data.tables,
+                    data.groups
+                );
+                if (!positions) return false; // superseded by a newer request
+            }
 
             // Store positions
             stateManager.setState({ tablePositions: positions });
@@ -1423,7 +1450,7 @@ class ERDiagramApp {
             }
 
             // Render diagram
-            this.renderDiagram(data, positions);
+            this.renderDiagram(data, positions, reusing ? added : null);
 
             // Update editor panel if it's open
             if (updateEditor && this.editorOpen) {
@@ -1757,6 +1784,12 @@ class ERDiagramApp {
                 Object.keys(data.tables).forEach(name => {
                     if (known[name]) kept[name] = known[name];
                 });
+                if (Object.keys(kept).length === 0) {
+                    // A different schema was pasted in: use the positions it came with
+                    Object.entries(data.layout?.positions || {}).forEach(([name, position]) => {
+                        if (data.tables[name]) kept[name] = position;
+                    });
+                }
                 const added = Object.keys(data.tables).filter(name => !kept[name]);
                 const removed = oldNames.filter(name => !data.tables[name] && known[name]);
                 // One table gone and one new: a rename, so the new one takes the old spot
@@ -1833,12 +1866,28 @@ class ERDiagramApp {
 
     /**
      * The current YAML text: the editor's while it is open (it may have unapplied edits),
-     * else the loaded one (the textarea is not synced while the editor is closed).
+     * else the loaded one (the textarea is not synced while the editor is closed). Table
+     * positions are included if the user wants them.
      * @returns {string}
      */
     getYamlText() {
         const editorText = this.editorOpen ? this.elements.editorTextarea.value : '';
-        return editorText || stateManager.get('yamlData') || '';
+        return this.withLayout(editorText || stateManager.get('yamlData') || '');
+    }
+
+    /**
+     * YAML text for use outside the app: with the current table positions as its `layout:`
+     * block, or without one, depending on the user's setting.
+     * @param {string} text
+     * @returns {string}
+     */
+    withLayout(text) {
+        if (!text || !this.yamlData) return text;
+        if (!stateManager.get('settings.saveLayout')) return setLayoutBlock(text, null, jsyaml);
+        // In focus mode the tables on screen are in a temporary layout
+        const positions = this._preFocusPositions || this.getCurrentTablePositions();
+        const current = Object.entries(positions).filter(([name]) => this.yamlData.tables[name]);
+        return setLayoutBlock(text, Object.fromEntries(current), jsyaml);
     }
 
     /**
@@ -4732,7 +4781,7 @@ class ERDiagramApp {
             showToast('No diagram to share', 'warning');
             return;
         }
-        const url = await exportManager.generateShareableURL(yaml);
+        const url = await exportManager.generateShareableURL(this.withLayout(yaml));
         if (!url) {
             showToast('Failed to generate share link', 'error');
             return;

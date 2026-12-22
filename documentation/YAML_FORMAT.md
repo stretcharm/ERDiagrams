@@ -22,6 +22,7 @@ tables: # (required) table definitions
     table_key: ...
 
 views: # (optional) saved views — named subsets of tables
+layout: # (optional) where each table is drawn
     view_key: ...
 ```
 
@@ -107,6 +108,28 @@ replaced by `_`; saving under an existing name replaces that view. **Delete view
 view. Both rewrite only the `views:` block of the YAML, so comments elsewhere are kept.
 
 Mermaid, DBML and PlantUML exports drop `views` (the export warns).
+
+---
+
+## `layout` Block
+
+Where each table is drawn, so an arrangement travels with the YAML file or share link.
+
+```yaml
+layout:
+    positions:
+        customers: { x: 0, y: 0 }
+        invoices: { x: 320, y: 0 }
+```
+
+| Field       | Type    | Description                                                                                                     |
+| ----------- | ------- | --------------------------------------------------------------------------------------------------------------- |
+| `positions` | mapping | Table key → `{ x, y }` (numbers). Tables it leaves out are placed around the others; unknown tables are ignored |
+
+The app takes the block out of the text when it loads a file and keeps the positions itself, so the
+editor doesn't show it. Saving, downloading, copying the YAML and **Copy Link** write it back with
+the current positions. Turn off **Include table positions when saving and sharing** in Settings to
+leave it out. Without the block (or with no known table in it) the diagram is laid out automatically.
 
 ---
 
@@ -402,6 +425,7 @@ Errors stop the diagram loading; warnings are shown but the diagram still render
 - `groups` is not a mapping, or a group is not a mapping, is missing `name`, or has a missing/invalid `tables` list
 - A group lists a table that does not exist
 - `views` is not a mapping, or a view is not a mapping, has a non-string `name`, has a missing/empty `tables` list, or has `positions` that are not a mapping of `{ x, y }` numbers
+- `layout` is not a mapping, or its `positions` are not a mapping of `{ x, y }` numbers
 
 **Warnings**
 

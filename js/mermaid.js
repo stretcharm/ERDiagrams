@@ -3,7 +3,7 @@
 // Mermaid erDiagram text. Mermaid can't represent everything in the schema,
 // so both directions return warnings describing what was dropped or altered.
 
-import { tableForeignKeys } from './utils.js?v=20261222-199';
+import { tableForeignKeys } from './utils.js?v=20261222-201';
 
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
