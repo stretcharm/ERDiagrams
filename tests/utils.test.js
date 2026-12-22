@@ -13,6 +13,7 @@ import {
     zoomAnchoredPan,
     panToRevealRect,
     displaySettingsFor,
+    setLayoutBlock,
     pinchTransform,
     lintSchema,
     upsertView,
@@ -1529,5 +1530,56 @@ describe('displaySettingsFor', () => {
     test('ignores invalid values', () => {
         const settings = { detail_mode: 'x', column_mode: 'y', max_visible_columns: -1 };
         expect(displaySettingsFor({ settings }, prefs)).toEqual(prefs);
+    });
+});
+
+describe('setLayoutBlock', () => {
+    const text = '# my schema\ntables:\n  a: # first\n    columns: []\n';
+
+    test('adds rounded positions and keeps the rest of the text', () => {
+        const result = setLayoutBlock(text, { a: { x: 1.6, y: -2 } }, jsyaml);
+        expect(result.startsWith(text.trimEnd())).toBe(true);
+        expect(jsyaml.load(result).layout).toEqual({ positions: { a: { x: 2, y: -2 } } });
+    });
+
+    test('replaces an existing block and handles names that need quoting', () => {
+        const once = setLayoutBlock(text, { a: { x: 1, y: 1 } }, jsyaml);
+        const twice = setLayoutBlock(once, { 'a: b': { x: 5, y: 6 } }, jsyaml);
+        expect(jsyaml.load(twice).layout.positions).toEqual({ 'a: b': { x: 5, y: 6 } });
+        expect(twice.match(/^layout:/gm)).toHaveLength(1);
+    });
+
+    test('removes the block, and saving again gives the same text', () => {
+        const saved = setLayoutBlock(text, { a: { x: 1, y: 1 } }, jsyaml);
+        const removed = setLayoutBlock(saved, null, jsyaml);
+        expect(jsyaml.load(removed)).toEqual(jsyaml.load(text));
+        expect(setLayoutBlock(removed, { a: { x: 1, y: 1 } }, jsyaml)).toBe(saved);
+    });
+
+    test('leaves text alone that is invalid or cannot be patched', () => {
+        const positions = { a: { x: 1, y: 1 } };
+        for (const bad of ['a: [', '', '{ tables: { a: { columns: [] } } }']) {
+            expect(setLayoutBlock(bad, positions, jsyaml)).toBe(bad);
+        }
+    });
+});
+
+describe('validateYAML layout', () => {
+    const withLayout = layout => ({
+        tables: { a: { columns: [{ name: 'id', type: 'INT', primary_key: true }] } },
+        layout,
+    });
+
+    test('accepts positions, including ones for unknown tables', () => {
+        expect(validateYAML(withLayout({ positions: { a: { x: 1, y: 2 } } })).valid).toBe(true);
+        expect(validateYAML(withLayout({ positions: { z: { x: 1, y: 2 } } })).valid).toBe(true);
+        expect(validateYAML(withLayout(null)).valid).toBe(true);
+    });
+
+    test('rejects malformed blocks', () => {
+        expect(validateYAML(withLayout([])).valid).toBe(false);
+        expect(validateYAML(withLayout({ positions: { a: { x: 'left', y: 2 } } })).valid).toBe(
+            false
+        );
     });
 });

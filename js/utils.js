@@ -56,6 +56,12 @@ const VALID_CARDINALITIES = new Set(['one-to-one', 'one-to-many', 'many-to-one',
 
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+const isPositionsMap = value =>
+    isPlainObject(value) &&
+    Object.values(value).every(
+        p => isPlainObject(p) && Number.isFinite(p.x) && Number.isFinite(p.y)
+    );
+
 const isNameList = value =>
     Array.isArray(value) && value.length > 0 && value.every(v => typeof v === 'string' && v !== '');
 
@@ -548,18 +554,19 @@ export function validateYAML(data) {
                     }
                 });
             }
-            if (view.positions !== undefined) {
-                const isNum = v => typeof v === 'number' && Number.isFinite(v);
-                if (
-                    !isPlainObject(view.positions) ||
-                    !Object.values(view.positions).every(
-                        p => isPlainObject(p) && isNum(p.x) && isNum(p.y)
-                    )
-                ) {
-                    errors.push(`View "${viewKey}" positions must map table names to {x, y}`);
-                }
+            if (view.positions !== undefined && !isPositionsMap(view.positions)) {
+                errors.push(`View "${viewKey}" positions must map table names to {x, y}`);
             }
         });
+    }
+
+    // Validate saved table positions if they exist
+    if (data.layout !== undefined && data.layout !== null) {
+        if (!isPlainObject(data.layout)) {
+            errors.push('"layout" must be an object');
+        } else if (data.layout.positions !== undefined && !isPositionsMap(data.layout.positions)) {
+            errors.push('"layout" positions must map table names to {x, y}');
+        }
     }
 
     return {
@@ -1320,6 +1327,44 @@ export function replaceTopLevelYamlBlock(text, key, block) {
     }
     lines.splice(start, end - start, ...blockLines);
     return lines.join(eol);
+}
+
+/**
+ * Write table positions into the YAML text as its top-level `layout:` block, or remove the
+ * block. The rest of the text is untouched. Text that isn't a valid mapping, or that can't be
+ * patched without changing anything else, is returned as it is.
+ * @param {string} text - YAML source
+ * @param {Object<string, {x: number, y: number}>|null} positions - Positions by table (rounded),
+ *     or null to remove the block
+ * @param {{load: Function, dump: Function}} yaml - js-yaml
+ * @returns {string} Patched YAML
+ */
+export function setLayoutBlock(text, positions, yaml) {
+    try {
+        const data = yaml.load(text);
+        if (!isPlainObject(data)) return text;
+        const rest = { ...data };
+        delete rest.layout;
+
+        let layout;
+        if (positions && Object.keys(positions).length > 0) {
+            const rounded = Object.entries(positions).map(([table, p]) => [
+                table,
+                { x: Math.round(p.x), y: Math.round(p.y) },
+            ]);
+            layout = { positions: Object.fromEntries(rounded) };
+        }
+        const block = layout ? yaml.dump({ layout }, { lineWidth: -1, flowLevel: 3 }) : null;
+
+        const patched = replaceTopLevelYamlBlock(text, 'layout', block);
+        const { layout: written, ...others } = yaml.load(patched);
+        const same =
+            JSON.stringify(others) === JSON.stringify(rest) &&
+            JSON.stringify(written) === JSON.stringify(layout);
+        return same ? patched : text;
+    } catch {
+        return text;
+    }
 }
 
 const HEX_COLOR = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;

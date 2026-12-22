@@ -447,6 +447,7 @@ export const DEFAULT_SETTINGS = {
     columnDisplayMode: 'all',
     maxVisibleColumns: 10,
     autoSave: true,
+    saveLayout: true, // include table positions when saving, copying or sharing the YAML
     sqlDialect: 'postgresql',
 };
 
