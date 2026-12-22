@@ -1,7 +1,12 @@
 // State Management for ER Diagram Viewer
 
-import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261222-201';
-import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20261222-201';
+import {
+    deepClone,
+    saveToStorage,
+    loadFromStorage,
+    removeFromStorage,
+} from './utils.js?v=20261222-202';
+import { CONFIG, DEFAULT_SETTINGS, SAMPLE_DATA } from './config.js?v=20261222-202';
 
 // The part of the settings a diagram's own `settings:` block can override
 const pickDisplayPrefs = ({ isDetailedView, columnDisplayMode, maxVisibleColumns }) => ({
@@ -9,6 +14,8 @@ const pickDisplayPrefs = ({ isDetailedView, columnDisplayMode, maxVisibleColumns
     columnDisplayMode,
     maxVisibleColumns,
 });
+
+const diagramKey = id => CONFIG.STORAGE.DIAGRAM_PREFIX + id;
 
 /**
  * State Manager class with observer pattern and history tracking
@@ -62,6 +69,9 @@ export class StateManager {
         // Auto-save state
         this.autoSaveEnabled = true;
         this.lastSaveTime = null;
+
+        // Library entry the open diagram is saved under (null until there is one)
+        this.currentDiagramId = null;
 
         this.init();
         this.clearHistory();
@@ -316,18 +326,16 @@ export class StateManager {
      */
     saveState() {
         try {
-            const stateToSave = {
-                settings: this.state.settings,
-                displayPrefs: this.state.displayPrefs,
-                // While a group is focused, tablePositions holds its temporary layout
-                tablePositions: this.state.preFocusPositions || this.state.tablePositions,
-                yamlData: this.state.yamlData,
-                zoom: this.state.zoom,
-                pan: this.state.pan,
-                collapsedGroups: this.state.collapsedGroups,
-            };
-
-            if (!saveToStorage(CONFIG.STORAGE.SETTINGS, stateToSave)) {
+            // The diagram first: until it is stored, the settings key may hold the only copy of
+            // a diagram saved before there was a library
+            const saved =
+                (!this.state.yamlData || this._saveDiagram()) &&
+                saveToStorage(CONFIG.STORAGE.SETTINGS, {
+                    settings: this.state.settings,
+                    displayPrefs: this.state.displayPrefs,
+                    currentDiagram: this.currentDiagramId,
+                });
+            if (!saved) {
                 this.notifyObservers({ action: 'saveFailed' });
                 return false;
             }
@@ -351,20 +359,33 @@ export class StateManager {
                     ...DEFAULT_SETTINGS,
                     ...(savedState.settings || {}),
                 };
-
                 this.setState(
                     {
                         settings: mergedSettings,
                         displayPrefs: savedState.displayPrefs || pickDisplayPrefs(mergedSettings),
-                        tablePositions: savedState.tablePositions || {},
-                        yamlData: savedState.yamlData || null,
-                        zoom: savedState.zoom || CONFIG.CANVAS.DEFAULT_ZOOM,
-                        pan: savedState.pan || { x: 0, y: 0 },
-                        collapsedGroups: savedState.collapsedGroups || {},
                     },
                     null,
                     false
                 ); // Don't save to history when loading
+
+                if (savedState.yamlData) {
+                    // Saved before there was a library: becomes its first entry
+                    this._applyDiagram(savedState);
+                    const isSample = savedState.yamlData.trim() === SAMPLE_DATA.trim();
+                    this.currentDiagramId = this._newDiagram(isSample ? 'Sample' : 'My diagram');
+                    this.saveState();
+                    return true;
+                }
+
+                const ids = [savedState.currentDiagram, ...this.listDiagrams().map(d => d.id)];
+                for (const id of ids) {
+                    const diagram = id && loadFromStorage(diagramKey(id));
+                    if (diagram?.yamlData) {
+                        this._applyDiagram(diagram);
+                        this.currentDiagramId = id;
+                        break;
+                    }
+                }
                 return true;
             }
             return false;
@@ -374,11 +395,186 @@ export class StateManager {
         }
     }
 
+    // ──────────────────────────────────────────────
+    // Diagram library
+    // ──────────────────────────────────────────────
+
     /**
-     * Clear saved state
+     * The saved diagrams, most recently edited first. Read from storage each time, as another
+     * tab may have changed it.
+     * @returns {Array<{id: string, name: string, updated: number}>}
      */
-    clearSavedState() {
-        localStorage.removeItem(CONFIG.STORAGE.SETTINGS);
+    listDiagrams() {
+        const library = loadFromStorage(CONFIG.STORAGE.LIBRARY, []);
+        return Array.isArray(library) ? library.sort((a, b) => b.updated - a.updated) : [];
+    }
+
+    /**
+     * Name of the open diagram.
+     * @returns {string}
+     */
+    getDiagramName() {
+        const entry = this.listDiagrams().find(d => d.id === this.currentDiagramId);
+        return entry?.name || this._newDiagramName || 'Untitled diagram';
+    }
+
+    /**
+     * Make a new library entry for the diagram about to be loaded, leaving the open one saved.
+     * The entry is stored with the first save that has YAML in it.
+     * @param {string} name - Name; a number is added if it is taken
+     * @returns {boolean} False if the open diagram could not be saved (nothing was changed)
+     */
+    startDiagram(name) {
+        if (this.state.yamlData && !this.saveState()) return false;
+        this.abandonDiagram();
+        this.currentDiagramId = this._newDiagram(name);
+        return true;
+    }
+
+    /**
+     * Load a saved diagram into the state, leaving the open one saved.
+     * @param {string} id
+     * @returns {boolean} False if the open diagram could not be saved, or this one is gone
+     */
+    openDiagram(id) {
+        if (this.state.yamlData && !this.saveState()) return false;
+        const diagram = loadFromStorage(diagramKey(id));
+        if (!diagram?.yamlData) return false;
+        this._applyDiagram(diagram);
+        this.currentDiagramId = id;
+        this.clearHistory();
+        this.saveState();
+        return true;
+    }
+
+    /**
+     * Forget the open diagram without saving it (what was last saved stays in the library).
+     */
+    abandonDiagram() {
+        this._applyDiagram({});
+        this.currentDiagramId = null;
+        this._newDiagramName = null;
+        this.clearHistory();
+    }
+
+    /**
+     * Rename a diagram.
+     * @param {string} id
+     * @param {string} name
+     */
+    renameDiagram(id, name) {
+        if (id === this.currentDiagramId) this._newDiagramName = name;
+        const library = this.listDiagrams();
+        const entry = library.find(d => d.id === id);
+        if (!entry) return;
+        entry.name = name;
+        saveToStorage(CONFIG.STORAGE.LIBRARY, library);
+    }
+
+    /**
+     * Copy a saved diagram under a new name.
+     * @param {string} id
+     * @returns {boolean} Success status
+     */
+    duplicateDiagram(id) {
+        if (id === this.currentDiagramId && !this.saveState()) return false;
+        const library = this.listDiagrams();
+        const entry = library.find(d => d.id === id);
+        const diagram = loadFromStorage(diagramKey(id));
+        if (!entry || !diagram) return false;
+        const copy = {
+            id: this._newId(),
+            name: this._freeName(`${entry.name} copy`),
+            updated: Date.now(),
+        };
+        if (!saveToStorage(diagramKey(copy.id), diagram)) return false;
+        if (saveToStorage(CONFIG.STORAGE.LIBRARY, [...library, copy])) return true;
+        removeFromStorage(diagramKey(copy.id));
+        return false;
+    }
+
+    /**
+     * Delete a saved diagram. Deleting the open one leaves the state without a diagram.
+     * @param {string} id
+     */
+    deleteDiagram(id) {
+        saveToStorage(
+            CONFIG.STORAGE.LIBRARY,
+            this.listDiagrams().filter(d => d.id !== id)
+        );
+        removeFromStorage(diagramKey(id));
+        if (id === this.currentDiagramId) this.abandonDiagram();
+    }
+
+    _newId() {
+        return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    }
+
+    _freeName(name) {
+        const taken = new Set(this.listDiagrams().map(d => d.name));
+        let free = name;
+        for (let i = 2; taken.has(free); i++) free = `${name} ${i}`;
+        return free;
+    }
+
+    _newDiagram(name) {
+        this._newDiagramName = this._freeName(name);
+        return this._newId();
+    }
+
+    /**
+     * Put a stored diagram (or nothing) into the state, replacing the open one.
+     * @param {Object} diagram - As written by _saveDiagram
+     */
+    _applyDiagram(diagram) {
+        this.setState(
+            {
+                yamlData: diagram.yamlData || null,
+                tablePositions: diagram.tablePositions || {},
+                zoom: diagram.zoom || CONFIG.CANVAS.DEFAULT_ZOOM,
+                pan: diagram.pan || { x: 0, y: 0 },
+                collapsedGroups: diagram.collapsedGroups || {},
+                focusedGroup: null,
+                preFocusTransform: null,
+                preFocusPositions: null,
+            },
+            null,
+            false
+        );
+    }
+
+    /**
+     * Store the open diagram and list it in the library. `updated` moves only when the YAML or
+     * the positions changed, not for zooming or panning.
+     * @returns {boolean} Success status
+     */
+    _saveDiagram() {
+        if (!this.currentDiagramId) this.currentDiagramId = this._newDiagram('Untitled diagram');
+        const id = this.currentDiagramId;
+        const diagram = {
+            yamlData: this.state.yamlData,
+            // While a group is focused, tablePositions holds its temporary layout
+            tablePositions: this.state.preFocusPositions || this.state.tablePositions,
+            zoom: this.state.zoom,
+            pan: this.state.pan,
+            collapsedGroups: this.state.collapsedGroups,
+        };
+        const previous = loadFromStorage(diagramKey(id));
+        if (!saveToStorage(diagramKey(id), diagram)) return false;
+
+        const library = this.listDiagrams();
+        const entry = library.find(d => d.id === id);
+        const edited =
+            !previous ||
+            previous.yamlData !== diagram.yamlData ||
+            JSON.stringify(previous.tablePositions) !== JSON.stringify(diagram.tablePositions);
+        if (entry && !edited) return true;
+        if (entry) entry.updated = Date.now();
+        else {
+            const name = this._newDiagramName || this._freeName('Untitled diagram');
+            library.push({ id, name, updated: Date.now() });
+        }
+        return saveToStorage(CONFIG.STORAGE.LIBRARY, library);
     }
 
     /**

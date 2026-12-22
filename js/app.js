@@ -1,6 +1,6 @@
 // Main Application for ER Diagram Viewer
 
-import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261222-201';
+import { CONFIG, SAMPLE_DATA, DEFAULT_SETTINGS } from './config.js?v=20261222-202';
 import {
     showToast,
     validateYAML,
@@ -14,6 +14,7 @@ import {
     pinchTransform,
     withAlpha,
     downloadFile,
+    exportBaseName,
     lintSchema,
     upsertView,
     replaceTopLevelYamlBlock,
@@ -27,21 +28,21 @@ import {
     fileNameFromUrl,
     tableForeignKeys,
     tableIndexes,
-} from './utils.js?v=20261222-201';
-import { stateManager } from './state.js?v=20261222-201';
+} from './utils.js?v=20261222-202';
+import { stateManager } from './state.js?v=20261222-202';
 import {
     layoutEngine,
     alignPositions,
     distributePositions,
     tablesInBox,
-} from './layout-engine.js?v=20261222-201';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261222-201';
-import { exportManager } from './export.js?v=20261222-201';
-import { sqlParser } from './sql-parser.js?v=20261222-201';
-import { mermaidConverter } from './mermaid.js?v=20261222-201';
-import { dbmlConverter } from './dbml.js?v=20261222-201';
-import { plantUmlConverter } from './plantuml.js?v=20261222-201';
-import { dataDictionaryGenerator } from './data-dictionary.js?v=20261222-201';
+} from './layout-engine.js?v=20261222-202';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261222-202';
+import { exportManager } from './export.js?v=20261222-202';
+import { sqlParser } from './sql-parser.js?v=20261222-202';
+import { mermaidConverter } from './mermaid.js?v=20261222-202';
+import { dbmlConverter } from './dbml.js?v=20261222-202';
+import { plantUmlConverter } from './plantuml.js?v=20261222-202';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261222-202';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
     diffSchemas,
@@ -53,7 +54,7 @@ import {
     describeEnumChange,
     detectSchemaFormat,
     generateMigrationSQL,
-} from './schema-diff.js?v=20261222-201';
+} from './schema-diff.js?v=20261222-202';
 import {
     addColumnYaml,
     addGroupData,
@@ -159,8 +160,8 @@ class ERDiagramApp {
         this._joinPathActive = false;
         // Base ("old") tables loaded into the schema diff panel, or null
         this._diffBase = null;
-        // Set while a ?src= load runs: loadYAMLText then asks before replacing the saved diagram
-        this._confirmReplaceSaved = false;
+        // Name for the diagram the next loadYAMLText call creates, or null
+        this._incomingName = null;
 
         // Focus/solo mode state
         this._focusedGroup = null;
@@ -213,6 +214,7 @@ class ERDiagramApp {
             const savedYaml = stateManager.get('yamlData');
             if (savedYaml) {
                 this.elements.yamlInput.value = savedYaml;
+                this.updateDiagramName();
                 this.loadYAMLText(savedYaml, true, stateManager.get('tablePositions'));
             } else {
                 this.loadSampleData();
@@ -239,6 +241,9 @@ class ERDiagramApp {
             saveLayoutCheckbox: document.getElementById('saveLayoutCheckbox'),
             yamlModal: document.getElementById('yamlModal'),
             sampleModal: document.getElementById('sampleModal'),
+            diagramsModal: document.getElementById('diagramsModal'),
+            diagramsList: document.getElementById('diagramsList'),
+            diagramNameBtn: document.getElementById('diagramNameBtn'),
             sqlModal: document.getElementById('sqlModal'),
             sqlExportModal: document.getElementById('sqlExportModal'),
             sqlDialectSelect: document.getElementById('sqlDialectSelect'),
@@ -345,7 +350,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261222-201', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261222-202', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions, fallback, error } }) => {
@@ -463,6 +468,16 @@ class ERDiagramApp {
         document
             .getElementById('closeSampleBtn')
             .addEventListener('click', () => this.hideSampleModal());
+        this.elements.diagramNameBtn.addEventListener('click', () => this.showDiagramsModal());
+        this.elements.diagramsModal.addEventListener('click', e => {
+            if (e.target === this.elements.diagramsModal) {
+                this.closeModal(this.elements.diagramsModal);
+                return;
+            }
+            const button = e.target.closest('button[data-action]');
+            if (button) this.applyDiagramAction(button.dataset.action, button.dataset.id);
+        });
+        this.elements.diagramsList.addEventListener('change', e => this.renameDiagram(e.target));
         document.getElementById('viewBtn').addEventListener('click', () => this.toggleView());
         document.getElementById('resetBtn').addEventListener('click', () => this.resetView());
         document
@@ -1047,7 +1062,14 @@ class ERDiagramApp {
     async checkURLData() {
         const urlData = await exportManager.loadFromShareableURL();
         if (urlData) {
+            // Loaded once; a reload must not add it to the saved diagrams again
+            const pageUrl = new URL(window.location.href);
+            pageUrl.hash = '';
+            pageUrl.searchParams.delete('data');
+            window.history.replaceState(window.history.state, '', pageUrl);
+
             this.elements.yamlInput.value = urlData;
+            this._incomingName = 'Shared diagram';
             this.loadFromYaml();
             showToast('Loaded diagram from URL', 'success');
         }
@@ -1057,8 +1079,7 @@ class ERDiagramApp {
      * Load the schema named by the ?src= URL parameter, if any. Failures are reported in a
      * toast and leave the saved diagram (or the sample) to load as usual.
      *
-     * The fetched text goes through the normal importers. The saved diagram is only
-     * replaced after the user agrees (see loadYAMLText); declining keeps it.
+     * The fetched text goes through the normal importers and becomes a new saved diagram.
      */
     async loadFromSourceParam() {
         const raw = getUrlParams().src;
@@ -1075,17 +1096,12 @@ class ERDiagramApp {
         const text = await this.fetchSourceText(url);
         if (text === null) return;
 
-        // Fetched once; a reload must not fetch it again and ask to replace the diagram
+        // Fetched once; a reload must not fetch it again and add another diagram
         const pageUrl = new URL(window.location.href);
         pageUrl.searchParams.delete('src');
         window.history.replaceState(window.history.state, '', pageUrl);
 
-        this._confirmReplaceSaved = true;
-        try {
-            await this.openText(text, fileNameFromUrl(url) || host);
-        } finally {
-            this._confirmReplaceSaved = false;
-        }
+        await this.openText(text, fileNameFromUrl(url) || host);
     }
 
     /**
@@ -1149,7 +1165,7 @@ class ERDiagramApp {
 
         if (updates.action === 'saveFailed') {
             showToast(
-                'Could not save diagram to browser storage (storage full or unavailable)',
+                'Could not save the diagram: browser storage is full or unavailable. Deleting saved diagrams frees space.',
                 'error'
             );
             return;
@@ -1321,6 +1337,7 @@ class ERDiagramApp {
      */
     loadSampleData() {
         this.elements.yamlInput.value = SAMPLE_DATA;
+        this._incomingName = 'Sample';
         this.loadFromYaml();
         this.hideSampleModal();
         showToast('Sample data loaded', 'success');
@@ -1342,16 +1359,34 @@ class ERDiagramApp {
     }
 
     /**
-     * Ask before incoming text replaces the saved diagram. No question is asked when
-     * nothing is saved, the saved diagram is the untouched sample, or it is identical.
-     * @param {string} incomingYaml
-     * @returns {boolean} Whether loading may go ahead
+     * Give text about to be loaded its own entry in the saved diagrams. The untouched sample is
+     * replaced instead, and reloading the open diagram's own text stays in its entry.
+     * @param {string} yamlText
+     * @param {string} name - Name for the new diagram
+     * @returns {boolean|null} Whether this is now a different diagram; null to cancel the load
      */
-    confirmReplaceSavedDiagram(incomingYaml) {
-        const saved = (stateManager.get('yamlData') || '').trim();
-        if (!saved || saved === incomingYaml.trim() || saved === SAMPLE_DATA.trim()) return true;
+    startIncomingDiagram(yamlText, name) {
+        const open = (stateManager.get('yamlData') || '').trim();
+        if (open && open === yamlText.trim()) return false;
+        if (open === SAMPLE_DATA.trim()) {
+            stateManager.deleteDiagram(stateManager.currentDiagramId);
+        }
+        if (!stateManager.startDiagram(name)) {
+            if (!this.confirmDiscardUnsaved()) return null;
+            stateManager.abandonDiagram();
+            stateManager.startDiagram(name);
+        }
+        this.currentTransform = { x: 0, y: 0 };
+        return true;
+    }
+
+    /**
+     * Ask whether to go on when the open diagram can't be saved (browser storage full or off).
+     * @returns {boolean}
+     */
+    confirmDiscardUnsaved() {
         return window.confirm(
-            'This link loads a diagram from another source. Replace the diagram saved in this browser?'
+            'The open diagram could not be saved in this browser, so its latest changes will be lost. Continue?'
         );
     }
 
@@ -1365,6 +1400,8 @@ class ERDiagramApp {
      *   layout; tables they don't cover are placed around the rest
      */
     async loadYAMLText(yamlText, updateEditor = true, savedPositions = null) {
+        const name = this._incomingName || 'Untitled diagram';
+        this._incomingName = null;
         try {
             // Parse YAML
             let data = jsyaml.load(yamlText);
@@ -1378,18 +1415,8 @@ class ERDiagramApp {
                 return false;
             }
 
-            // A ?src= load must not silently replace a different saved diagram
-            if (this._confirmReplaceSaved && !this.confirmReplaceSavedDiagram(yamlText)) {
-                // An importer may have opened its modal to show parse errors
-                this.hideSQLModal();
-                this.hideMermaidModal();
-                this.hideDBMLModal();
-                showToast('Kept your saved diagram', 'info');
-                return false;
-            }
-
             // Leave focus mode (restoring the full layout) before replacing the model
-            this._dropFocusMode();
+            this.leaveDiagram();
             // Matches from the previous model are stale
             this.clearSearch();
             this.clearSelection();
@@ -1400,6 +1427,9 @@ class ERDiagramApp {
                 yamlText = setLayoutBlock(yamlText, null, jsyaml);
                 data = jsyaml.load(yamlText);
             }
+
+            const isNew = savedPositions ? false : this.startIncomingDiagram(yamlText, name);
+            if (isNew === null) return false;
 
             // Store data
             this._fileHandle = null; // a different model than the opened file
@@ -1444,8 +1474,13 @@ class ERDiagramApp {
 
             // Store positions
             stateManager.setState({ tablePositions: positions });
-            if (restoring) {
-                // Undo must not go back to the pre-restore (empty) state
+            if (isNew) {
+                stateManager.saveState();
+                this.updateDiagramName();
+                this.refreshDiagramsList();
+            }
+            if (restoring || isNew) {
+                // Undo must not go back to the pre-restore (empty) state, or into another diagram
                 stateManager.clearHistory();
             }
 
@@ -1904,7 +1939,7 @@ class ERDiagramApp {
     }
 
     /**
-     * Download the current YAML as schema.yml.
+     * Download the current YAML, named after the diagram.
      * @returns {boolean} Whether there was YAML to download
      */
     downloadYaml() {
@@ -1913,8 +1948,9 @@ class ERDiagramApp {
             showToast('No YAML to download', 'warning');
             return false;
         }
-        downloadFile(text, 'schema.yml', 'text/yaml');
-        showToast('YAML downloaded as schema.yml', 'success');
+        const fileName = this.exportFileName('.yml');
+        downloadFile(text, fileName, 'text/yaml');
+        showToast(`YAML downloaded as ${fileName}`, 'success');
         return true;
     }
 
@@ -2076,7 +2112,18 @@ class ERDiagramApp {
      */
     async openText(content, name, handle = null) {
         this.hideYamlModal();
+        this._incomingName = name.replace(/\.[^.]*$/, '') || null;
+        try {
+            await this.importText(content, name, handle);
+        } finally {
+            this._incomingName = null; // an import that failed may not have used it
+        }
+    }
 
+    /**
+     * Send schema text to the importer for its format (see openText).
+     */
+    async importText(content, name, handle) {
         switch (detectSchemaFormat(content, name)) {
             case 'mermaid':
                 this.elements.mermaidInput.value = content;
@@ -2097,6 +2144,155 @@ class ERDiagramApp {
                     showToast(`Loaded YAML from ${name}`, 'success');
                 }
         }
+    }
+
+    // ──────────────────────────────────────────────
+    // Saved diagrams
+    // ──────────────────────────────────────────────
+
+    /**
+     * Show the open diagram's name in the header and the page title.
+     */
+    updateDiagramName() {
+        const name = stateManager.getDiagramName();
+        this.elements.diagramNameBtn.textContent = name;
+        document.title = `${name} – ER Diagram Viewer`;
+    }
+
+    showDiagramsModal() {
+        stateManager.saveState();
+        this.refreshDiagramsList();
+        this.openModal(this.elements.diagramsModal);
+    }
+
+    /**
+     * Rebuild the saved diagrams list.
+     */
+    refreshDiagramsList() {
+        const rows = stateManager.listDiagrams().map(({ id, name, updated }) => {
+            const isOpen = id === stateManager.currentDiagramId;
+            const row = document.createElement('li');
+            row.className = 'diagrams-item';
+
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.value = name;
+            input.dataset.id = id;
+            input.setAttribute('aria-label', `Name of ${name}`);
+
+            const edited = document.createElement('span');
+            edited.className = 'diagrams-item-edited';
+            edited.textContent =
+                (isOpen ? 'Open now · ' : '') +
+                `Edited ${new Date(updated).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
+
+            row.append(input, edited);
+            [
+                ['open', 'Open'],
+                ['duplicate', 'Duplicate'],
+                ['delete', 'Delete'],
+            ].forEach(([action, label]) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'btn btn-small btn-secondary';
+                button.textContent = label;
+                button.dataset.action = action;
+                button.dataset.id = id;
+                button.disabled = action === 'open' && isOpen;
+                button.setAttribute('aria-label', `${label} ${name}`);
+                row.append(button);
+            });
+            return row;
+        });
+        this.elements.diagramsList.replaceChildren(...rows);
+    }
+
+    /**
+     * Open, duplicate or delete a saved diagram from the list.
+     * @param {'open'|'duplicate'|'delete'} action
+     * @param {string} id
+     */
+    applyDiagramAction(action, id) {
+        const entry = stateManager.listDiagrams().find(d => d.id === id);
+        if (action === 'open') {
+            if (this.openDiagram(id)) this.closeModal(this.elements.diagramsModal);
+            return;
+        }
+        if (action === 'duplicate' && !stateManager.duplicateDiagram(id)) {
+            showToast('Could not duplicate the diagram (browser storage may be full)', 'error');
+        }
+        if (action === 'delete') {
+            if (!window.confirm(`Delete "${entry?.name}"? This can't be undone.`)) return;
+            const wasOpen = id === stateManager.currentDiagramId;
+            if (wasOpen) this.leaveDiagram();
+            stateManager.deleteDiagram(id);
+            if (wasOpen) {
+                const next = stateManager.listDiagrams()[0];
+                if (!next || !this.openDiagram(next.id)) this.loadSampleData();
+            }
+        }
+        this.refreshDiagramsList();
+        // The clicked button is gone; keep focus inside the dialog
+        this.elements.diagramsModal.querySelector('.close-btn').focus();
+    }
+
+    /**
+     * Get the open diagram ready to be replaced: put back the positions and view focus mode
+     * changed, so they are what gets saved, and drop work still scheduled for it.
+     */
+    leaveDiagram() {
+        const view = stateManager.get('preFocusTransform');
+        this._dropFocusMode();
+        this._focusEpoch++;
+        if (view) this.setViewTransform(view.zoom, view.pan);
+        // Editor text typed but not applied belongs to this diagram
+        clearTimeout(this._editorDebounceTimer);
+    }
+
+    /**
+     * Switch to a saved diagram.
+     * @param {string} id
+     * @returns {boolean} Whether it was opened
+     */
+    openDiagram(id) {
+        this.leaveDiagram();
+        if (!stateManager.openDiagram(id)) {
+            const gone = !stateManager.listDiagrams().some(d => d.id === id);
+            if (gone) showToast('That diagram is no longer saved in this browser', 'warning');
+            if (gone || !this.confirmDiscardUnsaved()) return false;
+            stateManager.abandonDiagram();
+            if (!stateManager.openDiagram(id)) return false;
+        }
+        const yamlText = stateManager.get('yamlData');
+        this.elements.yamlInput.value = yamlText;
+        this.setViewTransform(stateManager.get('zoom'), stateManager.get('pan'));
+        this.updateDiagramName();
+        this.loadYAMLText(yamlText, true, stateManager.get('tablePositions'));
+        return true;
+    }
+
+    /**
+     * Rename a saved diagram from its text box in the list.
+     * @param {HTMLInputElement} input
+     */
+    renameDiagram(input) {
+        const entry = stateManager.listDiagrams().find(d => d.id === input.dataset.id);
+        const name = input.value.trim();
+        if (!entry || !name) {
+            input.value = entry?.name || '';
+            return;
+        }
+        stateManager.renameDiagram(entry.id, name);
+        this.updateDiagramName();
+    }
+
+    /**
+     * File name for exporting the open diagram.
+     * @param {string} suffix - Extension, e.g. `.yml`
+     * @returns {string}
+     */
+    exportFileName(suffix) {
+        return exportBaseName(stateManager.getDiagramName()) + suffix;
     }
 
     /**
@@ -4234,14 +4430,14 @@ class ERDiagramApp {
      * Export as PNG
      */
     exportAsPNG() {
-        exportManager.exportAsPNG('er-diagram.png');
+        exportManager.exportAsPNG(this.exportFileName('.png'));
     }
 
     /**
      * Export as SVG
      */
     exportAsSVG() {
-        exportManager.exportAsSVG('er-diagram.svg');
+        exportManager.exportAsSVG(this.exportFileName('.svg'));
     }
 
     // ──────────────────────────────────────────────
@@ -4669,7 +4865,7 @@ class ERDiagramApp {
         const dialect = this.elements.sqlDialectSelect.value;
         stateManager.setState({ settings: { sqlDialect: dialect } }, null, false);
         this.closeModal(this.elements.sqlExportModal);
-        exportManager.exportAsSQL(this.yamlData, dialect, 'schema.sql');
+        exportManager.exportAsSQL(this.yamlData, dialect, this.exportFileName('.sql'));
     }
 
     /**
@@ -4681,7 +4877,7 @@ class ERDiagramApp {
             return;
         }
         const { text, warnings } = mermaidConverter.toMermaid(this.yamlData);
-        downloadFile(text, 'schema.mmd', 'text/plain');
+        downloadFile(text, this.exportFileName('.mmd'), 'text/plain');
         showToast('Mermaid exported', 'success');
         warnings.forEach(w => showToast(w, 'warning', 8000));
     }
@@ -4695,7 +4891,7 @@ class ERDiagramApp {
             return;
         }
         const { text, warnings } = dbmlConverter.toDbml(this.yamlData);
-        downloadFile(text, 'schema.dbml', 'text/plain');
+        downloadFile(text, this.exportFileName('.dbml'), 'text/plain');
         showToast('DBML exported', 'success');
         warnings.forEach(w => showToast(w, 'warning', 8000));
     }
@@ -4709,7 +4905,7 @@ class ERDiagramApp {
             return;
         }
         const { text, warnings } = plantUmlConverter.toPlantUml(this.yamlData);
-        downloadFile(text, 'schema.puml', 'text/plain');
+        downloadFile(text, this.exportFileName('.puml'), 'text/plain');
         showToast('PlantUML exported', 'success');
         warnings.forEach(w => showToast(w, 'warning', 8000));
     }
@@ -4725,10 +4921,10 @@ class ERDiagramApp {
         }
         if (format === 'html') {
             const { text } = dataDictionaryGenerator.toHtml(this.yamlData);
-            downloadFile(text, 'data-dictionary.html', 'text/html');
+            downloadFile(text, this.exportFileName('-dictionary.html'), 'text/html');
         } else {
             const { text } = dataDictionaryGenerator.toMarkdown(this.yamlData);
-            downloadFile(text, 'data-dictionary.md', 'text/markdown');
+            downloadFile(text, this.exportFileName('-dictionary.md'), 'text/markdown');
         }
         showToast('Data dictionary exported', 'success');
     }

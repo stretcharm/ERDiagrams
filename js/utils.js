@@ -915,6 +915,16 @@ export function removeFromStorage(key) {
 }
 
 /**
+ * File name (without extension) for exporting a diagram.
+ * @param {string} name - Diagram name
+ * @returns {string} The name with characters file systems reject, and spaces, made dashes
+ */
+export function exportBaseName(name) {
+    const dashed = (name || '').replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^[-.]+|[-.]+$/g, '');
+    return dashed || 'schema';
+}
+
+/**
  * Download data as a file
  * @param {string} content - File content
  * @param {string} filename - File name

@@ -14,6 +14,7 @@ import {
     panToRevealRect,
     displaySettingsFor,
     setLayoutBlock,
+    exportBaseName,
     pinchTransform,
     lintSchema,
     upsertView,
@@ -1582,4 +1583,11 @@ describe('validateYAML layout', () => {
             false
         );
     });
+});
+
+test('exportBaseName makes a usable file name', () => {
+    expect(exportBaseName('northwind')).toBe('northwind');
+    expect(exportBaseName('Sales / EU: v2')).toBe('Sales-EU-v2');
+    expect(exportBaseName(' ../ ')).toBe('schema');
+    expect(exportBaseName('')).toBe('schema');
 });
