@@ -10,6 +10,7 @@ import {
     patchTableViewYaml,
     clamp,
     zoomAnchoredPan,
+    panToRevealRect,
     pinchTransform,
     withAlpha,
     downloadFile,
@@ -24,21 +25,21 @@ import {
     fileNameFromUrl,
     tableForeignKeys,
     tableIndexes,
-} from './utils.js?v=20261024-175-2';
-import { stateManager } from './state.js?v=20261024-175-2';
+} from './utils.js?v=20261222-197';
+import { stateManager } from './state.js?v=20261222-197';
 import {
     layoutEngine,
     alignPositions,
     distributePositions,
     tablesInBox,
-} from './layout-engine.js?v=20261024-175-2';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261024-175-2';
-import { exportManager } from './export.js?v=20261024-175-2';
-import { sqlParser } from './sql-parser.js?v=20261024-175-2';
-import { mermaidConverter } from './mermaid.js?v=20261024-175-2';
-import { dbmlConverter } from './dbml.js?v=20261024-175-2';
-import { plantUmlConverter } from './plantuml.js?v=20261024-175-2';
-import { dataDictionaryGenerator } from './data-dictionary.js?v=20261024-175-2';
+} from './layout-engine.js?v=20261222-197';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261222-197';
+import { exportManager } from './export.js?v=20261222-197';
+import { sqlParser } from './sql-parser.js?v=20261222-197';
+import { mermaidConverter } from './mermaid.js?v=20261222-197';
+import { dbmlConverter } from './dbml.js?v=20261222-197';
+import { plantUmlConverter } from './plantuml.js?v=20261222-197';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261222-197';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
     diffSchemas,
@@ -50,7 +51,7 @@ import {
     describeEnumChange,
     detectSchemaFormat,
     generateMigrationSQL,
-} from './schema-diff.js?v=20261024-175-2';
+} from './schema-diff.js?v=20261222-197';
 import {
     addColumnYaml,
     addGroupData,
@@ -341,7 +342,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261024-175-2', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261222-197', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions, fallback, error } }) => {
@@ -733,6 +734,10 @@ class ERDiagramApp {
             if (!e.target.classList.contains('table-group')) return;
             if (!e.shiftKey && !e.ctrlKey && !e.metaKey) this.clearSelection();
         });
+        // .viewport is overflow: hidden but the browser still scrolls it to reveal focus; pan/zoom
+        // don't know about that offset, so keep it at 0 and pan to the focused element instead
+        this.elements.viewport.addEventListener('scroll', () => this.resetViewportScroll());
+        this.elements.viewport.addEventListener('focusin', e => this.revealFocusedElement(e));
         this.elements.viewport.addEventListener('wheel', e => this.handleWheel(e), {
             passive: false,
         });
@@ -3658,6 +3663,54 @@ class ERDiagramApp {
             width: vw / zoom,
             height: vh / zoom,
         };
+    }
+
+    /**
+     * Undo any browser-initiated scroll of the (overflow: hidden) viewport.
+     */
+    resetViewportScroll() {
+        const viewport = this.elements.viewport;
+        if (viewport.scrollLeft !== 0) viewport.scrollLeft = 0;
+        if (viewport.scrollTop !== 0) viewport.scrollTop = 0;
+    }
+
+    /**
+     * Pan so a keyboard-focused element inside the canvas is visible, at the current zoom.
+     * Uses canvas-local offsets (not getBoundingClientRect) so the canvas transition can't skew it.
+     * @param {FocusEvent} e - focusin event
+     */
+    revealFocusedElement(e) {
+        // Reset first: the browser has already scrolled the viewport by the time focus arrives
+        this.resetViewportScroll();
+        const el = e.target;
+        const canvas = this.elements.canvas;
+        let keyboard = false;
+        try {
+            keyboard = el.matches(':focus-visible');
+        } catch {
+            return;
+        }
+        if (!keyboard || !canvas.contains(el)) return;
+
+        const rect = { x: 0, y: 0, width: el.offsetWidth, height: el.offsetHeight };
+        for (let node = el; node && node !== canvas; node = node.offsetParent) {
+            rect.x += node.offsetLeft;
+            rect.y += node.offsetTop;
+            const parent = node.offsetParent;
+            if (parent && parent !== canvas) {
+                // A scrolled table body shifts its children
+                rect.x -= parent.scrollLeft;
+                rect.y -= parent.scrollTop;
+            }
+        }
+        const viewport = this.elements.viewport;
+        const zoom = stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM;
+        const pan = this.currentTransform || stateManager.get('pan') || { x: 0, y: 0 };
+        const next = panToRevealRect(zoom, pan, rect, {
+            width: viewport.clientWidth,
+            height: viewport.clientHeight,
+        });
+        if (next.x !== pan.x || next.y !== pan.y) this.setViewTransform(zoom, next);
     }
 
     /**
