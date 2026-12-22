@@ -19,27 +19,28 @@ import {
     replaceTopLevelYamlBlock,
     searchTables,
     deepClone,
+    displaySettingsFor,
     createSVGElement,
     getUrlParams,
     parseSourceUrl,
     fileNameFromUrl,
     tableForeignKeys,
     tableIndexes,
-} from './utils.js?v=20261222-197';
-import { stateManager } from './state.js?v=20261222-197';
+} from './utils.js?v=20261222-199';
+import { stateManager } from './state.js?v=20261222-199';
 import {
     layoutEngine,
     alignPositions,
     distributePositions,
     tablesInBox,
-} from './layout-engine.js?v=20261222-197';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261222-197';
-import { exportManager } from './export.js?v=20261222-197';
-import { sqlParser } from './sql-parser.js?v=20261222-197';
-import { mermaidConverter } from './mermaid.js?v=20261222-197';
-import { dbmlConverter } from './dbml.js?v=20261222-197';
-import { plantUmlConverter } from './plantuml.js?v=20261222-197';
-import { dataDictionaryGenerator } from './data-dictionary.js?v=20261222-197';
+} from './layout-engine.js?v=20261222-199';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261222-199';
+import { exportManager } from './export.js?v=20261222-199';
+import { sqlParser } from './sql-parser.js?v=20261222-199';
+import { mermaidConverter } from './mermaid.js?v=20261222-199';
+import { dbmlConverter } from './dbml.js?v=20261222-199';
+import { plantUmlConverter } from './plantuml.js?v=20261222-199';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261222-199';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
     diffSchemas,
@@ -51,7 +52,7 @@ import {
     describeEnumChange,
     detectSchemaFormat,
     generateMigrationSQL,
-} from './schema-diff.js?v=20261222-197';
+} from './schema-diff.js?v=20261222-199';
 import {
     addColumnYaml,
     addGroupData,
@@ -342,7 +343,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261222-197', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261222-199', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions, fallback, error } }) => {
@@ -1163,12 +1164,15 @@ class ERDiagramApp {
         // History positions are already in state; don't overwrite them with the pre-focus map
         this._dropFocusMode(false);
         const data = jsyaml.load(state.yamlData);
+        const settingsChanged =
+            JSON.stringify(data.settings) !== JSON.stringify(this.yamlData?.settings);
         this.yamlData = data;
+        if (settingsChanged) this.applyYAMLSettingsOverrides(data);
         this.updateIssuesPanel();
         this.resetPathFinder();
         this.updateSchemaDiff();
         this.refreshViewPicker();
-        layoutEngine.setRenderSettings(state.settings);
+        layoutEngine.setRenderSettings(stateManager.get('settings'));
         this.renderDiagram(data, state.tablePositions);
 
         this.elements.yamlInput.value = state.yamlData;
@@ -2778,41 +2782,24 @@ class ERDiagramApp {
     }
 
     /**
-     * Apply optional top-level YAML view settings to runtime settings.
-     * Supported shape:
-     * settings:
-     *   detail_mode: detailed | simple
-     *   column_mode: all | key-ref-only
-     *   max_visible_columns: number
+     * Put the display settings for a diagram into effect: the file's `settings:` block where
+     * it sets them, else the user's own preferences.
      * @param {Object} data - Parsed YAML model
      */
     applyYAMLSettingsOverrides(data) {
-        const yamlSettings = data?.settings;
-        if (!yamlSettings || typeof yamlSettings !== 'object') {
-            return;
-        }
+        const next = displaySettingsFor(data, stateManager.get('displayPrefs'));
+        this.updateViewButtonLabel(next.isDetailedView);
+        this.elements.columnDisplayModeSelect.value = next.columnDisplayMode;
+        this.elements.maxVisibleColumnsInput.value = next.maxVisibleColumns;
+        stateManager.setState({ settings: next });
+    }
 
-        const next = {};
-
-        if (yamlSettings.detail_mode === 'simple' || yamlSettings.detail_mode === 'detailed') {
-            next.isDetailedView = yamlSettings.detail_mode === 'detailed';
-            this.updateViewButtonLabel(next.isDetailedView);
-        }
-
-        if (yamlSettings.column_mode === 'all' || yamlSettings.column_mode === 'key-ref-only') {
-            next.columnDisplayMode = yamlSettings.column_mode;
-            this.elements.columnDisplayModeSelect.value = yamlSettings.column_mode;
-        }
-
-        const parsedMaxVisible = Number.parseInt(yamlSettings.max_visible_columns, 10);
-        if (Number.isFinite(parsedMaxVisible) && parsedMaxVisible > 0) {
-            next.maxVisibleColumns = parsedMaxVisible;
-            this.elements.maxVisibleColumnsInput.value = parsedMaxVisible;
-        }
-
-        if (Object.keys(next).length > 0) {
-            stateManager.setState({ settings: next });
-        }
+    /**
+     * Record a display setting the user chose: it takes effect now and becomes their preference.
+     * @param {Object} change - Changed keys of `displayPrefs`
+     */
+    setDisplayPreference(change) {
+        stateManager.setState({ settings: change, displayPrefs: change });
     }
 
     /**
@@ -2822,7 +2809,7 @@ class ERDiagramApp {
         const settings = stateManager.get('settings');
         const isDetailed = !settings.isDetailedView;
 
-        stateManager.setState({ settings: { isDetailedView: isDetailed } });
+        this.setDisplayPreference({ isDetailedView: isDetailed });
         this.relayoutFromData(false);
         this.updateViewButtonLabel(isDetailed);
 
@@ -2889,7 +2876,7 @@ class ERDiagramApp {
      */
     changeColumnDisplayMode(mode) {
         const normalizedMode = mode === 'key-ref-only' ? 'key-ref-only' : 'all';
-        stateManager.setState({ settings: { columnDisplayMode: normalizedMode } });
+        this.setDisplayPreference({ columnDisplayMode: normalizedMode });
         this.relayoutFromData(false);
         showToast(`Column mode: ${normalizedMode}`, 'info', 2000);
     }
@@ -2908,7 +2895,7 @@ class ERDiagramApp {
             return;
         }
 
-        stateManager.setState({ settings: { maxVisibleColumns: parsed } });
+        this.setDisplayPreference({ maxVisibleColumns: parsed });
         this.elements.maxVisibleColumnsInput.value = parsed;
         this.relayoutFromData(false);
         showToast(`Top visible columns: ${parsed}`, 'info', 2000);

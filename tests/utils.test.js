@@ -12,6 +12,7 @@ import {
     patchTableViewYaml,
     zoomAnchoredPan,
     panToRevealRect,
+    displaySettingsFor,
     pinchTransform,
     lintSchema,
     upsertView,
@@ -1509,5 +1510,24 @@ describe('panToRevealRect', () => {
             10
         );
         expect(next.x).toBe(10 - 500);
+    });
+});
+
+describe('displaySettingsFor', () => {
+    const prefs = { isDetailedView: true, columnDisplayMode: 'all', maxVisibleColumns: 10 };
+
+    test('uses the preferences when the file sets nothing', () => {
+        expect(displaySettingsFor({ tables: {} }, prefs)).toEqual(prefs);
+    });
+
+    test('lets the file override only what it sets, without changing the preferences', () => {
+        const result = displaySettingsFor({ settings: { column_mode: 'key-ref-only' } }, prefs);
+        expect(result).toEqual({ ...prefs, columnDisplayMode: 'key-ref-only' });
+        expect(prefs.columnDisplayMode).toBe('all');
+    });
+
+    test('ignores invalid values', () => {
+        const settings = { detail_mode: 'x', column_mode: 'y', max_visible_columns: -1 };
+        expect(displaySettingsFor({ settings }, prefs)).toEqual(prefs);
     });
 });

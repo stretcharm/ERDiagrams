@@ -1,7 +1,14 @@
 // State Management for ER Diagram Viewer
 
-import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261222-197';
+import { deepClone, saveToStorage, loadFromStorage } from './utils.js?v=20261222-199';
 import { CONFIG, DEFAULT_SETTINGS } from './config.js?v=20261006-4';
+
+// The part of the settings a diagram's own `settings:` block can override
+const pickDisplayPrefs = ({ isDetailedView, columnDisplayMode, maxVisibleColumns }) => ({
+    isDetailedView,
+    columnDisplayMode,
+    maxVisibleColumns,
+});
 
 /**
  * State Manager class with observer pattern and history tracking
@@ -20,6 +27,9 @@ export class StateManager {
 
             // User preferences
             settings: { ...DEFAULT_SETTINGS },
+            // The user's own display settings; `settings` holds those in effect, which the
+            // open diagram's YAML may override
+            displayPrefs: pickDisplayPrefs(DEFAULT_SETTINGS),
 
             // UI state
             selectedTable: null,
@@ -308,6 +318,7 @@ export class StateManager {
         try {
             const stateToSave = {
                 settings: this.state.settings,
+                displayPrefs: this.state.displayPrefs,
                 // While a group is focused, tablePositions holds its temporary layout
                 tablePositions: this.state.preFocusPositions || this.state.tablePositions,
                 yamlData: this.state.yamlData,
@@ -344,6 +355,7 @@ export class StateManager {
                 this.setState(
                     {
                         settings: mergedSettings,
+                        displayPrefs: savedState.displayPrefs || pickDisplayPrefs(mergedSettings),
                         tablePositions: savedState.tablePositions || {},
                         yamlData: savedState.yamlData || null,
                         zoom: savedState.zoom || CONFIG.CANVAS.DEFAULT_ZOOM,
@@ -412,6 +424,7 @@ export class StateManager {
             zoom: CONFIG.CANVAS.DEFAULT_ZOOM,
             pan: { x: 0, y: 0 },
             settings: { ...DEFAULT_SETTINGS },
+            displayPrefs: pickDisplayPrefs(DEFAULT_SETTINGS),
             selectedTable: null,
             selectedRelationship: null,
             highlightedTables: [],
