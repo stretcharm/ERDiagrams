@@ -11,6 +11,7 @@ import {
     escapeHtml,
     patchTableViewYaml,
     zoomAnchoredPan,
+    panToRevealRect,
     pinchTransform,
     lintSchema,
     upsertView,
@@ -1444,5 +1445,69 @@ describe('enum reference warnings - built-in types (#175)', () => {
     test('other underscore names still warn', () => {
         expect(warningsFor('order_status')).toHaveLength(1);
         expect(warningsFor('double_trouble')).toHaveLength(1);
+    });
+});
+
+describe('panToRevealRect', () => {
+    const view = { width: 800, height: 600 };
+
+    test('leaves the pan alone when the rect is already visible', () => {
+        const pan = { x: 10, y: 20 };
+        expect(panToRevealRect(1, pan, { x: 100, y: 100, width: 200, height: 100 }, view)).toEqual(
+            pan
+        );
+    });
+
+    test('pans minimally to reveal a rect past the right/bottom edge', () => {
+        const next = panToRevealRect(
+            1,
+            { x: 0, y: 0 },
+            { x: 900, y: 700, width: 100, height: 50 },
+            view,
+            10
+        );
+        expect(next).toEqual({ x: 800 - 10 - 1000, y: 600 - 10 - 750 });
+    });
+
+    test('pans minimally to reveal a rect past the left/top edge', () => {
+        const next = panToRevealRect(
+            1,
+            { x: 0, y: 0 },
+            { x: -300, y: -200, width: 100, height: 50 },
+            view,
+            10
+        );
+        expect(next).toEqual({ x: 310, y: 210 });
+    });
+
+    test('accounts for zoom and only moves the axis that needs it', () => {
+        const next = panToRevealRect(
+            2,
+            { x: 0, y: 0 },
+            { x: 100, y: 50, width: 100, height: 50 },
+            view,
+            10
+        );
+        // x: 200..400 visible; y: 100..200 visible
+        expect(next).toEqual({ x: 0, y: 0 });
+        const off = panToRevealRect(
+            2,
+            { x: 0, y: 0 },
+            { x: 500, y: 50, width: 100, height: 50 },
+            view,
+            10
+        );
+        expect(off).toEqual({ x: 800 - 10 - 1200, y: 0 });
+    });
+
+    test('aligns the start edge when the rect is larger than the viewport', () => {
+        const next = panToRevealRect(
+            1,
+            { x: 0, y: 0 },
+            { x: 500, y: 0, width: 2000, height: 100 },
+            view,
+            10
+        );
+        expect(next.x).toBe(10 - 500);
     });
 });
