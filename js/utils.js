@@ -915,6 +915,16 @@ export function removeFromStorage(key) {
 }
 
 /**
+ * Give text the line endings another text uses: CRLF if that has any, else LF.
+ * @param {string} text
+ * @param {string} reference
+ * @returns {string}
+ */
+export function matchLineEndings(text, reference) {
+    return text.replace(/\r?\n/g, reference.includes('\r\n') ? '\r\n' : '\n');
+}
+
+/**
  * File name (without extension) for exporting a diagram.
  * @param {string} name - Diagram name
  * @returns {string} The name with characters file systems reject, and spaces, made dashes

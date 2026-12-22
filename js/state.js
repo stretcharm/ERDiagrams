@@ -5,8 +5,8 @@ import {
     saveToStorage,
     loadFromStorage,
     removeFromStorage,
-} from './utils.js?v=20261222-202';
-import { CONFIG, DEFAULT_SETTINGS, SAMPLE_DATA } from './config.js?v=20261222-202';
+} from './utils.js?v=20261222-219';
+import { CONFIG, DEFAULT_SETTINGS, SAMPLE_DATA } from './config.js?v=20261222-219';
 
 // The part of the settings a diagram's own `settings:` block can override
 const pickDisplayPrefs = ({ isDetailedView, columnDisplayMode, maxVisibleColumns }) => ({
