@@ -12,7 +12,7 @@ jest.mock('../js/diagram-renderer.js', () => ({
     diagramRenderer: {},
 }));
 
-import { ExportManager } from '../js/export.js';
+import { ExportManager, fitImageScale } from '../js/export.js';
 import { diagramRenderer } from '../js/diagram-renderer.js';
 import { downloadFile } from '../js/utils.js';
 import { SQLParser } from '../js/sql-parser.js';
@@ -279,7 +279,7 @@ describe('exportAsSVG', () => {
     let exported;
 
     beforeEach(() => {
-        document.documentElement.style.setProperty('--group-border', '#4a9eff');
+        document.body.style.setProperty('--group-border', '#4a9eff');
         document.body.innerHTML = `
             <div id="canvas">
                 <div class="table-group" id="g1" style="border-color: var(--group-border)"></div>
@@ -783,5 +783,78 @@ describe('SQL export - enum types (#175)', () => {
         const sql = exportManager.generateSQL(tables, 'postgresql', {});
         expect(sql).toContain('"status" order_status NOT NULL');
         expect(sql).not.toContain('CHECK');
+    });
+});
+
+describe('fitImageScale', () => {
+    test('keeps the requested scale for ordinary diagrams', () => {
+        expect(fitImageScale(3400, 2200, 2)).toBe(2);
+    });
+
+    test('lowers it to stay within the side and area limits', () => {
+        const wide = fitImageScale(20000, 100, 4);
+        expect(20000 * wide).toBeLessThanOrEqual(16384.001);
+        const big = fitImageScale(12000, 6000, 4);
+        expect(12000 * big * 6000 * big).toBeLessThanOrEqual(1e8 * 1.001);
+        expect(big).toBeGreaterThan(1);
+    });
+});
+
+describe('exportAsPNG', () => {
+    let em;
+    const fakeCanvas = blob => ({ toBlob: done => done(blob) });
+
+    beforeEach(() => {
+        document.body.innerHTML =
+            '<div id="canvas" style="transform: scale(0.1)"><svg></svg><div class="table"></div></div>';
+        document.body.style.setProperty('--connection-color', '#123456');
+        diagramRenderer.getElementCanvasRect = () => ({ x: 6000, y: -20, width: 100, height: 50 });
+        downloadFile.mockClear();
+        em = new ExportManager();
+        em.init(document.getElementById('canvas'), document.querySelector('svg'));
+    });
+
+    afterEach(() => {
+        delete global.html2canvas;
+        jest.restoreAllMocks();
+    });
+
+    test('captures the content area at the chosen scale and saves it', async () => {
+        const blob = new Blob(['x']);
+        global.html2canvas = jest.fn(() => Promise.resolve(fakeCanvas(blob)));
+        expect(await em.exportAsPNG('a.png', { scale: 4, transparent: true })).toBe(true);
+        expect(global.html2canvas.mock.calls[0][1]).toMatchObject({
+            x: 5950,
+            y: -70,
+            width: 200,
+            height: 150,
+            scale: 4,
+            backgroundColor: null,
+        });
+        expect(downloadFile).toHaveBeenCalledWith(blob, 'a.png', 'image/png');
+    });
+
+    test('drops zoom and pan and sizes the connector layer on the clone', () => {
+        const clone = document.getElementById('canvas');
+        const svg = clone.querySelector('svg');
+        svg.innerHTML = '<path fill="var(--connection-color)"></path>';
+        clone.insertAdjacentHTML('beforeend', '<div class="table-scroll-hint"></div>');
+        em._prepareCloneForPNG(
+            clone,
+            { x: 5950, y: -70, width: 200, height: 150 },
+            { connectionColor: '#123456', bgTable: 'rgb(1, 2, 3)' }
+        );
+        expect(clone.querySelector('.table-scroll-hint').style.background).toBe('rgb(1, 2, 3)');
+        expect(clone.style.transform).toBe('none');
+        expect(svg.getAttribute('viewBox')).toBe('5950 -70 200 150');
+        expect(svg.style.left).toBe('5950px');
+        expect(svg.querySelector('path').getAttribute('fill')).toBe('#123456');
+    });
+
+    test('reports failure when the browser cannot encode the image', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        global.html2canvas = jest.fn(() => Promise.resolve(fakeCanvas(null)));
+        expect(await em.exportAsPNG()).toBe(false);
+        expect(downloadFile).not.toHaveBeenCalled();
     });
 });

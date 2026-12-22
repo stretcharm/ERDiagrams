@@ -335,6 +335,7 @@ The button next to the title shows the open diagram's name and lists **My diagra
 - High-resolution rendering
 - Transparent background option
 - Requires html2canvas library
+- The whole diagram at 1x, 2x or 4x whatever the zoom, with an optional transparent background; the size is lowered for diagrams too big for the browser
 
 **SVG Export**:
 

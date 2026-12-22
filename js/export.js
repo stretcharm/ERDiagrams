@@ -34,6 +34,25 @@ async function pipeThrough(bytes, stream) {
     return out;
 }
 
+// Canvas limits that current browsers handle: longest side, and total pixels (4 bytes each)
+const MAX_IMAGE_SIDE = 16384;
+const MAX_IMAGE_PIXELS = 1e8;
+
+/**
+ * Largest scale, up to the requested one, at which an image stays within the canvas limits.
+ * @param {number} width - Unscaled width
+ * @param {number} height - Unscaled height
+ * @param {number} requested - Wanted scale
+ * @returns {number}
+ */
+export function fitImageScale(width, height, requested) {
+    return Math.min(
+        requested,
+        MAX_IMAGE_SIDE / Math.max(width, height),
+        Math.sqrt(MAX_IMAGE_PIXELS / (width * height))
+    );
+}
+
 /**
  * Export Manager class for handling various export formats
  */
@@ -72,11 +91,13 @@ export class ExportManager {
     }
 
     /**
-     * Export diagram as PNG image
+     * Export the whole diagram as a PNG image, whatever the current zoom and pan
      * @param {string} filename - Output filename
+     * @param {{scale?: number, transparent?: boolean}} [options] - Pixels per diagram unit
+     *     (lowered for diagrams too big for the browser), and whether to leave out the background
      * @returns {Promise<boolean>} Success status
      */
-    async exportAsPNG(filename = 'er-diagram.png') {
+    async exportAsPNG(filename = 'er-diagram.png', { scale = 2, transparent = false } = {}) {
         const restoreViewport = this._mountAllForExport();
         try {
             // Check if html2canvas is available
@@ -87,22 +108,33 @@ export class ExportManager {
 
             showToast('Generating PNG...', 'info', 2000);
 
+            const bbox = this._calculateBoundingBox();
+            const { x, y, width, height } = bbox;
+            const colors = this._resolveThemeColors();
+            const usedScale = fitImageScale(width, height, scale);
             const canvas = await html2canvas(this.canvasElement, {
-                backgroundColor: getComputedStyle(document.body).getPropertyValue('--bg-primary'),
-                scale: 2, // Higher quality
+                backgroundColor: transparent ? null : colors.bgPrimary,
+                scale: usedScale,
                 logging: false,
+                x,
+                y,
+                width,
+                height,
+                onclone: (_doc, element) => this._prepareCloneForPNG(element, bbox, colors),
             });
 
-            canvas.toBlob(blob => {
-                const url = URL.createObjectURL(blob);
-                const link = document.createElement('a');
-                link.href = url;
-                link.download = filename;
-                link.click();
-                URL.revokeObjectURL(url);
+            const blob = await new Promise(resolve => canvas.toBlob(resolve));
+            if (!blob) throw new Error('the image is too large for this browser');
+            downloadFile(blob, filename, 'image/png');
+            if (usedScale < scale) {
+                showToast(
+                    `PNG exported at ${usedScale.toFixed(1)}x: the diagram is too large for ${scale}x`,
+                    'warning',
+                    6000
+                );
+            } else {
                 showToast('PNG exported successfully!', 'success');
-            });
-
+            }
             return true;
         } catch (error) {
             console.error('Error exporting PNG:', error);
@@ -111,6 +143,35 @@ export class ExportManager {
         } finally {
             restoreViewport();
         }
+    }
+
+    /**
+     * Undo zoom and pan on html2canvas's copy of the canvas, and size its connector layer to the
+     * exported area: that layer is drawn as a separate image, which clips it to its own box and
+     * can't see the page's CSS variables.
+     * @param {HTMLElement} element - Cloned canvas element
+     * @param {{x: number, y: number, width: number, height: number}} bbox - Exported area
+     * @param {Object} colors - Resolved theme colours
+     */
+    _prepareCloneForPNG(element, bbox, colors) {
+        element.style.transition = 'none';
+        element.style.transform = 'none';
+        // html2canvas draws shadows from 10000px away, which on a bigger image is inside it
+        const style = element.ownerDocument.createElement('style');
+        style.textContent = '* { box-shadow: none !important; }';
+        element.append(style);
+        // Their color-mix() background is a colour html2canvas can't parse: it would give up
+        element.querySelectorAll('.table-scroll-hint').forEach(hint => {
+            hint.style.background = colors.bgTable;
+        });
+        const svg = element.querySelector(':scope > svg');
+        if (!svg) return;
+        svg.style.left = `${bbox.x}px`;
+        svg.style.top = `${bbox.y}px`;
+        svg.style.width = `${bbox.width}px`;
+        svg.style.height = `${bbox.height}px`;
+        svg.setAttribute('viewBox', `${bbox.x} ${bbox.y} ${bbox.width} ${bbox.height}`);
+        this._inlineColorsOnSVGClone(svg, colors);
     }
 
     /**
@@ -180,7 +241,7 @@ export class ExportManager {
 
     /** Resolve all theme CSS custom properties to concrete colour strings. */
     _resolveThemeColors() {
-        const style = getComputedStyle(document.documentElement);
+        const style = getComputedStyle(document.body); // themes are set on <body>
         const get = v => style.getPropertyValue(v).trim();
         return {
             bgTable: get('--bg-table'),
