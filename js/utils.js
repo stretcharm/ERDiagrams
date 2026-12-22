@@ -48,6 +48,20 @@ export function deepClone(obj) {
 }
 
 /**
+ * Whether two parsed YAML values hold the same data, whatever the order of mapping keys.
+ * @param {*} a
+ * @param {*} b
+ * @returns {boolean}
+ */
+export function sameData(a, b) {
+    const sortKeys = (_key, value) =>
+        value !== null && typeof value === 'object' && !Array.isArray(value)
+            ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)))
+            : value;
+    return JSON.stringify(a, sortKeys) === JSON.stringify(b, sortKeys);
+}
+
+/**
  * Validate YAML data structure
  * @param {Object} data - Parsed YAML data
  * @returns {Object} Validation result {valid: boolean, errors: Array}

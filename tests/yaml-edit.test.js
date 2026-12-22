@@ -1120,3 +1120,142 @@ describe('index-aware column edits (#174)', () => {
         expect(load(deleteColumnYaml(flat, 't', 'note')).tables.t.columns).toHaveLength(2);
     });
 });
+
+describe("editing a table's columns together", () => {
+    const {
+        addColumnYaml: add,
+        setColumnKeysYaml,
+        reorderColumnsYaml,
+        editColumnsYaml,
+        editColumnsData,
+    } = require('../js/yaml-edit.js');
+    const yaml = require('js-yaml');
+    const text = `# schema
+tables:
+  users:
+    columns:
+      # surrogate key
+      - name: id
+        type: INT
+        primary_key: true # PK
+
+      - name: email
+        type: VARCHAR(255) # login
+        description: |
+          two
+          lines
+      - name: team_id
+        type: INT
+        foreign_key:
+          table: teams # the team
+          column: id
+          on_delete: CASCADE
+  teams:
+    columns:
+      - name: id
+        type: INT
+        primary_key: true
+      - { name: flow, type: INT }
+  logs:
+    columns:
+      - name: user_id
+        type: INT
+        foreign_key:
+          table: users
+          column: id
+`;
+    const column = (t, table, name) =>
+        yaml.load(t).tables[table].columns.find(c => c.name === name);
+
+    test('sets, replaces and removes attributes, keeping comments', () => {
+        const result = setColumnKeysYaml(text, 'users', 'email', {
+            type: 'TEXT',
+            description: null,
+            unique: true,
+            default: "it's",
+        });
+        expect(column(result, 'users', 'email')).toEqual({
+            name: 'email',
+            type: 'TEXT',
+            unique: true,
+            default: "it's",
+        });
+        expect(result).toContain('type: TEXT # login');
+        expect(setColumnKeysYaml(text, 'users', 'id', { primary_key: null })).not.toContain('# PK');
+    });
+
+    test('changes only what differs in a foreign key, or removes it', () => {
+        const result = setColumnKeysYaml(text, 'users', 'team_id', {
+            foreign_key: { table: 'teams', column: 'id', cardinality: 'one-to-one' },
+        });
+        expect(column(result, 'users', 'team_id').foreign_key).toEqual({
+            table: 'teams',
+            column: 'id',
+            cardinality: 'one-to-one',
+        });
+        expect(result).toContain('table: teams # the team');
+        const removed = setColumnKeysYaml(text, 'users', 'team_id', { foreign_key: null });
+        expect(column(removed, 'users', 'team_id')).toEqual({ name: 'team_id', type: 'INT' });
+    });
+
+    test('adds a column with every kind of attribute', () => {
+        const added = {
+            name: 'boss_id',
+            type: 'INT',
+            not_null: true,
+            foreign_key: { table: 'users', column: 'id', cardinality: 'many-to-one' },
+        };
+        expect(column(add(text, 'users', added), 'users', 'boss_id')).toEqual(added);
+    });
+
+    test('reorders columns with their comments', () => {
+        const result = reorderColumnsYaml(text, 'users', ['email', 'id', 'team_id']);
+        expect(yaml.load(result).tables.users.columns.map(c => c.name)).toEqual([
+            'email',
+            'id',
+            'team_id',
+        ]);
+        expect(result).toMatch(/# surrogate key\n +- name: id/);
+        expect(reorderColumnsYaml(text, 'users', ['id'])).toBeNull();
+    });
+
+    test('flow-style columns are left to the re-dump', () => {
+        expect(setColumnKeysYaml(text, 'teams', 'flow', { type: 'TEXT' })).toBeNull();
+    });
+
+    test.each([
+        [
+            'rename, change, delete, add and reorder',
+            [
+                { source: null, name: 'email', changes: { type: 'TEXT', unique: true } },
+                { source: 'team_id', name: 'squad_id', changes: { foreign_key: null } },
+                { source: 'id', name: 'key', changes: { type: 'BIGINT' } },
+            ],
+        ],
+        [
+            'swap two names',
+            [
+                { source: 'id', name: 'team_id', changes: {} },
+                { source: 'email', name: 'email', changes: {} },
+                { source: 'team_id', name: 'id', changes: {} },
+            ],
+        ],
+        ['replace every column', [{ source: null, name: 'id', changes: { type: 'INT' } }]],
+    ])('text and data stay in step: %s', (_label, columns) => {
+        const data = yaml.load(text);
+        editColumnsData(data, 'users', columns);
+        const result = editColumnsYaml(text, 'users', ['id', 'email', 'team_id'], columns);
+        expect(yaml.load(result)).toEqual(data);
+        expect(result.startsWith('# schema')).toBe(true);
+    });
+
+    test('references follow a renamed column', () => {
+        const columns = ['id', 'email', 'team_id'].map(name => ({
+            source: name,
+            name: name === 'id' ? 'key' : name,
+            changes: {},
+        }));
+        const result = editColumnsYaml(text, 'users', ['id', 'email', 'team_id'], columns);
+        expect(column(result, 'logs', 'user_id').foreign_key.column).toBe('key');
+    });
+});

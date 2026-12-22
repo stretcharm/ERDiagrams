@@ -1,6 +1,6 @@
 // Diagram Renderer for ER Diagram Viewer
 
-import { CONFIG } from './config.js?v=20261222-219';
+import { CONFIG } from './config.js?v=20261222-203';
 import {
     createSVGElement,
     rectanglesOverlap,
@@ -9,8 +9,8 @@ import {
     tableForeignKeys,
     tableIndexes,
     enumValues,
-} from './utils.js?v=20261222-219';
-import { layoutEngine } from './layout-engine.js?v=20261222-219';
+} from './utils.js?v=20261222-203';
+import { layoutEngine } from './layout-engine.js?v=20261222-203';
 
 // Schedule fn after the browser has performed DOM layout (double-rAF).
 const afterLayout = fn => requestAnimationFrame(() => requestAnimationFrame(fn));
@@ -871,46 +871,14 @@ export class DiagramRenderer {
         limitBtn.textContent = viewSettings.maxVisibleOverride
             ? `${viewSettings.maxVisibleColumns}`
             : '#';
-        limitBtn.title =
-            'Set per-table max visible rows (#). Click to enter a number or clear for global default.';
+        limitBtn.title = 'Set how many rows this table shows before it scrolls';
         limitBtn.setAttribute('aria-label', `Set max visible columns for ${tableName}`);
         limitBtn.onclick = e => {
             e.stopPropagation();
-            const current = viewSettings.maxVisibleOverride || '';
-            const input = window.prompt(
-                'Max visible rows for this table (blank = global default):',
-                current
-            );
-            if (input === null) return;
-
-            const normalized = input.trim();
-            if (!normalized) {
-                table.dispatchEvent(
-                    new CustomEvent('er:table-view-change', {
-                        bubbles: true,
-                        detail: {
-                            tableName,
-                            setting: 'max_visible_columns',
-                            value: null,
-                        },
-                    })
-                );
-                return;
-            }
-
-            const parsed = Number.parseInt(normalized, 10);
-            if (!Number.isFinite(parsed) || parsed <= 0) {
-                return;
-            }
-
             table.dispatchEvent(
                 new CustomEvent('er:table-view-change', {
                     bubbles: true,
-                    detail: {
-                        tableName,
-                        setting: 'max_visible_columns',
-                        value: parsed,
-                    },
+                    detail: { tableName, setting: 'max_visible_columns', action: 'ask' },
                 })
             );
         };
@@ -962,7 +930,7 @@ export class DiagramRenderer {
         const tableActions = document.createElement('span');
         tableActions.className = 'table-actions';
         [
-            ['table-rename-btn', '✎', 'Rename table', 'rename'],
+            ['table-rename-btn', '✎', 'Edit table', 'edit'],
             ['table-description-btn', '¶', 'Edit table description', 'description'],
             ['table-group-btn', '▣', 'Move table to a group', 'group'],
             ['table-delete-btn', '×', 'Delete table', 'delete'],
@@ -1337,7 +1305,7 @@ export class DiagramRenderer {
         actions.className = 'field-actions';
         [
             ['field-fk-handle', '⇢', 'Drag onto another column to make this a foreign key to it'],
-            ['field-rename-btn', '✎', 'Rename column'],
+            ['field-rename-btn', '✎', 'Edit column'],
             ['field-delete-btn', '×', 'Delete column'],
         ].forEach(([className, text, title]) => {
             const btn = document.createElement('button');
@@ -1347,7 +1315,7 @@ export class DiagramRenderer {
             btn.title = title;
             btn.setAttribute('aria-label', `${title}: ${tableName}.${column.name}`);
             if (className !== 'field-fk-handle') {
-                const action = className === 'field-rename-btn' ? 'rename' : 'delete';
+                const action = className === 'field-rename-btn' ? 'edit' : 'delete';
                 btn.onclick = e => {
                     e.stopPropagation();
                     field.dispatchEvent(

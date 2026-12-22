@@ -1,5 +1,5 @@
-// Surgical edits to a schema's YAML text — add, rename and delete tables and columns, set table
-// descriptions and foreign keys, add, rename, recolour and delete groups and move tables between
+// Surgical edits to a schema's YAML text — add, rename and delete tables and columns, set column
+// attributes and order, set table descriptions and foreign keys, add, rename, recolour and delete groups and move tables between
 // them — so comments and formatting elsewhere survive. Each function
 // returns null when the text has a shape it can't safely patch (flow style, missing table or
 // column); callers should then fall back to a full re-dump.
@@ -197,11 +197,28 @@ const split = text => ({
     lines: text.split(/\r?\n/),
 });
 
+const formatValue = value => (typeof value === 'string' ? yamlScalar(value) : String(value));
+
+/**
+ * Lines for `key: value`, the value being a scalar or a mapping of scalars.
+ */
+function keyLines(key, value, indent, step) {
+    const start = ' '.repeat(indent);
+    if (value === null || typeof value !== 'object')
+        return [`${start}${key}: ${formatValue(value)}`];
+    return [
+        `${start}${key}:`,
+        ...Object.entries(value).map(
+            ([k, v]) => `${start}${' '.repeat(step)}${k}: ${formatValue(v)}`
+        ),
+    ];
+}
+
 /**
  * Append a column to the end of a table's `columns:` list.
  * @param {string} text - YAML source
  * @param {string} tableName - Table key under `tables:`
- * @param {{name: string, type: string}} column - New column
+ * @param {{name: string, type: string}} column - New column, with any other column keys
  * @returns {string|null} Patched YAML, or null if it can't be patched
  */
 export function addColumnYaml(text, tableName, column) {
@@ -210,13 +227,203 @@ export function addColumnYaml(text, tableName, column) {
     const model = cols?.items[cols.items.length - 1];
     if (!model || model.keyIndent < 0) return null;
     const dash = `${' '.repeat(model.dashIndent)}-${' '.repeat(model.keyIndent - model.dashIndent - 1)}`;
+    const step = cols.table.propIndent - cols.table.indent || 2;
+    const { name, ...rest } = column;
     lines.splice(
         cols.end,
         0,
-        `${dash}name: ${yamlScalar(column.name)}`,
-        `${' '.repeat(model.keyIndent)}type: ${yamlScalar(column.type)}`
+        `${dash}name: ${yamlScalar(name)}`,
+        ...Object.entries(rest).flatMap(([key, value]) =>
+            keyLines(key, value, model.keyIndent, step)
+        )
     );
     return lines.join(eol);
+}
+
+/**
+ * Set or remove a column's attributes. Values that aren't given are left as they are, and so
+ * are the comments of every line that stays.
+ * @param {string} text - YAML source
+ * @param {string} tableName - Table key under `tables:`
+ * @param {string} columnName - Column to change
+ * @param {Object} changes - Column keys and new values (a mapping for `foreign_key`); null removes
+ * @returns {string|null} Patched YAML, or null if it can't be patched
+ */
+export function setColumnKeysYaml(text, tableName, columnName, changes) {
+    const { eol, lines } = split(text);
+    for (const [key, value] of Object.entries(changes)) {
+        const item = findColumn(lines, tableName, columnName);
+        if (!item || item.keyIndent < 0) return null;
+        const step = item.table.propIndent - item.table.indent || 2;
+        const idx = item.keys[key];
+
+        if (idx === undefined) {
+            if (value !== null)
+                lines.splice(item.end, 0, ...keyLines(key, value, item.keyIndent, step));
+            continue;
+        }
+        const end = blockEnd(lines, idx, item.keyIndent);
+        const parsed = parseKey(lines[idx]);
+        if (value === null) {
+            // The item's first key holds its dash
+            if (parsed.prefix.includes('-')) return null;
+            lines.splice(idx, end - idx);
+        } else if (typeof value !== 'object') {
+            // Replaces a multi-line (block scalar) value too
+            lines.splice(idx + 1, end - idx - 1);
+            setValue(lines, idx, formatValue(value));
+        } else if (parsed.value !== '') {
+            setValue(
+                lines,
+                idx,
+                formatFlowMap(Object.entries(value).map(([k, v]) => [k, formatValue(v)]))
+            );
+        } else if (!setMappingYaml(lines, idx, item.keyIndent, value, step)) {
+            return null;
+        }
+    }
+    return lines.join(eol);
+}
+
+/**
+ * Make the block mapping under the `key:` line at `idx` hold exactly `values`, changing only the
+ * lines that differ.
+ */
+function setMappingYaml(lines, idx, parentIndent, values, step) {
+    let sub = childIndent(lines, idx, blockEnd(lines, idx, parentIndent));
+    if (sub < 0) sub = parentIndent + step;
+    const find = () => mappingKeys(lines, idx + 1, blockEnd(lines, idx, parentIndent), sub);
+    for (const key of Object.keys(find())) {
+        if (key in values) continue;
+        const at = find()[key];
+        lines.splice(at, blockEnd(lines, at, sub) - at);
+    }
+    for (const [key, value] of Object.entries(values)) {
+        const at = find()[key];
+        if (at === undefined) {
+            const end = blockEnd(lines, idx, parentIndent);
+            lines.splice(end, 0, `${' '.repeat(sub)}${key}: ${formatValue(value)}`);
+        } else if (parseKey(lines[at]).value === '') {
+            return false;
+        } else if (unquote(parseKey(lines[at]).value) !== String(value)) {
+            setValue(lines, at, formatValue(value));
+        }
+    }
+    return true;
+}
+
+/**
+ * Put a table's columns in a new order. Comment lines directly above a column move with it;
+ * blank lines between columns stay where they are.
+ * @param {string} text - YAML source
+ * @param {string} tableName - Table key under `tables:`
+ * @param {string[]} names - Every column's name, in the new order
+ * @returns {string|null} Patched YAML, or null if it can't be patched
+ */
+export function reorderColumnsYaml(text, tableName, names) {
+    const { eol, lines } = split(text);
+    const cols = findColumns(lines, tableName);
+    if (!cols) return null;
+    const current = cols.items.map(item => item.name);
+    if (current.length !== names.length || !names.every(n => current.includes(n))) return null;
+    if (names.every((name, i) => name === current[i])) return text;
+
+    const starts = cols.items.map(item => commentsAbove(lines, item.start));
+    const chunks = starts.map((start, i) => lines.slice(start, starts[i + 1] ?? cols.end));
+    const gaps = chunks.map(chunk => {
+        let blank = 0;
+        while (chunk[chunk.length - 1].trim() === '') {
+            chunk.pop();
+            blank++;
+        }
+        return blank;
+    });
+    const reordered = names.flatMap((name, i) => [
+        ...chunks[current.indexOf(name)],
+        ...Array(gaps[i]).fill(''),
+    ]);
+    lines.splice(starts[0], cols.end - starts[0], ...reordered);
+    return lines.join(eol);
+}
+
+/**
+ * Renames to apply one after the other, going through temporary names where a new name is
+ * still another column's old one (a swap).
+ * @param {Array<{source: string|null, name: string}>} columns - Edited columns
+ * @returns {Array<[string, string]>} [from, to] pairs
+ */
+function columnRenames(columns) {
+    const renamed = columns.filter(c => c.source !== null && c.source !== c.name);
+    const olds = new Set(renamed.map(c => c.source));
+    if (!renamed.some(c => olds.has(c.name))) return renamed.map(c => [c.source, c.name]);
+    return [
+        ...renamed.map((c, i) => [c.source, `__renaming_${i}`]),
+        ...renamed.map((c, i) => [`__renaming_${i}`, c.name]),
+    ];
+}
+
+/**
+ * Apply an edited column list to a table's YAML: deletions, renames (with everything that refers
+ * to the column), attribute changes, new columns and order.
+ * @param {string} text - YAML source
+ * @param {string} tableName - Table key under `tables:`
+ * @param {string[]} oldNames - The table's column names before the edit
+ * @param {Array<{source: string|null, name: string, changes: Object}>} columns - Columns in their
+ *     new order; `source` is the old name (null for a new column) and `changes` the changed
+ *     attributes, null meaning removed
+ * @returns {string|null} Patched YAML, or null if it can't be patched
+ */
+export function editColumnsYaml(text, tableName, oldNames, columns) {
+    const kept = new Set(columns.map(c => c.source));
+    const steps = [
+        // Added first, so a table whose columns are all replaced is never left with none
+        ...columns
+            .filter(c => c.source === null)
+            .map(
+                (c, i) => t => addColumnYaml(t, tableName, { name: `__adding_${i}`, ...c.changes })
+            ),
+        ...oldNames.filter(n => !kept.has(n)).map(n => t => deleteColumnYaml(t, tableName, n)),
+        ...columnRenames(columns).map(
+            ([from, to]) =>
+                t =>
+                    renameColumnYaml(t, tableName, from, to)
+        ),
+        ...columns
+            .filter(c => c.source === null)
+            .map((c, i) => t => renameColumnYaml(t, tableName, `__adding_${i}`, c.name)),
+        ...columns
+            .filter(c => c.source !== null)
+            .map(c => t => setColumnKeysYaml(t, tableName, c.name, c.changes)),
+        t =>
+            reorderColumnsYaml(
+                t,
+                tableName,
+                columns.map(c => c.name)
+            ),
+    ];
+    return steps.reduce((t, step) => t && step(t), text);
+}
+
+/**
+ * The parsed-data side of editColumnsYaml. Edits `data` in place.
+ * @param {Object} data - Parsed schema
+ * @param {string} tableName - Table key
+ * @param {Array<{source: string|null, name: string, changes: Object}>} columns
+ */
+export function editColumnsData(data, tableName, columns) {
+    const kept = new Set(columns.map(c => c.source));
+    const table = data.tables[tableName];
+    table.columns = table.columns.filter(c => kept.has(c.name));
+    columnRenames(columns).forEach(([from, to]) => renameColumnData(data, tableName, from, to));
+    const byName = new Map(table.columns.map(c => [c.name, c]));
+    table.columns = columns.map(({ source, name, changes }) => {
+        const column = source === null ? { name } : byName.get(name);
+        Object.entries(changes).forEach(([key, value]) => {
+            if (value === null) delete column[key];
+            else column[key] = value;
+        });
+        return column;
+    });
 }
 
 /**

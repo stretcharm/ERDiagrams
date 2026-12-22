@@ -33,7 +33,7 @@
         ></script>
 
         <!-- Styles -->
-        <link rel="stylesheet" href="css/styles.css?v=20261222-202" />
+        <link rel="stylesheet" href="css/styles.css?v=20261222-203" />
     </head>
     <body data-theme="dark">
         <!-- Skip to main content link for accessibility -->
@@ -1383,6 +1383,44 @@ tables:     # required — table definitions</code></pre>
             </div>
         </div>
 
+        <!-- Table Editor Modal -->
+        <div
+            id="tableEditorModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="tableEditorTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content modal-content-wide">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="tableEditorTitle">Edit table</h3>
+                <form id="tableEditorForm" novalidate>
+                    <div id="tableEditorFields"></div>
+                    <div class="dialog-buttons">
+                        <button id="cancelTableEditorBtn" type="button" class="btn btn-secondary">
+                            Cancel
+                        </button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Question Dialog, filled in by app.js; last so it shows over the other modals -->
+        <div
+            id="askModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="askModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content ask-dialog">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="askModalTitle"></h3>
+                <form id="askForm" novalidate></form>
+            </div>
+        </div>
+
         <!-- Help Button (Fixed position) -->
         <button
             class="btn"
@@ -1405,21 +1443,22 @@ tables:     # required — table definitions</code></pre>
         </button>
 
         <!-- JavaScript Modules -->
-        <script type="module" src="js/config.js?v=20261222-219"></script>
-        <script type="module" src="js/utils.js?v=20261222-219"></script>
-        <script type="module" src="js/state.js?v=20261222-219"></script>
-        <script type="module" src="js/layout-engine.js?v=20261222-219"></script>
-        <script type="module" src="js/diagram-renderer.js?v=20261222-219"></script>
-        <script type="module" src="js/export.js?v=20261222-198"></script>
-        <script type="module" src="js/sql-parser.js?v=20261222-219"></script>
-        <script type="module" src="js/mermaid.js?v=20261222-219"></script>
-        <script type="module" src="js/dbml.js?v=20261222-219"></script>
-        <script type="module" src="js/plantuml.js?v=20261222-219"></script>
-        <script type="module" src="js/data-dictionary.js?v=20261222-219"></script>
+        <script type="module" src="js/config.js?v=20261222-203"></script>
+        <script type="module" src="js/utils.js?v=20261222-203"></script>
+        <script type="module" src="js/state.js?v=20261222-203"></script>
+        <script type="module" src="js/layout-engine.js?v=20261222-203"></script>
+        <script type="module" src="js/diagram-renderer.js?v=20261222-203"></script>
+        <script type="module" src="js/export.js?v=20261222-203"></script>
+        <script type="module" src="js/sql-parser.js?v=20261222-203"></script>
+        <script type="module" src="js/mermaid.js?v=20261222-203"></script>
+        <script type="module" src="js/dbml.js?v=20261222-203"></script>
+        <script type="module" src="js/plantuml.js?v=20261222-203"></script>
+        <script type="module" src="js/data-dictionary.js?v=20261222-203"></script>
         <script type="module" src="js/join-path.js?v=20261006-11"></script>
-        <script type="module" src="js/schema-diff.js?v=20261222-219"></script>
-        <script type="module" src="js/yaml-edit.js?v=20261021-174"></script>
-        <script type="module" src="js/app.js?v=20261222-198"></script>
+        <script type="module" src="js/schema-diff.js?v=20261222-203"></script>
+        <script type="module" src="js/yaml-edit.js?v=20261222-203"></script>
+        <script type="module" src="js/table-editor.js?v=20261222-203"></script>
+        <script type="module" src="js/app.js?v=20261222-203"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>

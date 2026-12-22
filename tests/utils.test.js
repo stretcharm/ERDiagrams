@@ -16,6 +16,7 @@ import {
     setLayoutBlock,
     exportBaseName,
     matchLineEndings,
+    sameData,
     pinchTransform,
     lintSchema,
     upsertView,
@@ -1597,4 +1598,11 @@ test('matchLineEndings follows the reference text', () => {
     expect(matchLineEndings('a\nb\r\nc', 'x\r\ny')).toBe('a\r\nb\r\nc');
     expect(matchLineEndings('a\r\nb', 'x\ny')).toBe('a\nb');
     expect(matchLineEndings('a\r\nb', '')).toBe('a\nb');
+});
+
+test('sameData ignores the order of keys but not of lists', () => {
+    expect(sameData({ a: 1, b: { c: 1, d: 2 } }, { b: { d: 2, c: 1 }, a: 1 })).toBe(true);
+    expect(sameData({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
+    expect(sameData({ a: 1 }, { a: '1' })).toBe(false);
+    expect(sameData(null, {})).toBe(false);
 });
