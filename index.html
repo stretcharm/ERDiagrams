@@ -891,6 +891,40 @@ CREATE TABLE posts (
             </div>
         </div>
 
+        <!-- PNG Export Modal -->
+        <div
+            id="pngExportModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="pngExportModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="pngExportModalTitle">🖼️ Export PNG</h3>
+                <div class="settings-stack">
+                    <div class="control-group">
+                        <label for="pngScaleSelect">Size</label>
+                        <select id="pngScaleSelect">
+                            <option value="1">1x</option>
+                            <option value="2" selected>2x (sharper)</option>
+                            <option value="4">4x (for print)</option>
+                        </select>
+                    </div>
+                    <div class="control-group">
+                        <label for="pngTransparentCheckbox">Transparent background</label>
+                        <input id="pngTransparentCheckbox" type="checkbox" />
+                    </div>
+                </div>
+                <div
+                    style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end"
+                >
+                    <button id="cancelPNGExportBtn" class="btn btn-secondary">Cancel</button>
+                    <button id="confirmPNGExportBtn" class="btn">Export</button>
+                </div>
+            </div>
+        </div>
+
         <!-- SQL Export Modal -->
         <div
             id="sqlExportModal"
@@ -1376,7 +1410,7 @@ tables:     # required — table definitions</code></pre>
         <script type="module" src="js/state.js?v=20261222-219"></script>
         <script type="module" src="js/layout-engine.js?v=20261222-219"></script>
         <script type="module" src="js/diagram-renderer.js?v=20261222-219"></script>
-        <script type="module" src="js/export.js?v=20261222-219"></script>
+        <script type="module" src="js/export.js?v=20261222-198"></script>
         <script type="module" src="js/sql-parser.js?v=20261222-219"></script>
         <script type="module" src="js/mermaid.js?v=20261222-219"></script>
         <script type="module" src="js/dbml.js?v=20261222-219"></script>
@@ -1385,7 +1419,7 @@ tables:     # required — table definitions</code></pre>
         <script type="module" src="js/join-path.js?v=20261006-11"></script>
         <script type="module" src="js/schema-diff.js?v=20261222-219"></script>
         <script type="module" src="js/yaml-edit.js?v=20261021-174"></script>
-        <script type="module" src="js/app.js?v=20261222-219"></script>
+        <script type="module" src="js/app.js?v=20261222-198"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>

@@ -38,7 +38,7 @@ import {
     tablesInBox,
 } from './layout-engine.js?v=20261222-219';
 import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261222-219';
-import { exportManager } from './export.js?v=20261222-219';
+import { exportManager } from './export.js?v=20261222-198';
 import { sqlParser } from './sql-parser.js?v=20261222-219';
 import { mermaidConverter } from './mermaid.js?v=20261222-219';
 import { dbmlConverter } from './dbml.js?v=20261222-219';
@@ -247,6 +247,7 @@ class ERDiagramApp {
             diagramNameBtn: document.getElementById('diagramNameBtn'),
             sqlModal: document.getElementById('sqlModal'),
             sqlExportModal: document.getElementById('sqlExportModal'),
+            pngExportModal: document.getElementById('pngExportModal'),
             sqlDialectSelect: document.getElementById('sqlDialectSelect'),
             keyboardHelp: document.getElementById('keyboardHelp'),
             sampleYamlDisplay: document.getElementById('sampleYamlDisplay'),
@@ -838,6 +839,17 @@ class ERDiagramApp {
                 this.closeModal(this.elements.sqlExportModal);
             }
         });
+        this.elements.pngExportModal.addEventListener('click', e => {
+            if (e.target === this.elements.pngExportModal) {
+                this.closeModal(this.elements.pngExportModal);
+            }
+        });
+        document.getElementById('cancelPNGExportBtn').addEventListener('click', () => {
+            this.closeModal(this.elements.pngExportModal);
+        });
+        document
+            .getElementById('confirmPNGExportBtn')
+            .addEventListener('click', () => this.confirmPNGExport());
         document.getElementById('cancelSQLExportBtn').addEventListener('click', () => {
             this.closeModal(this.elements.sqlExportModal);
         });
@@ -4439,10 +4451,25 @@ class ERDiagramApp {
     }
 
     /**
-     * Export as PNG
+     * Open the PNG export dialog
      */
     exportAsPNG() {
-        exportManager.exportAsPNG(this.exportFileName('.png'));
+        if (!this.yamlData) {
+            showToast('No diagram to export', 'warning');
+            return;
+        }
+        this.openModal(this.elements.pngExportModal);
+    }
+
+    /**
+     * Export the PNG with the options chosen in the dialog
+     */
+    confirmPNGExport() {
+        this.closeModal(this.elements.pngExportModal);
+        exportManager.exportAsPNG(this.exportFileName('.png'), {
+            scale: Number(document.getElementById('pngScaleSelect').value),
+            transparent: document.getElementById('pngTransparentCheckbox').checked,
+        });
     }
 
     /**
