@@ -843,6 +843,27 @@ export function pinchTransform(
 }
 
 /**
+ * Display settings for a diagram: the user's own preferences, overridden by whatever the
+ * file's `settings:` block sets validly. The preferences themselves are not changed.
+ * @param {Object} data - Parsed YAML model
+ * @param {{isDetailedView: boolean, columnDisplayMode: string, maxVisibleColumns: number}} prefs
+ * @returns {{isDetailedView: boolean, columnDisplayMode: string, maxVisibleColumns: number}}
+ */
+export function displaySettingsFor(data, prefs) {
+    const result = { ...prefs };
+    const file = isPlainObject(data?.settings) ? data.settings : {};
+    if (file.detail_mode === 'simple' || file.detail_mode === 'detailed') {
+        result.isDetailedView = file.detail_mode === 'detailed';
+    }
+    if (file.column_mode === 'all' || file.column_mode === 'key-ref-only') {
+        result.columnDisplayMode = file.column_mode;
+    }
+    const maxVisible = Number.parseInt(file.max_visible_columns, 10);
+    if (Number.isFinite(maxVisible) && maxVisible > 0) result.maxVisibleColumns = maxVisible;
+    return result;
+}
+
+/**
  * Save data to localStorage
  * @param {string} key - Storage key
  * @param {*} data - Data to save

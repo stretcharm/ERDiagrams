@@ -194,3 +194,36 @@ describe('StateManager map replacement', () => {
         expect(sm.get('settings')).toEqual({ ...before, theme: 'dark' });
     });
 });
+
+describe('StateManager display preferences', () => {
+    beforeEach(() => {
+        jest.useFakeTimers();
+        localStorage.clear();
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    test('are saved apart from the settings in effect', () => {
+        const sm = new StateManager();
+        sm.setState({ settings: { columnDisplayMode: 'key-ref-only' } });
+        sm.saveState();
+
+        const reloaded = new StateManager();
+        expect(reloaded.state.settings.columnDisplayMode).toBe('key-ref-only');
+        expect(reloaded.state.displayPrefs.columnDisplayMode).toBe('all');
+    });
+
+    test('start from the saved settings when none were stored yet', () => {
+        localStorage.setItem(
+            'er-diagram-settings',
+            JSON.stringify({ settings: { maxVisibleColumns: 7 } })
+        );
+        expect(new StateManager().state.displayPrefs).toEqual({
+            isDetailedView: true,
+            columnDisplayMode: 'all',
+            maxVisibleColumns: 7,
+        });
+    });
+});

@@ -6,8 +6,8 @@ import {
     tableForeignKeys,
     tableIndexes,
     enumValues,
-} from './utils.js?v=20261222-197';
-import { diagramRenderer } from './diagram-renderer.js?v=20261222-197';
+} from './utils.js?v=20261222-199';
+import { diagramRenderer } from './diagram-renderer.js?v=20261222-199';
 
 // Whether the columns lead one of the indexes, so that index also serves them
 const leadsIndex = (columns, indexes) =>
