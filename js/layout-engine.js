@@ -1782,6 +1782,91 @@ export class LayoutEngine {
     }
 
     /**
+     * Place only the tables that have no position yet, leaving every existing
+     * table where it is. A new table goes next to its group's tables, else next to
+     * a table it shares an FK with, else below everything already placed; the
+     * first free spot (clear of placed tables and of other groups' boxes) wins.
+     * @param {Object} positions - Existing positions (not modified)
+     * @param {Array} newNames - Tables to place
+     * @param {Object} tablesData - Table data object (all tables)
+     * @param {Object} [groups] - Group definitions
+     * @returns {Object} Map of the new table names to positions
+     */
+    placeNewTables(positions, newNames, tablesData, groups = null) {
+        const placed = { ...positions };
+        const added = {};
+        const step = CONFIG.TABLE.PADDING * SPACING_MULTIPLIERS[this.spacing];
+        const edges = this._extractFkEdges(Object.keys(tablesData), tablesData);
+        const rectOf = name => ({
+            ...placed[name],
+            ...this.getTableDimensions(name, tablesData[name]),
+        });
+        const boundsOf = names => {
+            const rects = names.map(rectOf);
+            const x = Math.min(...rects.map(r => r.x));
+            const y = Math.min(...rects.map(r => r.y));
+            return {
+                x,
+                y,
+                width: Math.max(...rects.map(r => r.x + r.width)) - x,
+                height: Math.max(...rects.map(r => r.y + r.height)) - y,
+            };
+        };
+
+        newNames.forEach(name => {
+            const dim = this.getTableDimensions(name, tablesData[name]);
+            const linked = edges
+                .filter(e => e.from === name || e.to === name)
+                .map(e => (e.from === name ? e.to : e.from))
+                .filter(n => placed[n]);
+            const mates = [];
+            Object.values(groups || {}).forEach(group => {
+                const members = group.tables || [];
+                if (members.includes(name)) mates.push(...members.filter(n => placed[n]));
+            });
+            const allPlaced = Object.keys(placed);
+
+            let anchor;
+            let belowFirst = false;
+            if (mates.length > 0) anchor = boundsOf(mates);
+            else if (linked.length > 0) anchor = rectOf(linked[0]);
+            else if (allPlaced.length > 0) {
+                anchor = boundsOf(allPlaced);
+                belowFirst = true;
+            }
+
+            const obstacles = allPlaced.map(rectOf);
+            Object.values(groups || {}).forEach(group => {
+                const members = (group.tables || []).filter(n => placed[n]);
+                if (members.length === 0 || (group.tables || []).includes(name)) return;
+                obstacles.push(boundsOf(members));
+            });
+            const collides = pos => obstacles.some(o => this.checkCollision(pos, dim, o, o));
+
+            let spot = anchor ? null : { x: 0, y: 0 };
+            for (let ring = 0; anchor && !spot && ring < 100; ring++) {
+                const gap = step * (ring + 1);
+                const right = { x: anchor.x + anchor.width + gap, y: anchor.y };
+                const below = { x: anchor.x, y: anchor.y + anchor.height + gap };
+                const left = { x: anchor.x - dim.width - gap, y: anchor.y };
+                const above = { x: anchor.x, y: anchor.y - dim.height - gap };
+                const order = belowFirst
+                    ? [below, right, left, above]
+                    : [right, below, left, above];
+                spot = order.find(pos => !collides(pos)) || null;
+            }
+            if (!spot) {
+                const all = boundsOf(allPlaced);
+                spot = { x: all.x, y: all.y + all.height + step };
+            }
+
+            placed[name] = spot;
+            added[name] = spot;
+        });
+        return added;
+    }
+
+    /**
      * Separate two colliding tables
      * @param {Object} pos1 - Position of table 1
      * @param {Object} dim1 - Dimensions of table 1

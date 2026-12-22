@@ -1644,3 +1644,120 @@ describe('selection geometry', () => {
         expect(tablesInBox(rects, { x: 230, y: 390, width: 50, height: 50 })).toEqual(['c']);
     });
 });
+
+describe('LayoutEngine position preservation', () => {
+    let engine;
+    const tables = () => ({
+        a: { columns: [{ name: 'id', primary_key: true }] },
+        b: { columns: [{ name: 'id', primary_key: true }] },
+        c: { columns: [{ name: 'a_id', foreign_key: { table: 'a', column: 'id' } }] },
+        d: { columns: [{ name: 'id' }] },
+    });
+    const rect = (engine, name, pos, data) => ({
+        ...pos,
+        ...engine.getTableDimensions(name, data[name]),
+    });
+    const overlaps = (engine, data, pos, x, y) =>
+        Object.keys(pos).some(
+            n =>
+                x !== n &&
+                y !== n &&
+                engine.checkCollision(
+                    pos[n],
+                    engine.getTableDimensions(n, data[n]),
+                    pos[x],
+                    engine.getTableDimensions(x, data[x])
+                )
+        );
+
+    beforeEach(() => {
+        engine = new LayoutEngine();
+    });
+
+    describe('placeNewTables', () => {
+        test('places only the new table and does not mutate the input', () => {
+            const data = tables();
+            const existing = { a: { x: 100, y: 100 }, b: { x: 900, y: 100 } };
+            const copy = JSON.parse(JSON.stringify(existing));
+            const added = engine.placeNewTables(existing, ['d'], data);
+            expect(Object.keys(added)).toEqual(['d']);
+            expect(existing).toEqual(copy);
+        });
+
+        test('puts a table with an FK neighbour next to it without overlap', () => {
+            const data = tables();
+            const existing = { a: { x: 100, y: 100 }, b: { x: 500, y: 100 } };
+            const added = engine.placeNewTables(existing, ['c'], data);
+            const all = { ...existing, ...added };
+            const ra = rect(engine, 'a', existing.a, data);
+            const rc = rect(engine, 'c', added.c, data);
+            // Adjacent to a, so within a few table sizes
+            expect(Math.abs(rc.x - ra.x)).toBeLessThan(ra.width * 3);
+            expect(Math.abs(rc.y - ra.y)).toBeLessThan(ra.height * 3);
+            expect(overlaps(engine, data, all, 'c', 'c')).toBe(false);
+        });
+
+        test('avoids tables sitting where the first candidate would go', () => {
+            const data = tables();
+            const dim = engine.getTableDimensions('a', data.a);
+            const existing = {
+                a: { x: 100, y: 100 },
+                b: { x: 100 + dim.width + 60, y: 100 },
+            };
+            const added = engine.placeNewTables(existing, ['c'], data);
+            expect(overlaps(engine, data, { ...existing, ...added }, 'c', 'c')).toBe(false);
+        });
+
+        test('uses the group when there is no FK neighbour', () => {
+            const data = tables();
+            const existing = { a: { x: 100, y: 100 }, b: { x: 5000, y: 5000 } };
+            const added = engine.placeNewTables(existing, ['d'], data, {
+                g: { tables: ['b', 'd'] },
+            });
+            expect(added.d.x).toBeGreaterThan(4000);
+            expect(added.d.y).toBeGreaterThan(4000);
+        });
+
+        test('with no neighbour or group goes into free space below everything', () => {
+            const data = tables();
+            const existing = { a: { x: 100, y: 100 }, b: { x: 900, y: 300 } };
+            const added = engine.placeNewTables(existing, ['d'], data);
+            const bottom = Math.max(
+                ...Object.keys(existing).map(
+                    n => existing[n].y + engine.getTableDimensions(n, data[n]).height
+                )
+            );
+            expect(added.d.y).toBeGreaterThan(bottom);
+            expect(overlaps(engine, data, { ...existing, ...added }, 'd', 'd')).toBe(false);
+        });
+
+        test('several new tables do not overlap each other', () => {
+            const data = tables();
+            const existing = { a: { x: 100, y: 100 } };
+            const added = engine.placeNewTables(existing, ['b', 'c', 'd'], data);
+            const all = { ...existing, ...added };
+            Object.keys(added).forEach(n => expect(overlaps(engine, data, all, n, n)).toBe(false));
+        });
+
+        test('stays out of the box of a group it is not in', () => {
+            const data = tables();
+            // Going right of its FK neighbour a would land inside the box around b and d
+            const existing = {
+                a: { x: 0, y: 1000 },
+                b: { x: 300, y: 0 },
+                d: { x: 1500, y: 2500 },
+            };
+            const added = engine.placeNewTables(existing, ['c'], data, {
+                g: { tables: ['b', 'd'] },
+            });
+            const c = rect(engine, 'c', added.c, data);
+            const d = rect(engine, 'd', existing.d, data);
+            const outside =
+                c.x + c.width <= 300 ||
+                c.x >= d.x + d.width ||
+                c.y + c.height <= 0 ||
+                c.y >= d.y + d.height;
+            expect(outside).toBe(true);
+        });
+    });
+});

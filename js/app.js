@@ -31,9 +31,9 @@ import {
     alignPositions,
     distributePositions,
     tablesInBox,
-} from './layout-engine.js?v=20261024-175-2';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261024-175-2';
-import { exportManager } from './export.js?v=20261024-175-2';
+} from './layout-engine.js?v=20261222-196';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261222-196';
+import { exportManager } from './export.js?v=20261222-196';
 import { sqlParser } from './sql-parser.js?v=20261024-175-2';
 import { mermaidConverter } from './mermaid.js?v=20261024-175-2';
 import { dbmlConverter } from './dbml.js?v=20261024-175-2';
@@ -341,7 +341,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261024-175-2', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261222-196', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions, fallback, error } }) => {
@@ -1736,14 +1736,33 @@ class ERDiagramApp {
                     return;
                 }
 
-                // Valid YAML — reload diagram without re-syncing back to editor
+                // Valid YAML — reload diagram without re-syncing back to editor.
+                // Tables that still exist keep their position (read before yamlData changes,
+                // and from the full layout if focus mode is on, which is left here).
+                const oldNames = this.yamlData ? Object.keys(this.yamlData.tables) : [];
+                const wasFocused = this._dropFocusMode();
+                const live = wasFocused ? {} : this.getCurrentTablePositions();
+                const known =
+                    Object.keys(live).length > 0 ? live : stateManager.get('tablePositions') || {};
+                const kept = {};
+                Object.keys(data.tables).forEach(name => {
+                    if (known[name]) kept[name] = known[name];
+                });
+                const added = Object.keys(data.tables).filter(name => !kept[name]);
+                const removed = oldNames.filter(name => !data.tables[name] && known[name]);
+                // One table gone and one new: a rename, so the new one takes the old spot
+                if (removed.length === 1 && added.length === 1) {
+                    kept[added[0]] = known[removed[0]];
+                    added.length = 0;
+                }
+                const keepLayout = Object.keys(kept).length > 0;
+
                 this.yamlData = data;
-                // The whole diagram is laid out afresh, so drop the old selection
-                this.clearSelection();
+                // A whole new diagram is laid out afresh, so drop the old selection
+                if (!keepLayout) this.clearSelection();
                 this.updateIssuesPanel();
                 this.resetPathFinder();
                 this.updateSchemaDiff();
-                this._dropFocusMode();
                 this.refreshViewPicker();
                 stateManager.setState({ yamlData: yamlText }, yamlText, false);
                 this.elements.yamlInput.value = yamlText;
@@ -1753,14 +1772,25 @@ class ERDiagramApp {
                 const activeSettings = stateManager.get('settings');
                 layoutEngine.setRenderSettings(activeSettings);
 
-                const positions = await this._calculatePositionsAsync(
-                    Object.keys(data.tables),
-                    data.tables,
-                    data.groups
-                );
-                if (!positions) return; // superseded by a newer request
+                let positions;
+                if (keepLayout) {
+                    // Supersede any full layout still in flight
+                    this._layoutRequestId++;
+                    positions = {
+                        ...kept,
+                        ...layoutEngine.placeNewTables(kept, added, data.tables, data.groups),
+                    };
+                } else {
+                    positions = await this._calculatePositionsAsync(
+                        Object.keys(data.tables),
+                        data.tables,
+                        data.groups
+                    );
+                    if (!positions) return; // superseded by a newer request
+                }
                 stateManager.setState({ tablePositions: positions });
-                this.renderDiagram(data, positions);
+                this.renderDiagram(data, positions, keepLayout ? added : null);
+                if (keepLayout) this.syncSelection(); // drops tables that are gone
 
                 const tableCount = Object.keys(data.tables).length;
                 const relCount = diagramRenderer.relationships.length;
@@ -2313,8 +2343,10 @@ class ERDiagramApp {
      * Render diagram with current settings and refresh draggable bindings.
      * @param {Object} data - YAML object model
      * @param {Object} positions - Table positions
+     * @param {string[]} [newNames] - When given, the post-render refit may only move these
+     *     tables; the rest stay where the user put them
      */
-    renderDiagram(data, positions) {
+    renderDiagram(data, positions, newNames = null) {
         const settings = stateManager.get('settings');
         const collapsedGroups = stateManager.get('collapsedGroups') || {};
         const zoom = stateManager.get('zoom') || CONFIG.CANVAS.DEFAULT_ZOOM;
@@ -2329,7 +2361,7 @@ class ERDiagramApp {
 
         this.makeDraggable();
         this._afterLayoutSameFocus(() => {
-            this.refitTableDimensions(data, positions);
+            this.refitTableDimensions(data, positions, newNames);
             this.updateMinimap();
         });
     }
@@ -2341,9 +2373,21 @@ class ERDiagramApp {
      * tables placed too close together.
      * @param {Object} data - YAML object model
      * @param {Object} positions - Positions used for the render just performed
+     * @param {string[]} [newNames] - When given, the only tables that may move
      */
-    refitTableDimensions(data, positions) {
+    refitTableDimensions(data, positions, newNames = null) {
         if (!diagramRenderer.measureAndCacheTableDimensions(data.tables)) return;
+
+        if (newNames) {
+            // Place the new tables again, now that their real sizes are known
+            const kept = { ...positions };
+            newNames.forEach(name => delete kept[name]);
+            this.applyRefit(data, positions, {
+                ...kept,
+                ...layoutEngine.placeNewTables(kept, newNames, data.tables, data.groups),
+            });
+            return;
+        }
 
         const groupMembers = {};
         const groupOf = {};
@@ -2385,6 +2429,16 @@ class ERDiagramApp {
             layoutEngine._pushUngroupedOutOfGroups(corrected, data.tables, groupMembers, ungrouped);
         }
 
+        this.applyRefit(data, positions, corrected);
+    }
+
+    /**
+     * Apply refitted positions, if any table actually moved.
+     * @param {Object} data - YAML object model
+     * @param {Object} positions - Positions before the refit
+     * @param {Object} corrected - Positions after the refit
+     */
+    applyRefit(data, positions, corrected) {
         const moved = Object.keys(corrected).some(name => {
             const before = positions[name];
             const after = corrected[name];
