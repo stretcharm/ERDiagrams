@@ -33,7 +33,7 @@
         ></script>
 
         <!-- Styles -->
-        <link rel="stylesheet" href="css/styles.css?v=20261224-211" />
+        <link rel="stylesheet" href="css/styles.css?v=20261224-200" />
     </head>
     <body data-theme="dark">
         <!-- Skip to main content link for accessibility -->
@@ -154,29 +154,40 @@
                         ✕
                     </button>
                 </div>
-                <div class="control-group">
-                    <select id="viewSelect" aria-label="Saved views" title="Show a saved view">
-                        <option value="">All tables</option>
-                    </select>
+                <div class="control-group views-control-group">
                     <button
-                        id="saveViewBtn"
-                        class="btn btn-small btn-secondary"
-                        title="Save the focused tables (or the search matches) as a view in the YAML"
+                        id="viewsToggleBtn"
+                        class="btn btn-secondary views-toggle-btn"
+                        aria-expanded="false"
+                        aria-controls="viewsFields"
+                        title="Saved views"
                     >
-                        Save view
+                        🔖<span class="btn-label"> Views</span>
                     </button>
-                    <button
-                        id="deleteViewBtn"
-                        class="btn btn-small btn-secondary"
-                        title="Delete the selected view from the YAML"
-                        disabled
-                    >
-                        Delete view
-                    </button>
+                    <div id="viewsFields" class="views-fields">
+                        <select id="viewSelect" aria-label="Saved views" title="Show a saved view">
+                            <option value="">All tables</option>
+                        </select>
+                        <button
+                            id="saveViewBtn"
+                            class="btn btn-small btn-secondary"
+                            title="Save the focused tables (or the search matches) as a view in the YAML"
+                        >
+                            Save view
+                        </button>
+                        <button
+                            id="deleteViewBtn"
+                            class="btn btn-small btn-secondary"
+                            title="Delete the selected view from the YAML"
+                            disabled
+                        >
+                            Delete view
+                        </button>
+                    </div>
                 </div>
                 <div class="control-group">
                     <button id="settingsBtn" class="btn btn-secondary" aria-label="Open settings">
-                        ⚙️ Settings
+                        ⚙️<span class="btn-label"> Settings</span>
                     </button>
                 </div>
                 <div class="control-group">
@@ -187,7 +198,7 @@
                         aria-controls="issuesPanel"
                         title="Schema issues"
                     >
-                        ⚠ Issues (<span id="issuesCount">0</span>)
+                        ⚠<span class="btn-label"> Issues</span> (<span id="issuesCount">0</span>)
                     </button>
                 </div>
                 <div class="control-group menu-wrapper">
@@ -198,7 +209,7 @@
                         aria-expanded="false"
                         aria-controls="actionsMenu"
                     >
-                        ☰ Menu
+                        ☰<span class="btn-label"> Menu</span>
                     </button>
                     <div id="actionsMenu" class="actions-menu" aria-label="Actions menu">
                         <div class="actions-menu-section">
@@ -670,6 +681,15 @@
                     title="Fit to screen (F)"
                 >
                     ⛶
+                </button>
+                <button
+                    id="helpBtn"
+                    class="zoom-btn"
+                    onclick="document.getElementById('keyboardHelp').classList.toggle('show')"
+                    aria-label="Toggle keyboard shortcuts help"
+                    title="Keyboard Shortcuts (?)"
+                >
+                    ?
                 </button>
                 <div id="zoomLevel" class="zoom-level">100%</div>
             </div>
@@ -1421,27 +1441,6 @@ tables:     # required — table definitions</code></pre>
             </div>
         </div>
 
-        <!-- Help Button (Fixed position) -->
-        <button
-            class="btn"
-            style="
-                position: fixed;
-                bottom: 1rem;
-                left: 1rem;
-                border-radius: 50%;
-                width: 44px;
-                height: 44px;
-                padding: 0;
-                font-size: 1.2rem;
-                z-index: 999;
-            "
-            onclick="document.getElementById('keyboardHelp').classList.toggle('show')"
-            aria-label="Toggle keyboard shortcuts help"
-            title="Keyboard Shortcuts (?)"
-        >
-            ?
-        </button>
-
         <!-- JavaScript Modules -->
         <script type="module" src="js/config.js?v=20261222-203"></script>
         <script type="module" src="js/utils.js?v=20261224-211"></script>
@@ -1458,7 +1457,7 @@ tables:     # required — table definitions</code></pre>
         <script type="module" src="js/schema-diff.js?v=20261224-211"></script>
         <script type="module" src="js/yaml-edit.js?v=20261222-203"></script>
         <script type="module" src="js/table-editor.js?v=20261222-203"></script>
-        <script type="module" src="js/app.js?v=20261224-211"></script>
+        <script type="module" src="js/app.js?v=20261224-200"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>
