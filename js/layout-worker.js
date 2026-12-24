@@ -1,12 +1,12 @@
 // Web Worker: offloads layout calculation from the main thread.
 // Runs as a module worker (new Worker(..., { type: 'module' })).
 
-import { LayoutEngine } from './layout-engine.js?v=20261222-203';
+import { LayoutEngine } from './layout-engine.js?v=20261224-211';
 import {
     buildElkGraph,
     elkGraphToPositions,
     loadElkFromSource,
-} from './elk-layout.js?v=20261222-203';
+} from './elk-layout.js?v=20261224-211';
 
 const engine = new LayoutEngine();
 let elkPromise = null;

@@ -27,6 +27,8 @@ import {
     tableForeignKeys,
     tableIndexes,
     enumValues,
+    showToast,
+    MAX_ERROR_TOASTS,
 } from '../js/utils.js';
 import jsyaml from 'js-yaml';
 
@@ -1605,4 +1607,89 @@ test('sameData ignores the order of keys but not of lists', () => {
     expect(sameData({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
     expect(sameData({ a: 1 }, { a: '1' })).toBe(false);
     expect(sameData(null, {})).toBe(false);
+});
+
+describe('showToast (#211)', () => {
+    let container;
+
+    beforeEach(() => {
+        jest.useFakeTimers();
+        document.body.innerHTML = '<div id="toastContainer"></div>';
+        container = document.getElementById('toastContainer');
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    test('non-error toasts remove themselves after the duration', () => {
+        showToast('Saved', 'success', 1000);
+        expect(container.querySelectorAll('.toast')).toHaveLength(1);
+        jest.advanceTimersByTime(1400);
+        expect(container.querySelectorAll('.toast')).toHaveLength(0);
+    });
+
+    test('non-error toasts are polite and have no close button', () => {
+        showToast('Saved', 'success');
+        const toast = container.querySelector('.toast');
+        expect(toast.getAttribute('aria-live')).toBe('polite');
+        expect(toast.querySelector('button')).toBeNull();
+    });
+
+    test('error toasts stay, even with a duration, and are announced assertively', () => {
+        showToast('Boom', 'error', 500);
+        jest.advanceTimersByTime(60000);
+        const toast = container.querySelector('.toast-error');
+        expect(toast).not.toBeNull();
+        expect(toast.getAttribute('role')).toBe('alert');
+        expect(toast.getAttribute('aria-live')).toBe('assertive');
+    });
+
+    test('the close button dismisses an error, and dismissing twice is safe', () => {
+        showToast('Boom', 'error');
+        const toast = container.querySelector('.toast-error');
+        const close = toast.querySelector('button.toast-close');
+        expect(close.getAttribute('aria-label')).toBeTruthy();
+        close.click();
+        close.click();
+        expect(() => jest.advanceTimersByTime(1000)).not.toThrow();
+        expect(container.querySelectorAll('.toast')).toHaveLength(0);
+    });
+
+    test('an identical error is not stacked again', () => {
+        showToast('Boom', 'error');
+        showToast('Boom', 'error');
+        expect(container.querySelectorAll('.toast-error')).toHaveLength(1);
+    });
+
+    test('the same error can be shown again once dismissed', () => {
+        showToast('Boom', 'error');
+        container.querySelector('.toast-close').click();
+        showToast('Boom', 'error');
+        jest.advanceTimersByTime(1000);
+        expect(container.querySelectorAll('.toast-error')).toHaveLength(1);
+    });
+
+    test('many different errors are capped, dropping the oldest', () => {
+        for (let i = 0; i < MAX_ERROR_TOASTS + 3; i++) showToast(`Error ${i}`, 'error');
+        jest.advanceTimersByTime(1000);
+        const messages = [...container.querySelectorAll('.toast-message')].map(e => e.textContent);
+        expect(messages).toHaveLength(MAX_ERROR_TOASTS);
+        expect(messages[MAX_ERROR_TOASTS - 1]).toBe(`Error ${MAX_ERROR_TOASTS + 2}`);
+        expect(messages).not.toContain('Error 0');
+    });
+
+    test('the message is text, never HTML', () => {
+        showToast('<img src=x onerror=alert(1)>', 'error');
+        const toast = container.querySelector('.toast');
+        expect(toast.querySelector('img')).toBeNull();
+        expect(toast.querySelector('.toast-message').textContent).toBe(
+            '<img src=x onerror=alert(1)>'
+        );
+    });
+
+    test('does nothing without a container', () => {
+        document.body.innerHTML = '';
+        expect(() => showToast('x', 'error')).not.toThrow();
+    });
 });

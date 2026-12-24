@@ -966,32 +966,68 @@ export function downloadFile(content, filename, mimeType = 'text/plain') {
     URL.revokeObjectURL(url);
 }
 
+/** Most error toasts shown at once; a new one dismisses the oldest. */
+export const MAX_ERROR_TOASTS = 3;
+
 /**
  * Show toast notification
  * @param {string} message - Message to display
  * @param {string} type - Notification type (success, error, warning, info)
- * @param {number} duration - Duration in milliseconds
+ * @param {number} duration - Duration in milliseconds. Ignored for errors, which stay until
+ *     dismissed with their close button.
+ * @returns {HTMLElement|undefined} The toast, with a dismiss() method
  */
 export function showToast(message, type = 'info', duration = 3000) {
     const container = document.getElementById('toastContainer');
     if (!container) return;
 
+    const isError = type === 'error';
+    if (isError) {
+        const errors = [...container.querySelectorAll('.toast-error:not(.toast-leaving)')];
+        // The same error again adds nothing
+        const same = errors.find(el => el.dataset.message === message);
+        if (same) return same;
+        // Keep the screen usable: the oldest errors make room for the newest
+        while (errors.length >= MAX_ERROR_TOASTS) errors.shift().dismiss();
+    }
+
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
-    toast.textContent = message;
-    toast.setAttribute('role', 'alert');
-    toast.setAttribute('aria-live', 'polite');
+    toast.setAttribute('role', isError ? 'alert' : 'status');
+    toast.setAttribute('aria-live', isError ? 'assertive' : 'polite');
+
+    const text = document.createElement('span');
+    text.className = 'toast-message';
+    text.textContent = message;
+    toast.appendChild(text);
+
+    let removed = false;
+    toast.dismiss = () => {
+        if (removed) return;
+        removed = true;
+        toast.classList.remove('show');
+        toast.classList.add('toast-leaving');
+        setTimeout(() => toast.remove(), 300);
+    };
+
+    if (isError) {
+        toast.dataset.message = message;
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'toast-close';
+        close.setAttribute('aria-label', 'Dismiss notification');
+        close.textContent = '✕';
+        close.addEventListener('click', toast.dismiss);
+        toast.appendChild(close);
+    }
 
     container.appendChild(toast);
 
     // Trigger animation
     setTimeout(() => toast.classList.add('show'), 10);
 
-    // Remove toast after duration
-    setTimeout(() => {
-        toast.classList.remove('show');
-        setTimeout(() => container.removeChild(toast), 300);
-    }, duration);
+    if (!isError) setTimeout(toast.dismiss, duration);
+    return toast;
 }
 
 /**

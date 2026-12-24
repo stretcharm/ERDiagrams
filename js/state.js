@@ -5,7 +5,7 @@ import {
     saveToStorage,
     loadFromStorage,
     removeFromStorage,
-} from './utils.js?v=20261222-203';
+} from './utils.js?v=20261224-211';
 import { CONFIG, DEFAULT_SETTINGS, SAMPLE_DATA } from './config.js?v=20261222-203';
 
 // The part of the settings a diagram's own `settings:` block can override
