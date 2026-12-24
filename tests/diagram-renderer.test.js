@@ -968,7 +968,7 @@ describe('DiagramRenderer', () => {
             renderer.canvas = document.createElement('div');
         });
 
-        test('header + and per-column rename/delete emit er:column-edit', () => {
+        test('header + and per-column edit/delete emit er:column-edit', () => {
             const users = renderer.renderTable('users', tableData, { x: 0, y: 0 });
             const events = [];
             renderer.canvas.addEventListener('er:column-edit', e => events.push(e.detail));
@@ -980,7 +980,7 @@ describe('DiagramRenderer', () => {
 
             expect(events).toEqual([
                 { action: 'add', tableName: 'users' },
-                { action: 'rename', tableName: 'users', columnName: 'email' },
+                { action: 'edit', tableName: 'users', columnName: 'email' },
                 { action: 'delete', tableName: 'users', columnName: 'email' },
             ]);
             expect(email.querySelector('.field-fk-handle')).not.toBeNull();

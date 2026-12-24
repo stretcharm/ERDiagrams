@@ -143,6 +143,21 @@ body {
     margin: 0;
 }
 
+.header-title {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.diagram-name-btn {
+    display: block;
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 /* ===== Controls ===== */
 .controls {
     display: flex;
@@ -1156,6 +1171,132 @@ input:focus {
     overflow-y: auto;
     box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
     animation: slideUp 0.3s ease;
+}
+
+.diagrams-list {
+    list-style: none;
+    margin: 1rem 0 0;
+    padding: 0;
+    display: grid;
+    gap: 0.5rem;
+}
+
+.diagrams-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    border: 1px solid var(--border-color);
+    border-radius: 0.375rem;
+}
+
+.diagrams-item input {
+    flex: 1 1 12rem;
+    min-width: 0;
+    padding: 0.35rem 0.5rem;
+    background: var(--bg-table);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 0.25rem;
+    font: inherit;
+}
+
+.diagrams-item-edited {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+}
+
+.ask-dialog {
+    max-width: 480px;
+}
+
+.dialog-buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 1rem;
+}
+
+.table-editor-table,
+.table-editor-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.5rem 0.75rem;
+}
+
+.table-editor-table[hidden],
+.table-editor-line[hidden],
+.table-editor-field[hidden] {
+    display: none;
+}
+
+.table-editor-columns {
+    list-style: none;
+    margin: 0.5rem 0;
+    padding: 0;
+    display: grid;
+    gap: 0.5rem;
+}
+
+.table-editor-columns li {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.6rem;
+    border: 1px solid var(--border-color);
+    border-radius: 0.375rem;
+}
+
+.table-editor-field {
+    display: grid;
+    gap: 0.2rem;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.ask-dialog .table-editor-field {
+    margin-top: 0.75rem;
+}
+
+.table-editor-field.grow {
+    flex: 1 1 10rem;
+}
+
+.table-editor-field input,
+.table-editor-field select {
+    width: 100%;
+    min-width: 0;
+    padding: 0.35rem 0.5rem;
+    background: var(--bg-table);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 0.25rem;
+    font: inherit;
+    font-size: 0.9rem;
+}
+
+.table-editor-flag {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding-bottom: 0.4rem;
+    font-size: 0.8rem;
+}
+
+.table-editor-buttons {
+    display: flex;
+    gap: 0.25rem;
+    margin-left: auto;
+}
+
+.table-editor-error {
+    margin-top: 0.75rem;
+    color: var(--error-color);
+}
+
+.table-editor-error:empty {
+    display: none;
 }
 
 .settings-stack {

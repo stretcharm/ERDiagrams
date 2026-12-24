@@ -11,6 +11,12 @@ import {
     escapeHtml,
     patchTableViewYaml,
     zoomAnchoredPan,
+    panToRevealRect,
+    displaySettingsFor,
+    setLayoutBlock,
+    exportBaseName,
+    matchLineEndings,
+    sameData,
     pinchTransform,
     lintSchema,
     upsertView,
@@ -1445,4 +1451,158 @@ describe('enum reference warnings - built-in types (#175)', () => {
         expect(warningsFor('order_status')).toHaveLength(1);
         expect(warningsFor('double_trouble')).toHaveLength(1);
     });
+});
+
+describe('panToRevealRect', () => {
+    const view = { width: 800, height: 600 };
+
+    test('leaves the pan alone when the rect is already visible', () => {
+        const pan = { x: 10, y: 20 };
+        expect(panToRevealRect(1, pan, { x: 100, y: 100, width: 200, height: 100 }, view)).toEqual(
+            pan
+        );
+    });
+
+    test('pans minimally to reveal a rect past the right/bottom edge', () => {
+        const next = panToRevealRect(
+            1,
+            { x: 0, y: 0 },
+            { x: 900, y: 700, width: 100, height: 50 },
+            view,
+            10
+        );
+        expect(next).toEqual({ x: 800 - 10 - 1000, y: 600 - 10 - 750 });
+    });
+
+    test('pans minimally to reveal a rect past the left/top edge', () => {
+        const next = panToRevealRect(
+            1,
+            { x: 0, y: 0 },
+            { x: -300, y: -200, width: 100, height: 50 },
+            view,
+            10
+        );
+        expect(next).toEqual({ x: 310, y: 210 });
+    });
+
+    test('accounts for zoom and only moves the axis that needs it', () => {
+        const next = panToRevealRect(
+            2,
+            { x: 0, y: 0 },
+            { x: 100, y: 50, width: 100, height: 50 },
+            view,
+            10
+        );
+        // x: 200..400 visible; y: 100..200 visible
+        expect(next).toEqual({ x: 0, y: 0 });
+        const off = panToRevealRect(
+            2,
+            { x: 0, y: 0 },
+            { x: 500, y: 50, width: 100, height: 50 },
+            view,
+            10
+        );
+        expect(off).toEqual({ x: 800 - 10 - 1200, y: 0 });
+    });
+
+    test('aligns the start edge when the rect is larger than the viewport', () => {
+        const next = panToRevealRect(
+            1,
+            { x: 0, y: 0 },
+            { x: 500, y: 0, width: 2000, height: 100 },
+            view,
+            10
+        );
+        expect(next.x).toBe(10 - 500);
+    });
+});
+
+describe('displaySettingsFor', () => {
+    const prefs = { isDetailedView: true, columnDisplayMode: 'all', maxVisibleColumns: 10 };
+
+    test('uses the preferences when the file sets nothing', () => {
+        expect(displaySettingsFor({ tables: {} }, prefs)).toEqual(prefs);
+    });
+
+    test('lets the file override only what it sets, without changing the preferences', () => {
+        const result = displaySettingsFor({ settings: { column_mode: 'key-ref-only' } }, prefs);
+        expect(result).toEqual({ ...prefs, columnDisplayMode: 'key-ref-only' });
+        expect(prefs.columnDisplayMode).toBe('all');
+    });
+
+    test('ignores invalid values', () => {
+        const settings = { detail_mode: 'x', column_mode: 'y', max_visible_columns: -1 };
+        expect(displaySettingsFor({ settings }, prefs)).toEqual(prefs);
+    });
+});
+
+describe('setLayoutBlock', () => {
+    const text = '# my schema\ntables:\n  a: # first\n    columns: []\n';
+
+    test('adds rounded positions and keeps the rest of the text', () => {
+        const result = setLayoutBlock(text, { a: { x: 1.6, y: -2 } }, jsyaml);
+        expect(result.startsWith(text.trimEnd())).toBe(true);
+        expect(jsyaml.load(result).layout).toEqual({ positions: { a: { x: 2, y: -2 } } });
+    });
+
+    test('replaces an existing block and handles names that need quoting', () => {
+        const once = setLayoutBlock(text, { a: { x: 1, y: 1 } }, jsyaml);
+        const twice = setLayoutBlock(once, { 'a: b': { x: 5, y: 6 } }, jsyaml);
+        expect(jsyaml.load(twice).layout.positions).toEqual({ 'a: b': { x: 5, y: 6 } });
+        expect(twice.match(/^layout:/gm)).toHaveLength(1);
+    });
+
+    test('removes the block, and saving again gives the same text', () => {
+        const saved = setLayoutBlock(text, { a: { x: 1, y: 1 } }, jsyaml);
+        const removed = setLayoutBlock(saved, null, jsyaml);
+        expect(jsyaml.load(removed)).toEqual(jsyaml.load(text));
+        expect(setLayoutBlock(removed, { a: { x: 1, y: 1 } }, jsyaml)).toBe(saved);
+    });
+
+    test('leaves text alone that is invalid or cannot be patched', () => {
+        const positions = { a: { x: 1, y: 1 } };
+        for (const bad of ['a: [', '', '{ tables: { a: { columns: [] } } }']) {
+            expect(setLayoutBlock(bad, positions, jsyaml)).toBe(bad);
+        }
+    });
+});
+
+describe('validateYAML layout', () => {
+    const withLayout = layout => ({
+        tables: { a: { columns: [{ name: 'id', type: 'INT', primary_key: true }] } },
+        layout,
+    });
+
+    test('accepts positions, including ones for unknown tables', () => {
+        expect(validateYAML(withLayout({ positions: { a: { x: 1, y: 2 } } })).valid).toBe(true);
+        expect(validateYAML(withLayout({ positions: { z: { x: 1, y: 2 } } })).valid).toBe(true);
+        expect(validateYAML(withLayout(null)).valid).toBe(true);
+    });
+
+    test('rejects malformed blocks', () => {
+        expect(validateYAML(withLayout([])).valid).toBe(false);
+        expect(validateYAML(withLayout({ positions: { a: { x: 'left', y: 2 } } })).valid).toBe(
+            false
+        );
+    });
+});
+
+test('exportBaseName makes a usable file name', () => {
+    expect(exportBaseName('northwind')).toBe('northwind');
+    expect(exportBaseName('Sales / EU: v2')).toBe('Sales-EU-v2');
+    expect(exportBaseName(' ../ ')).toBe('schema');
+    expect(exportBaseName('')).toBe('schema');
+});
+
+test('matchLineEndings follows the reference text', () => {
+    expect(matchLineEndings('a\nb\r\nc', 'x\r\ny')).toBe('a\r\nb\r\nc');
+    expect(matchLineEndings('a\r\nb', 'x\ny')).toBe('a\nb');
+    expect(matchLineEndings('a\r\nb', '')).toBe('a\nb');
+});
+
+test('sameData ignores the order of keys but not of lists', () => {
+    expect(sameData({ a: 1, b: { c: 1, d: 2 } }, { b: { d: 2, c: 1 }, a: 1 })).toBe(true);
+    expect(sameData({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
+    expect(sameData({ a: 1 }, { a: '1' })).toBe(false);
+    expect(sameData(null, {})).toBe(false);
 });

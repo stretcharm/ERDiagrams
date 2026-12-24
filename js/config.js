@@ -32,6 +32,8 @@ export const CONFIG = {
     // Storage keys
     STORAGE: {
         SETTINGS: 'er-diagram-settings',
+        LIBRARY: 'er-diagram-library', // [{ id, name, updated }], one per saved diagram
+        DIAGRAM_PREFIX: 'er-diagram-doc-', // + id: that diagram's YAML, positions and view
     },
 };
 
@@ -447,6 +449,7 @@ export const DEFAULT_SETTINGS = {
     columnDisplayMode: 'all',
     maxVisibleColumns: 10,
     autoSave: true,
+    saveLayout: true, // include table positions when saving, copying or sharing the YAML
     sqlDialect: 'postgresql',
 };
 

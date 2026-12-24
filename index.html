@@ -33,7 +33,7 @@
         ></script>
 
         <!-- Styles -->
-        <link rel="stylesheet" href="css/styles.css?v=20261024-175" />
+        <link rel="stylesheet" href="css/styles.css?v=20261222-203" />
     </head>
     <body data-theme="dark">
         <!-- Skip to main content link for accessibility -->
@@ -41,7 +41,17 @@
 
         <!-- Header -->
         <header class="header" role="banner">
-            <h1>ER Diagram Viewer</h1>
+            <div class="header-title">
+                <h1>ER Diagram Viewer</h1>
+                <button
+                    id="diagramNameBtn"
+                    class="btn btn-secondary diagram-name-btn"
+                    title="Saved diagrams: open, rename, duplicate or delete"
+                    aria-haspopup="dialog"
+                >
+                    Untitled diagram
+                </button>
+            </div>
 
             <div class="controls">
                 <div class="control-group search-control-group">
@@ -793,6 +803,25 @@
 
         <input type="file" id="openFileInput" accept=".yml,.yaml,.sql,.dbml,.mmd,.mermaid" hidden />
 
+        <!-- Saved Diagrams Modal -->
+        <div
+            id="diagramsModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="diagramsModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="diagramsModalTitle">My diagrams</h3>
+                <p>
+                    Saved in this browser only. Opening or importing a file adds a diagram here.
+                    Edit a name to rename it.
+                </p>
+                <ul id="diagramsList" class="diagrams-list"></ul>
+            </div>
+        </div>
+
         <!-- Sample Data Modal -->
         <div
             id="sampleModal"
@@ -858,6 +887,40 @@ CREATE TABLE posts (
                 >
                     <button id="cancelSQLBtn" class="btn btn-secondary">Cancel</button>
                     <button id="loadSQLBtn" class="btn">Import & Generate Diagram</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- PNG Export Modal -->
+        <div
+            id="pngExportModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="pngExportModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="pngExportModalTitle">🖼️ Export PNG</h3>
+                <div class="settings-stack">
+                    <div class="control-group">
+                        <label for="pngScaleSelect">Size</label>
+                        <select id="pngScaleSelect">
+                            <option value="1">1x</option>
+                            <option value="2" selected>2x (sharper)</option>
+                            <option value="4">4x (for print)</option>
+                        </select>
+                    </div>
+                    <div class="control-group">
+                        <label for="pngTransparentCheckbox">Transparent background</label>
+                        <input id="pngTransparentCheckbox" type="checkbox" />
+                    </div>
+                </div>
+                <div
+                    style="margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end"
+                >
+                    <button id="cancelPNGExportBtn" class="btn btn-secondary">Cancel</button>
+                    <button id="confirmPNGExportBtn" class="btn">Export</button>
                 </div>
             </div>
         </div>
@@ -1024,6 +1087,15 @@ Table posts {
                             value="10"
                             aria-label="Set maximum visible columns before scrolling"
                         />
+                    </div>
+
+                    <div class="control-group">
+                        <label
+                            for="saveLayoutCheckbox"
+                            title="Adds a layout: block with each table's position when you save, download, copy or share the YAML"
+                            >Include table positions when saving and sharing</label
+                        >
+                        <input id="saveLayoutCheckbox" type="checkbox" checked />
                     </div>
                 </div>
 
@@ -1311,6 +1383,44 @@ tables:     # required — table definitions</code></pre>
             </div>
         </div>
 
+        <!-- Table Editor Modal -->
+        <div
+            id="tableEditorModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="tableEditorTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content modal-content-wide">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="tableEditorTitle">Edit table</h3>
+                <form id="tableEditorForm" novalidate>
+                    <div id="tableEditorFields"></div>
+                    <div class="dialog-buttons">
+                        <button id="cancelTableEditorBtn" type="button" class="btn btn-secondary">
+                            Cancel
+                        </button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Question Dialog, filled in by app.js; last so it shows over the other modals -->
+        <div
+            id="askModal"
+            class="modal"
+            role="dialog"
+            aria-labelledby="askModalTitle"
+            aria-modal="true"
+        >
+            <div class="modal-content ask-dialog">
+                <button type="button" class="close-btn" aria-label="Close modal">&times;</button>
+                <h3 id="askModalTitle"></h3>
+                <form id="askForm" novalidate></form>
+            </div>
+        </div>
+
         <!-- Help Button (Fixed position) -->
         <button
             class="btn"
@@ -1333,21 +1443,22 @@ tables:     # required — table definitions</code></pre>
         </button>
 
         <!-- JavaScript Modules -->
-        <script type="module" src="js/config.js?v=20261006-4"></script>
-        <script type="module" src="js/utils.js?v=20261024-175-2"></script>
-        <script type="module" src="js/state.js?v=20261024-175-2"></script>
-        <script type="module" src="js/layout-engine.js?v=20261024-175-2"></script>
-        <script type="module" src="js/diagram-renderer.js?v=20261024-175-2"></script>
-        <script type="module" src="js/export.js?v=20261024-175-2"></script>
-        <script type="module" src="js/sql-parser.js?v=20261024-175-2"></script>
-        <script type="module" src="js/mermaid.js?v=20261024-175-2"></script>
-        <script type="module" src="js/dbml.js?v=20261024-175-2"></script>
-        <script type="module" src="js/plantuml.js?v=20261024-175-2"></script>
-        <script type="module" src="js/data-dictionary.js?v=20261024-175-2"></script>
+        <script type="module" src="js/config.js?v=20261222-203"></script>
+        <script type="module" src="js/utils.js?v=20261222-203"></script>
+        <script type="module" src="js/state.js?v=20261222-203"></script>
+        <script type="module" src="js/layout-engine.js?v=20261222-203"></script>
+        <script type="module" src="js/diagram-renderer.js?v=20261222-203"></script>
+        <script type="module" src="js/export.js?v=20261222-203"></script>
+        <script type="module" src="js/sql-parser.js?v=20261222-203"></script>
+        <script type="module" src="js/mermaid.js?v=20261222-203"></script>
+        <script type="module" src="js/dbml.js?v=20261222-203"></script>
+        <script type="module" src="js/plantuml.js?v=20261222-203"></script>
+        <script type="module" src="js/data-dictionary.js?v=20261222-203"></script>
         <script type="module" src="js/join-path.js?v=20261006-11"></script>
-        <script type="module" src="js/schema-diff.js?v=20261024-175-2"></script>
-        <script type="module" src="js/yaml-edit.js?v=20261021-174"></script>
-        <script type="module" src="js/app.js?v=20261024-175-2"></script>
+        <script type="module" src="js/schema-diff.js?v=20261222-203"></script>
+        <script type="module" src="js/yaml-edit.js?v=20261222-203"></script>
+        <script type="module" src="js/table-editor.js?v=20261222-203"></script>
+        <script type="module" src="js/app.js?v=20261222-203"></script>
 
         <!-- Service Worker for PWA support (optional) -->
         <script>

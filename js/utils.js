@@ -48,6 +48,20 @@ export function deepClone(obj) {
 }
 
 /**
+ * Whether two parsed YAML values hold the same data, whatever the order of mapping keys.
+ * @param {*} a
+ * @param {*} b
+ * @returns {boolean}
+ */
+export function sameData(a, b) {
+    const sortKeys = (_key, value) =>
+        value !== null && typeof value === 'object' && !Array.isArray(value)
+            ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)))
+            : value;
+    return JSON.stringify(a, sortKeys) === JSON.stringify(b, sortKeys);
+}
+
+/**
  * Validate YAML data structure
  * @param {Object} data - Parsed YAML data
  * @returns {Object} Validation result {valid: boolean, errors: Array}
@@ -55,6 +69,12 @@ export function deepClone(obj) {
 const VALID_CARDINALITIES = new Set(['one-to-one', 'one-to-many', 'many-to-one', 'many-to-many']);
 
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const isPositionsMap = value =>
+    isPlainObject(value) &&
+    Object.values(value).every(
+        p => isPlainObject(p) && Number.isFinite(p.x) && Number.isFinite(p.y)
+    );
 
 const isNameList = value =>
     Array.isArray(value) && value.length > 0 && value.every(v => typeof v === 'string' && v !== '');
@@ -548,18 +568,19 @@ export function validateYAML(data) {
                     }
                 });
             }
-            if (view.positions !== undefined) {
-                const isNum = v => typeof v === 'number' && Number.isFinite(v);
-                if (
-                    !isPlainObject(view.positions) ||
-                    !Object.values(view.positions).every(
-                        p => isPlainObject(p) && isNum(p.x) && isNum(p.y)
-                    )
-                ) {
-                    errors.push(`View "${viewKey}" positions must map table names to {x, y}`);
-                }
+            if (view.positions !== undefined && !isPositionsMap(view.positions)) {
+                errors.push(`View "${viewKey}" positions must map table names to {x, y}`);
             }
         });
+    }
+
+    // Validate saved table positions if they exist
+    if (data.layout !== undefined && data.layout !== null) {
+        if (!isPlainObject(data.layout)) {
+            errors.push('"layout" must be an object');
+        } else if (data.layout.positions !== undefined && !isPositionsMap(data.layout.positions)) {
+            errors.push('"layout" positions must map table names to {x, y}');
+        }
     }
 
     return {
@@ -787,6 +808,31 @@ export function zoomAnchoredPan(zoom, pan, newZoom, anchor) {
 }
 
 /**
+ * Smallest pan that brings a canvas-space rect into the viewport, with a margin.
+ * Returns the pan unchanged on an axis where the rect is already visible. A rect
+ * too large to fit with margins on an axis is aligned to its top/left edge.
+ * @param {number} zoom - Current zoom
+ * @param {{x: number, y: number}} pan - Current pan in screen pixels
+ * @param {{x: number, y: number, width: number, height: number}} rect - Rect in canvas (unzoomed) coordinates
+ * @param {{width: number, height: number}} view - Viewport size in screen pixels
+ * @param {number} [margin=16] - Screen pixels to keep between the rect and the viewport edge
+ * @returns {{x: number, y: number}} New pan
+ */
+export function panToRevealRect(zoom, pan, rect, view, margin = 16) {
+    const reveal = (offset, start, size, viewSize) => {
+        const s = start * zoom + offset;
+        const e = s + size * zoom;
+        if (s >= margin && e <= viewSize - margin) return offset;
+        if (s < margin || e - s > viewSize - 2 * margin) return offset + margin - s;
+        return offset + viewSize - margin - e;
+    };
+    return {
+        x: reveal(pan.x, rect.x, rect.width, view.width),
+        y: reveal(pan.y, rect.y, rect.height, view.height),
+    };
+}
+
+/**
  * Zoom and pan for a two-finger pinch: scales by the change in finger distance
  * around the gesture's starting midpoint, and follows the midpoint as it moves.
  * @param {number} startZoom - Zoom when the gesture began
@@ -815,6 +861,27 @@ export function pinchTransform(
         zoom,
         pan: { x: anchored.x + mid.x - startMid.x, y: anchored.y + mid.y - startMid.y },
     };
+}
+
+/**
+ * Display settings for a diagram: the user's own preferences, overridden by whatever the
+ * file's `settings:` block sets validly. The preferences themselves are not changed.
+ * @param {Object} data - Parsed YAML model
+ * @param {{isDetailedView: boolean, columnDisplayMode: string, maxVisibleColumns: number}} prefs
+ * @returns {{isDetailedView: boolean, columnDisplayMode: string, maxVisibleColumns: number}}
+ */
+export function displaySettingsFor(data, prefs) {
+    const result = { ...prefs };
+    const file = isPlainObject(data?.settings) ? data.settings : {};
+    if (file.detail_mode === 'simple' || file.detail_mode === 'detailed') {
+        result.isDetailedView = file.detail_mode === 'detailed';
+    }
+    if (file.column_mode === 'all' || file.column_mode === 'key-ref-only') {
+        result.columnDisplayMode = file.column_mode;
+    }
+    const maxVisible = Number.parseInt(file.max_visible_columns, 10);
+    if (Number.isFinite(maxVisible) && maxVisible > 0) result.maxVisibleColumns = maxVisible;
+    return result;
 }
 
 /**
@@ -859,6 +926,26 @@ export function removeFromStorage(key) {
     } catch (error) {
         console.error('Error removing from localStorage:', error);
     }
+}
+
+/**
+ * Give text the line endings another text uses: CRLF if that has any, else LF.
+ * @param {string} text
+ * @param {string} reference
+ * @returns {string}
+ */
+export function matchLineEndings(text, reference) {
+    return text.replace(/\r?\n/g, reference.includes('\r\n') ? '\r\n' : '\n');
+}
+
+/**
+ * File name (without extension) for exporting a diagram.
+ * @param {string} name - Diagram name
+ * @returns {string} The name with characters file systems reject, and spaces, made dashes
+ */
+export function exportBaseName(name) {
+    const dashed = (name || '').replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^[-.]+|[-.]+$/g, '');
+    return dashed || 'schema';
 }
 
 /**
@@ -1274,6 +1361,44 @@ export function replaceTopLevelYamlBlock(text, key, block) {
     }
     lines.splice(start, end - start, ...blockLines);
     return lines.join(eol);
+}
+
+/**
+ * Write table positions into the YAML text as its top-level `layout:` block, or remove the
+ * block. The rest of the text is untouched. Text that isn't a valid mapping, or that can't be
+ * patched without changing anything else, is returned as it is.
+ * @param {string} text - YAML source
+ * @param {Object<string, {x: number, y: number}>|null} positions - Positions by table (rounded),
+ *     or null to remove the block
+ * @param {{load: Function, dump: Function}} yaml - js-yaml
+ * @returns {string} Patched YAML
+ */
+export function setLayoutBlock(text, positions, yaml) {
+    try {
+        const data = yaml.load(text);
+        if (!isPlainObject(data)) return text;
+        const rest = { ...data };
+        delete rest.layout;
+
+        let layout;
+        if (positions && Object.keys(positions).length > 0) {
+            const rounded = Object.entries(positions).map(([table, p]) => [
+                table,
+                { x: Math.round(p.x), y: Math.round(p.y) },
+            ]);
+            layout = { positions: Object.fromEntries(rounded) };
+        }
+        const block = layout ? yaml.dump({ layout }, { lineWidth: -1, flowLevel: 3 }) : null;
+
+        const patched = replaceTopLevelYamlBlock(text, 'layout', block);
+        const { layout: written, ...others } = yaml.load(patched);
+        const same =
+            JSON.stringify(others) === JSON.stringify(rest) &&
+            JSON.stringify(written) === JSON.stringify(layout);
+        return same ? patched : text;
+    } catch {
+        return text;
+    }
 }
 
 const HEX_COLOR = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
