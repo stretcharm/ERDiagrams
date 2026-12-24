@@ -969,6 +969,30 @@ class ERDiagramApp {
         this.elements.saveViewBtn.addEventListener('click', () => this.saveCurrentView());
         this.elements.deleteViewBtn.addEventListener('click', () => this.deleteCurrentView());
 
+        // At small widths the saved view controls sit in a popover under the header
+        const viewsToggleBtn = document.getElementById('viewsToggleBtn');
+        const viewsFields = document.getElementById('viewsFields');
+        if (viewsToggleBtn && viewsFields) {
+            const setViewsOpen = open => {
+                viewsFields.classList.toggle('open', open);
+                viewsToggleBtn.setAttribute('aria-expanded', String(open));
+            };
+            viewsToggleBtn.addEventListener('click', () =>
+                setViewsOpen(!viewsFields.classList.contains('open'))
+            );
+            document.addEventListener('click', e => {
+                if (!viewsFields.contains(e.target) && !viewsToggleBtn.contains(e.target)) {
+                    setViewsOpen(false);
+                }
+            });
+            document.addEventListener('keydown', e => {
+                if (e.key === 'Escape' && viewsFields.classList.contains('open')) {
+                    setViewsOpen(false);
+                    viewsToggleBtn.focus();
+                }
+            });
+        }
+
         // Selected tables
         this.elements.arrangeSelect.addEventListener('change', e => {
             const action = e.target.value;
