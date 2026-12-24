@@ -30,21 +30,21 @@ import {
     fileNameFromUrl,
     tableForeignKeys,
     tableIndexes,
-} from './utils.js?v=20261222-203';
-import { stateManager } from './state.js?v=20261222-203';
+} from './utils.js?v=20261224-211';
+import { stateManager } from './state.js?v=20261224-211';
 import {
     layoutEngine,
     alignPositions,
     distributePositions,
     tablesInBox,
-} from './layout-engine.js?v=20261222-203';
-import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261222-203';
-import { exportManager } from './export.js?v=20261222-203';
+} from './layout-engine.js?v=20261224-211';
+import { diagramRenderer, edgeKey } from './diagram-renderer.js?v=20261224-211';
+import { exportManager } from './export.js?v=20261224-211';
 import { sqlParser } from './sql-parser.js?v=20261222-203';
-import { mermaidConverter } from './mermaid.js?v=20261222-203';
-import { dbmlConverter } from './dbml.js?v=20261222-203';
-import { plantUmlConverter } from './plantuml.js?v=20261222-203';
-import { dataDictionaryGenerator } from './data-dictionary.js?v=20261222-203';
+import { mermaidConverter } from './mermaid.js?v=20261224-211';
+import { dbmlConverter } from './dbml.js?v=20261224-211';
+import { plantUmlConverter } from './plantuml.js?v=20261224-211';
+import { dataDictionaryGenerator } from './data-dictionary.js?v=20261224-211';
 import { findJoinPath, buildJoinSQL } from './join-path.js?v=20261006-11';
 import {
     diffSchemas,
@@ -56,7 +56,7 @@ import {
     describeEnumChange,
     detectSchemaFormat,
     generateMigrationSQL,
-} from './schema-diff.js?v=20261222-203';
+} from './schema-diff.js?v=20261224-211';
 import {
     addColumnYaml,
     addGroupData,
@@ -168,6 +168,13 @@ class ERDiagramApp {
         this._settleAsk = null;
         // Name for the diagram the next loadYAMLText call creates, or null
         this._incomingName = null;
+        // Where the next loadYAMLText call's text came from (file name, "share link"...), or null
+        this._incomingSource = null;
+        // Error toast for the last rejected text or edit, dismissed once it is out of date
+        this._rejectedToast = null;
+        // What the issues panel lists for it, and whether the next refresh keeps both
+        this._rejected = null;
+        this._keepRejected = false;
 
         // Focus/solo mode state
         this._focusedGroup = null;
@@ -217,6 +224,8 @@ class ERDiagramApp {
 
         // Restore the saved diagram, or load sample data when nothing is saved
         if (!this.yamlData) {
+            // A link that was rejected still needs its errors shown once this has loaded
+            this._keepRejected = this._rejectedToast !== null;
             const savedYaml = stateManager.get('yamlData');
             if (savedYaml) {
                 this.elements.yamlInput.value = savedYaml;
@@ -361,7 +370,7 @@ class ERDiagramApp {
 
     _initLayoutWorker() {
         try {
-            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261222-203', {
+            this._layoutWorker = new Worker('./js/layout-worker.js?v=20261224-211', {
                 type: 'module',
             });
             this._layoutWorker.onmessage = ({ data: { id, positions, fallback, error } }) => {
@@ -1099,8 +1108,8 @@ class ERDiagramApp {
 
             this.elements.yamlInput.value = urlData;
             this._incomingName = 'Shared diagram';
+            this._incomingSource = 'the share link';
             this.loadFromYaml();
-            showToast('Loaded diagram from URL', 'success');
         }
     }
 
@@ -1469,9 +1478,9 @@ class ERDiagramApp {
     loadSampleData() {
         this.elements.yamlInput.value = SAMPLE_DATA;
         this._incomingName = 'Sample';
+        this._incomingSource = 'the sample';
         this.loadFromYaml();
         this.hideSampleModal();
-        showToast('Sample data loaded', 'success');
     }
 
     /**
@@ -1528,10 +1537,14 @@ class ERDiagramApp {
      * @param {Object} [savedPositions] - Table positions saved in this browser (restoring a saved
      *   diagram). They, or else the file's own `layout:` block, are used instead of a fresh
      *   layout; tables they don't cover are placed around the rest
+     * @param {string|null} [format] - Format the text was converted from (e.g. "SQL"), named in
+     *   the success toast unless the text came from a named source (file, share link)
      */
-    async loadYAMLText(yamlText, updateEditor = true, savedPositions = null) {
+    async loadYAMLText(yamlText, updateEditor = true, savedPositions = null, format = null) {
         const name = this._incomingName || 'Untitled diagram';
+        const origin = this._incomingSource || format;
         this._incomingName = null;
+        this._incomingSource = null;
         try {
             // Parse YAML
             let data = jsyaml.load(yamlText);
@@ -1539,8 +1552,11 @@ class ERDiagramApp {
             // Validate data
             const validation = validateYAML(data);
             if (!validation.valid) {
-                showToast('Invalid YAML: ' + validation.errors[0], 'error');
                 console.error('Validation errors:', validation.errors);
+                this.reportRejected('Invalid YAML: ', validation.errors, {
+                    title: 'Text not loaded',
+                    note: 'This text has errors, so it was not loaded. The diagram that was open is unchanged.',
+                });
                 this.setEditorStatus('error', validation.errors[0]);
                 return false;
             }
@@ -1628,17 +1644,26 @@ class ERDiagramApp {
                 this.editorSyncPaused = false;
             }
 
-            // Show success message (surface any validation warnings)
+            // The one success message for this load, plus any validation warning
             const tableCount = Object.keys(data.tables).length;
             const relCount = diagramRenderer.relationships.length;
+            showToast(
+                `Loaded ${tableCount} tables and ${relCount} relationships` +
+                    (origin ? ` from ${origin}` : ''),
+                'success'
+            );
             if (validation.warnings.length > 0) {
-                showToast(`Warning: ${validation.warnings[0]}`, 'warning');
+                const more = validation.warnings.length - 1;
+                showToast(
+                    `Warning: ${validation.warnings[0]}` + (more > 0 ? ` (and ${more} more)` : ''),
+                    'warning',
+                    6000
+                );
                 this.setEditorStatus(
                     'warning',
                     `${tableCount} tables — ${validation.warnings.length} warning(s)`
                 );
             } else {
-                showToast(`Loaded ${tableCount} tables and ${relCount} relationships`, 'success');
                 this.setEditorStatus('success', `${tableCount} tables, ${relCount} relationships`);
             }
 
@@ -1652,7 +1677,8 @@ class ERDiagramApp {
             return true;
         } catch (error) {
             console.error('Error loading YAML:', error);
-            showToast('Error parsing YAML: ' + error.message, 'error');
+            this.updateIssuesPanel(); // drop the errors of an earlier rejected text
+            this._rejectedToast = showToast('Error parsing YAML: ' + error.message, 'error');
             this.setEditorStatus('error', error.message);
             return false;
         }
@@ -1715,7 +1741,9 @@ class ERDiagramApp {
 
         // Load into the app
         this.elements.yamlInput.value = yamlText;
-        if (!(await this.loadYAMLText(yamlText))) return false;
+        if (!(await this.loadYAMLText(yamlText, true, null, `${result.dialect} SQL`))) {
+            return false;
+        }
 
         // Close the SQL modal
         this.hideSQLModal();
@@ -1724,15 +1752,6 @@ class ERDiagramApp {
         if (!this.editorOpen) {
             this.toggleEditor(true);
         }
-
-        const relCount = Object.values(result.tables).reduce(
-            (sum, t) => sum + tableForeignKeys(t).length,
-            0
-        );
-        showToast(
-            `Imported ${tableCount} tables and ${relCount} relationships from ${result.dialect} SQL`,
-            'success'
-        );
         return true;
     }
 
@@ -1781,7 +1800,7 @@ class ERDiagramApp {
 
         const yamlText = jsyaml.dump({ tables: result.tables }, { lineWidth: -1 });
         this.elements.yamlInput.value = yamlText;
-        if (!(await this.loadYAMLText(yamlText))) return false;
+        if (!(await this.loadYAMLText(yamlText, true, null, 'Mermaid'))) return false;
         if (result.errors.length === 0) {
             this.hideMermaidModal();
         }
@@ -1789,15 +1808,6 @@ class ERDiagramApp {
         if (!this.editorOpen) {
             this.toggleEditor(true);
         }
-
-        const relCount = Object.values(result.tables).reduce(
-            (sum, t) => sum + t.columns.filter(c => c.foreign_key).length,
-            0
-        );
-        showToast(
-            `Imported ${tableCount} tables and ${relCount} relationships from Mermaid`,
-            'success'
-        );
         if (result.errors.length > 0) {
             showToast(
                 `${result.errors.length} line(s) could not be parsed and were skipped`,
@@ -1862,7 +1872,7 @@ class ERDiagramApp {
         if (Object.keys(result.groups).length > 0) data.groups = result.groups;
         const yamlText = jsyaml.dump(data, { lineWidth: -1 });
         this.elements.yamlInput.value = yamlText;
-        if (!(await this.loadYAMLText(yamlText))) return false;
+        if (!(await this.loadYAMLText(yamlText, true, null, 'DBML'))) return false;
         if (result.errors.length === 0) {
             this.hideDBMLModal();
         }
@@ -1870,12 +1880,6 @@ class ERDiagramApp {
         if (!this.editorOpen) {
             this.toggleEditor(true);
         }
-
-        const relCount = Object.values(result.tables).reduce(
-            (sum, t) => sum + tableForeignKeys(t).length,
-            0
-        );
-        showToast(`Imported ${tableCount} tables and ${relCount} refs from DBML`, 'success');
         if (result.errors.length > 0) {
             showToast(
                 `${result.errors.length} problem(s) found; the affected statements were skipped`,
@@ -2258,10 +2262,13 @@ class ERDiagramApp {
     async openText(content, name, handle = null) {
         this.hideYamlModal();
         this._incomingName = name.replace(/\.[^.]*$/, '') || null;
+        this._incomingSource = name;
         try {
             await this.importText(content, name, handle);
         } finally {
-            this._incomingName = null; // an import that failed may not have used it
+            // An import that failed may not have used them
+            this._incomingName = null;
+            this._incomingSource = null;
         }
     }
 
@@ -2284,10 +2291,7 @@ class ERDiagramApp {
                 break;
             default:
                 this.elements.yamlInput.value = content;
-                if (await this.loadYAMLText(content)) {
-                    this._fileHandle = handle;
-                    showToast(`Loaded YAML from ${name}`, 'success');
-                }
+                if (await this.loadYAMLText(content)) this._fileHandle = handle;
         }
     }
 
@@ -3982,7 +3986,10 @@ class ERDiagramApp {
         mutate(next);
         const validation = validateYAML(next);
         if (!validation.valid) {
-            showToast(validation.errors[0], 'error');
+            this.reportRejected('', validation.errors, {
+                title: 'Edit not applied',
+                note: 'This edit would make the schema invalid, so it was not applied.',
+            });
             return false;
         }
 
@@ -5278,16 +5285,48 @@ class ERDiagramApp {
     /**
      * Re-run lintSchema on the current model and rebuild the issues list and count.
      */
-    updateIssuesPanel() {
+    updateIssuesPanel(rejected = null) {
+        const keep = this._keepRejected && !rejected;
+        this._keepRejected = false;
+        if (keep) {
+            rejected = this._rejected;
+        } else {
+            this._rejectedToast?.dismiss();
+            this._rejectedToast = null;
+        }
+        this._rejected = rejected;
         const findings = lintSchema(this.yamlData);
         const list = this.elements.issuesList;
-        this.elements.issuesCount.textContent = String(findings.length);
+        const rejectedCount = rejected ? rejected.errors.length : 0;
+        this.elements.issuesCount.textContent = String(findings.length + rejectedCount);
         list.textContent = '';
+
+        if (rejected) {
+            const heading = document.createElement('h5');
+            heading.className = 'issues-group-title';
+            heading.id = 'issuesRejectedTitle';
+            heading.textContent = `${rejected.title} (${rejectedCount})`;
+            const note = document.createElement('p');
+            note.className = 'issues-empty';
+            note.textContent = rejected.note;
+            const ul = document.createElement('ul');
+            ul.className = 'issues-group';
+            ul.setAttribute('aria-labelledby', heading.id);
+            rejected.errors.forEach(message => {
+                const li = document.createElement('li');
+                li.className = 'issues-item severity-error issues-rejected-item';
+                li.textContent = message;
+                ul.appendChild(li);
+            });
+            list.append(heading, note, ul);
+        }
 
         if (findings.length === 0) {
             const empty = document.createElement('p');
             empty.className = 'issues-empty';
-            empty.textContent = 'No issues found.';
+            empty.textContent = rejected
+                ? 'No issues found in the open diagram.'
+                : 'No issues found.';
             list.appendChild(empty);
             return;
         }
@@ -5316,6 +5355,22 @@ class ERDiagramApp {
             });
             list.append(heading, ul);
         });
+    }
+
+    /**
+     * Report validation errors of text or an edit that was rejected: a toast with the first
+     * error and the count, and every error in the issues panel.
+     * @param {string} prefix - Put before the first error in the toast
+     * @param {string[]} errors
+     * @param {{title: string, note: string}} panel - Heading and explanation in the panel
+     */
+    reportRejected(prefix, errors, panel) {
+        this.updateIssuesPanel({ ...panel, errors });
+        const more = errors.length - 1;
+        this._rejectedToast = showToast(
+            prefix + errors[0] + (more > 0 ? ` (and ${more} more, see Issues)` : ''),
+            'error'
+        );
     }
 
     /**

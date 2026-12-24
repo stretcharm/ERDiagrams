@@ -1513,6 +1513,18 @@ input:focus {
     color: var(--text-secondary);
 }
 
+/* Errors of rejected text: listed, not clickable */
+.issues-rejected-item {
+    cursor: default;
+    overflow-wrap: anywhere;
+}
+
+.issues-rejected-item:hover {
+    border-top-color: var(--border-color);
+    border-right-color: var(--border-color);
+    border-bottom-color: var(--border-color);
+}
+
 .path-panel-body {
     display: flex;
     flex-direction: column;
@@ -1607,31 +1619,66 @@ input:focus {
 /* ===== Toast Notifications ===== */
 .toast-container {
     position: fixed;
-    top: 1rem;
-    right: 1rem;
+    bottom: 1rem;
+    left: 50%;
+    transform: translateX(-50%);
+    /* Stay clear of the help button (bottom left) and zoom controls (bottom right) */
+    width: min(26rem, calc(100vw - 8.5rem));
     z-index: 10001;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
+    /* The container spans empty space over the canvas: only the toasts take clicks */
+    pointer-events: none;
 }
 
 .toast {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
     background: var(--bg-secondary);
     color: var(--text-primary);
-    padding: 1rem 1.5rem;
+    padding: 0.75rem 1rem;
     border-radius: 0.5rem;
     border-left: 4px solid var(--accent-color);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-    min-width: 250px;
-    max-width: 400px;
+    overflow-wrap: anywhere;
+    pointer-events: auto;
     opacity: 0;
-    transform: translateX(100%);
+    transform: translateY(1rem);
     transition: all 0.3s ease;
 }
 
 .toast.show {
     opacity: 1;
-    transform: translateX(0);
+    transform: translateY(0);
+}
+
+.toast-message {
+    flex: 1;
+    min-width: 0;
+}
+
+.toast-close {
+    flex: none;
+    background: none;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    line-height: 1;
+    padding: 0.25rem 0.4rem;
+    border-radius: 0.25rem;
+    opacity: 0.8;
+}
+
+.toast-close:hover {
+    opacity: 1;
+}
+
+.toast-close:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 1px;
 }
 
 .toast-success {
